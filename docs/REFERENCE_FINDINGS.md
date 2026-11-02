@@ -93,3 +93,26 @@ This document provides a clean-room architectural study of the 5 reference proje
 2. **Input Capture & Shortcut Handling**:
    - `core/input/keyboard.js` shows how to prevent browser default behaviors for critical OS keys (such as `Tab`, `Alt`, `Ctrl`, and the `Windows/Super` key) so the analyst can interact with the guest desktop naturally.
    - *MalVim Clean-Room Decision*: MalVim’s React VNC wrapper will trap keydown events when the canvas has focus, passing raw keysyms directly into the RFB stream.
+
+---
+
+## 6. ANY.RUN (`refs/anyrun`)
+
+- **License / Source**: Proprietary SaaS sandbox analyzed via public API documentation (`api.any.run`), public JSON report schemas, and behavioral UI analysis.
+- **Core Architecture Role**: Pioneer of the interactive Dual-Deck malware analysis paradigm.
+- **Key Schemas Analyzed**:
+  - `task`: Execution lifecycle, metadata, OS environment, and composite threat verdict.
+  - `analysis.processes`: Hierarchical process tree tracking `pid`, `ppid`, `cmdline`, file mutations, and MITRE ATT&CK techniques.
+  - `analysis.network`: Granular telemetry for socket `connections`, wildcard `dns` queries, `http` request/response pairs, and `suricata` IDS alert signatures.
+  - `iocs`: Structured indicators extracted from dropped files, memory, and C2 beacons.
+
+### Architectural Takeaways for MalVim:
+1. **Dual-Deck Analyst Cockpit**:
+   - Side-by-side integration of real-time interactive remote desktop (noVNC) and a live process causality graph.
+   - *MalVim Clean-Room Decision*: Built into MalVim's Stage 1 frontend layout (`VncDeck` on the left, `CausalityDeck` on the right).
+2. **PID-Centric Causality Attribution**:
+   - Every file write, network socket, and DNS query is tagged with the initiating PID and PPID. Selecting a process node filters all downstream telemetry to that specific lineage.
+   - *MalVim Clean-Room Decision*: MalVim's `GuestEvent` schema (`backend/app/telemetry/models.py`) explicitly mandates `ActorInfo(pid, ppid, exe, cmdline)` on every event, enabling zero-latency filtering across all timeline, network, and ATT&CK views.
+3. **Time-Extended Interactive Detonation**:
+   - Malware often delays payload execution or waits for human mouse clicks. Interactive extensions (`+60s`) let analysts bypass sandbox evasion tricks.
+   - *MalVim Clean-Room Decision*: Built into MalVim's session controller (`extend_session` API) and countdown guardian.
