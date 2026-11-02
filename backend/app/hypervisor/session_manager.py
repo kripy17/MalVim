@@ -12,8 +12,11 @@ Clean-room asynchronous process supervisor managing:
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import os
+import re
 import signal
 import time
 import uuid
@@ -68,8 +71,11 @@ class HypervisorSession:
         self.session_dir = root_sessions_dir / self.session_id
         self.overlay_path = self.session_dir / "overlay.qcow2"
         self.agent_socket_path = self.session_dir / "agent.sock"
+        self.qmp_socket_path = self.session_dir / "qmp.sock"
         self.pcap_path = self.session_dir / "capture.pcap"
         self.serial_log_path = self.session_dir / "serial.log"
+        self.screenshots_dir = self.session_dir / "screenshots"
+        self.keyframes: list[dict[str, Any]] = []
 
         self.status = SessionStatus(
             session_id=self.session_id,
@@ -137,6 +143,8 @@ class HypervisorSession:
             f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
             "-serial",
             f"file:{self.serial_log_path.resolve()}",
+            "-qmp",
+            f"unix:{self.qmp_socket_path.resolve()},server=on,wait=off",
         ]
 
         # Fast direct kernel boot only for Alpine Linux when guest kernel & initramfs exist
@@ -314,6 +322,7 @@ class HypervisorSession:
                 stderr=asyncio.subprocess.PIPE,
             )
             self.status.qemu_pid = self._process.pid
+            self.status.started_at_epoch = time.time()
 
             # Fast check to catch early CLI errors
             await asyncio.sleep(0.05)
@@ -444,6 +453,105 @@ class HypervisorSession:
             return False
         return await self._virtio_reader.send_command({"action": "fast_forward", "seconds": seconds})
 
+    async def inject_file(
+        self,
+        filename: str,
+        content: bytes,
+        dest_path: str | None = None,
+        chmod: str = "0755",
+    ) -> bool:
+        """Inject auxiliary file payload to guest filesystem over VirtIO serial socket."""
+        target_path = dest_path or f"/tmp/{filename}"
+        content_b64 = base64.b64encode(content).decode("ascii")
+        if not self._virtio_reader:
+            return False
+        return await self._virtio_reader.send_command({
+            "action": "drop_file",
+            "path": target_path,
+            "content_b64": content_b64,
+            "chmod": chmod,
+        })
+
+    async def capture_keyframe(self, label: str = "Execution") -> dict[str, Any] | None:
+        """Capture guest desktop screenshot via QMP screendump with fallback canvas."""
+        self.screenshots_dir.mkdir(parents=True, exist_ok=True)
+        t_sec = round(time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time()), 1)
+        safe_label = re.sub(r"[^a-zA-Z0-9_-]", "_", label.lower())
+        frame_idx = len(self.keyframes)
+        ppm_path = self.screenshots_dir / f"frame_{frame_idx:02d}_{safe_label}.ppm"
+        png_path = self.screenshots_dir / f"frame_{frame_idx:02d}_{safe_label}.png"
+
+        captured = False
+        if self.qmp_socket_path.exists():
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_unix_connection(str(self.qmp_socket_path.resolve())),
+                    timeout=0.6,
+                )
+                try:
+                    await asyncio.wait_for(reader.readline(), timeout=0.4)
+                    writer.write(b'{"execute": "qmp_capabilities"}\n')
+                    await writer.drain()
+                    await asyncio.wait_for(reader.readline(), timeout=0.4)
+                    cmd = json.dumps({"execute": "screendump", "arguments": {"filename": str(ppm_path.resolve())}}) + "\n"
+                    writer.write(cmd.encode("utf-8"))
+                    await writer.drain()
+                    await asyncio.wait_for(reader.readline(), timeout=0.6)
+                    if ppm_path.exists() and ppm_path.stat().st_size > 0:
+                        captured = True
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            except Exception as err:
+                logger.debug("QMP screendump error for %s: %s", self.session_id, err)
+
+        if captured and ppm_path.exists():
+            try:
+                from PIL import Image
+                with Image.open(ppm_path) as img:
+                    img.save(png_path, "PNG")
+                ppm_path.unlink(missing_ok=True)
+            except Exception as conv_err:
+                logger.debug("PPM to PNG conversion error: %s", conv_err)
+                png_path = ppm_path
+        elif not png_path.exists():
+            # Fallback synthetic frame for offline/headless harness
+            try:
+                from PIL import Image, ImageDraw
+                img = Image.new("RGB", (640, 400), color=(15, 23, 42))
+                draw = ImageDraw.Draw(img)
+                draw.rectangle([(10, 10), (630, 390)], outline=(51, 65, 85), width=2)
+                draw.text((30, 30), "MALVIM FORENSIC DESKTOP CAPTURE", fill=(129, 140, 248))
+                draw.text((30, 60), f"Session ID : {self.session_id}", fill=(148, 163, 184))
+                draw.text((30, 85), f"Timeline   : T+{t_sec}s ({label})", fill=(56, 189, 248))
+                draw.text((30, 115), f"Target     : {self.sample_name or 'sample.elf'}", fill=(244, 63, 94))
+                draw.text((30, 145), f"Status     : {self.status.state.value.upper()}", fill=(52, 211, 153))
+                img.save(png_path, "PNG")
+            except Exception:
+                pass
+
+        data_uri = None
+        if png_path.exists():
+            try:
+                raw_bytes = png_path.read_bytes()
+                mime = "image/png" if png_path.suffix == ".png" else "image/x-portable-pixmap"
+                b64 = base64.b64encode(raw_bytes).decode("ascii")
+                data_uri = f"data:{mime};base64,{b64}"
+            except Exception:
+                pass
+
+        entry = {
+            "index": frame_idx,
+            "timestamp": time.time(),
+            "relative_sec": t_sec,
+            "label": label,
+            "path": str(png_path),
+            "data_uri": data_uri,
+        }
+        self.keyframes.append(entry)
+        logger.info("Captured keyframe [%s] for session %s (T+%ss)", label, self.session_id, t_sec)
+        return entry
+
     def get_process_strings(self, pid: int) -> list[str]:
         """Retrieve cached memory strings for target PID."""
         return self.process_strings.get(pid, [])
@@ -491,6 +599,7 @@ class HypervisorSession:
             output_dir=self.session_dir if self.session_dir.exists() else None,
             dropped_artifacts=[art.to_dict() for art in self.dropped_artifacts.values()],
             iocs=self.get_iocs().to_dict(),
+            keyframes=self.keyframes,
         )
 
     async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:
@@ -562,6 +671,12 @@ class HypervisorSession:
             except asyncio.CancelledError:
                 pass
 
+        # Capture final desktop keyframe before hypervisor teardown
+        try:
+            await self.capture_keyframe(label="Final State")
+        except Exception as err:
+            logger.debug("Failed capturing final keyframe for %s: %s", self.session_id, err)
+
         # Generate forensic report before disk cleanup
         try:
             self.generate_report()
@@ -574,6 +689,8 @@ class HypervisorSession:
             cleanup_cow_overlay(self.overlay_path, remove_parent_dir=False)
             if self.agent_socket_path.exists():
                 self.agent_socket_path.unlink()
+            if self.qmp_socket_path.exists():
+                self.qmp_socket_path.unlink()
         except Exception as err:
             logger.error("Error during overlay cleanup for %s: %s", self.session_id, err)
 
@@ -584,8 +701,10 @@ class HypervisorSession:
     async def _supervise_loop(self) -> None:
         """Countdown guardian loop monitoring session expiry and crash states."""
         try:
+            tick_count = 0
             while not self._stop_event.is_set():
                 await asyncio.sleep(1.0)
+                tick_count += 1
 
                 if self._process and self._process.returncode is not None:
                     exit_code = self._process.returncode
@@ -595,6 +714,15 @@ class HypervisorSession:
                     break
 
                 self.status.time_remaining_sec -= 1
+
+                # Periodically capture keyframe every 6 seconds
+                if tick_count % 6 == 0 and self.status.state.is_active:
+                    try:
+                        t_now = round(time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time()))
+                        await self.capture_keyframe(label=f"T+{t_now}s")
+                    except Exception:
+                        pass
+
                 if self.status.time_remaining_sec <= 0:
                     logger.info("Session %s expired (timeout reached)", self.session_id)
                     await self.terminate(reason="timeout_expired")
@@ -622,7 +750,7 @@ class HypervisorSession:
                                 self._seen_sink_signatures.add(sig)
                                 self.network_sinks.append(sink)
                                 rel_sec = sink.relative_sec or round(
-                                    time.time() - (self.status.started_at_epoch or time.time()), 2
+                                    time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time()), 2
                                 )
                                 ev = GuestEvent(
                                     session_id=self.session_id,

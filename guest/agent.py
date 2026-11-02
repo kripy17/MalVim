@@ -575,6 +575,36 @@ class InGuestAgent:
         })
         return killed_count
 
+    def inject_file(self, target_path: str, content_b64: str, chmod: str = "0755") -> bool:
+        """Write injected file payload to disk and apply permissions."""
+        try:
+            import base64
+            p = Path(target_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            raw = base64.b64decode(content_b64)
+            p.write_bytes(raw)
+            try:
+                mode = int(chmod, 8) if isinstance(chmod, str) and (chmod.startswith("0") or len(chmod) in (3, 4)) else 0o755
+                os.chmod(target_path, mode)
+            except Exception:
+                pass
+            logger.info("Injected file to %s (%d bytes)", target_path, len(raw))
+            self.channel.emit({
+                "type": "file:injected",
+                "category": "file",
+                "action": "injected",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "comm": "agent", "exe": sys.executable},
+                "target": {"type": "file", "path": target_path, "details": {"size": len(raw)}},
+                "tags": ["file:injected", "staging:auxiliary"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+            return True
+        except Exception as err:
+            logger.error("Failed to inject file to %s: %s", target_path, err)
+            return False
+
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
         """Poll /proc for active processes and handle host commands."""
         known_pids: dict[int, dict[str, Any]] = {}
@@ -605,6 +635,11 @@ class InGuestAgent:
                         elif action == "fast_forward":
                             sec = int(cmd_data.get("seconds", 60))
                             self.fast_forward(seconds=sec)
+                        elif action in ("drop_file", "inject_file"):
+                            target_path = cmd_data.get("path") or f"/tmp/{cmd_data.get('name', 'injected.bin')}"
+                            b64 = cmd_data.get("content_b64") or cmd_data.get("content", "")
+                            chmod_val = cmd_data.get("chmod", "0755")
+                            self.inject_file(target_path, b64, chmod_val)
                     except Exception as e:
                         logger.warning("Failed to parse host command: %s", e)
 

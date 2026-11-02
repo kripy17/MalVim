@@ -90,6 +90,8 @@ export const AnalystCockpit: React.FC = () => {
             isAirGapped={session.isAirGapped}
             timeRemainingSec={session.timeRemainingSec}
             onExtendTime={extendTime}
+            sessionId={session.id}
+            connectionMode={connectionMode}
           />
         </div>
 

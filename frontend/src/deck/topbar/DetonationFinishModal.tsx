@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Upload,
   ArrowRight,
+  Monitor,
 } from 'lucide-react';
 import { SessionInfo, VerdictSummary } from '../../types/telemetry';
 
@@ -250,6 +251,31 @@ export const DetonationFinishModal: React.FC<DetonationFinishModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Visual Execution Desktop Screenshot */}
+          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-slate-400 uppercase font-bold">
+              <div className="flex items-center gap-1.5">
+                <Monitor className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Final Desktop Execution Keyframe</span>
+              </div>
+              <span className="text-[10px] text-slate-500 font-mono">T={session.durationSec}s Exit State</span>
+            </div>
+            <div className="relative rounded-lg overflow-hidden border border-slate-800 bg-black aspect-video max-h-44 flex items-center justify-center group">
+              <img
+                src={`/api/v1/sessions/${session.id}/screenshot`}
+                alt="Final Guest Desktop"
+                className="w-full h-full object-contain cursor-pointer transition-transform group-hover:scale-[1.02]"
+                onClick={() => window.open(`/api/v1/sessions/${session.id}/screenshot`, '_blank')}
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+              <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 border border-slate-700 text-[10px] text-slate-300 font-mono pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
+                Click to expand
+              </div>
+            </div>
+          </div>
 
           {/* Forensic Artifacts Export (Top Priority) */}
           <div className="space-y-2 pt-1">

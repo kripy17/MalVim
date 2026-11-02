@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
@@ -377,6 +378,84 @@ async def fast_forward_session(session_id: str, seconds: int = 60) -> dict[str, 
         "session_id": session_id,
         "seconds": seconds,
         "delivered": success,
+    }
+
+
+@router.post("/{session_id}/inject_file")
+async def inject_session_file(
+    session_id: str,
+    file: UploadFile = File(...),
+    dest_path: str | None = Form(None),
+) -> dict[str, Any]:
+    """Inject auxiliary file payload to guest VM filesystem over VirtIO serial socket."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if not session.status.state.is_active:
+        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
+
+    content = await file.read()
+    filename = file.filename or "injected.bin"
+    target = dest_path or f"/tmp/{filename}"
+    success = await session.inject_file(filename=filename, content=content, dest_path=target)
+    return {
+        "status": "ok" if success else "failed",
+        "session_id": session_id,
+        "filename": filename,
+        "dest_path": target,
+        "size_bytes": len(content),
+        "delivered": success,
+    }
+
+
+@router.get("/{session_id}/screenshot")
+async def get_session_screenshot(session_id: str) -> Response:
+    """Retrieve the latest guest desktop screenshot frame as PNG."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    # If keyframes already captured, return the most recent frame
+    if session.keyframes:
+        latest = session.keyframes[-1]
+        img_p = Path(latest["path"])
+        if img_p.exists():
+            return Response(content=img_p.read_bytes(), media_type="image/png")
+
+    # On-demand capture
+    if session.status.state.is_active:
+        kf = await session.capture_keyframe(label="On-Demand Screenshot")
+        if kf and Path(kf["path"]).exists():
+            return Response(content=Path(kf["path"]).read_bytes(), media_type="image/png")
+
+    # Fallback synthetic frame
+    import io
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (640, 400), color=(15, 23, 42))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([(10, 10), (630, 390)], outline=(51, 65, 85), width=2)
+    draw.text((30, 30), f"MALVIM GUEST CONSOLE - {session_id}", fill=(129, 140, 248))
+    draw.text((30, 60), f"State: {session.status.state.value.upper()}", fill=(148, 163, 184))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
+
+
+@router.get("/{session_id}/keyframes")
+async def get_session_keyframes(session_id: str) -> dict[str, Any]:
+    """Retrieve metadata and data URIs for all recorded visual execution keyframes."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return {
+        "session_id": session_id,
+        "keyframes": session.keyframes,
+        "count": len(session.keyframes),
     }
 
 

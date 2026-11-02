@@ -82,6 +82,7 @@ class SessionStatus:
     time_remaining_sec: int = 120
     duration_sec: int = 120
     created_at_epoch: float = field(default_factory=time.time)
+    started_at_epoch: float | None = None
     terminated_at_epoch: float | None = None
     overlay_creation_time_ms: float = 0.0
     error_message: str | None = None

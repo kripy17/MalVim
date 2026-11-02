@@ -67,6 +67,39 @@ header {
 .badge-clean { background: rgba(0, 255, 136, 0.15); color: var(--color-clean); border: 1px solid var(--color-clean); }
 .badge-suspicious { background: rgba(255, 183, 0, 0.15); color: var(--color-suspicious); border: 1px solid var(--color-suspicious); }
 .badge-malicious { background: rgba(255, 51, 102, 0.15); color: var(--color-malicious); border: 1px solid var(--color-malicious); }
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.gallery-item {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.gallery-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  display: block;
+  cursor: pointer;
+  background: #000;
+  transition: opacity 0.15s ease;
+}
+.gallery-thumb:hover { opacity: 0.9; }
+.gallery-caption {
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+}
 .card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -254,6 +287,35 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         """)
     ioc_table = "".join(ioc_rows) or "<tr><td colspan='4' style='color: var(--text-muted);'>No network IOCs recorded.</td></tr>"
 
+    # Keyframe Gallery section
+    keyframes_data = report_data.get("keyframes", [])
+    gallery_items = []
+    for kf in keyframes_data:
+        data_uri = kf.get("data_uri")
+        if data_uri:
+            lbl = html.escape(str(kf.get("label", "Keyframe")))
+            rel_t = float(kf.get("relative_sec", 0.0))
+            gallery_items.append(f"""
+            <div class="gallery-item">
+              <img src="{data_uri}" alt="{lbl}" class="gallery-thumb" onclick="window.open(this.src)" title="Click to view full resolution" />
+              <div class="gallery-caption">
+                <span>T+{rel_t:.1f}s</span>
+                <strong>{lbl}</strong>
+              </div>
+            </div>
+            """)
+    if gallery_items:
+        keyframe_gallery_html = f"""
+        <div class="card">
+          <h2>Visual Execution Gallery (Automated Keyframes)</h2>
+          <div class="gallery-grid">
+            {''.join(gallery_items)}
+          </div>
+        </div>
+        """
+    else:
+        keyframe_gallery_html = ""
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -345,6 +407,8 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
       {process_tree_html}
     </div>
 
+    {keyframe_gallery_html}
+
     <div class="card">
       <h2>Network Interceptions & Sinks</h2>
       <table>
@@ -378,6 +442,7 @@ def generate_forensic_report(
     output_dir: Path | None = None,
     dropped_artifacts: list[dict[str, Any]] | None = None,
     iocs: dict[str, Any] | None = None,
+    keyframes: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Generate both JSON and standalone HTML reports and write to disk."""
     # 1. Process tree
@@ -421,6 +486,7 @@ def generate_forensic_report(
         "network_sinks": [s.to_dict() for s in network_sinks],
         "dropped_artifacts": dropped_artifacts or [],
         "iocs": iocs or {},
+        "keyframes": keyframes or [],
         "events_count": len(events),
         "timeline": timeline,
     }

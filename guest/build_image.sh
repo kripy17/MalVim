@@ -239,6 +239,19 @@ while read -r line <&3; do
             T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
             echo "{\"type\":\"system:fast_forward\",\"category\":\"system\",\"action\":\"fast_forward\",\"timestamp_ns\":$T_NS,\"actor\":{\"comm\":\"system\"},\"target\":{\"offset_seconds\":$SEC},\"tags\":[\"sandbox:fast_forward\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
             ;;
+        *'"action":'*'"drop_file"'*|*'"action":'*'"inject_file"'*)
+            TARGET_PATH=$(echo "$line" | sed -n 's/.*"path"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            [ -z "$TARGET_PATH" ] && TARGET_PATH="/tmp/injected.bin"
+            CONTENT=$(echo "$line" | sed -n 's/.*"content_b64"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            [ -z "$CONTENT" ] && CONTENT=$(echo "$line" | sed -n 's/.*"content"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            if [ -n "$CONTENT" ]; then
+                mkdir -p "$(dirname "$TARGET_PATH")" 2>/dev/null || true
+                echo "$CONTENT" | base64 -d > "$TARGET_PATH" 2>/dev/null
+                chmod +x "$TARGET_PATH" 2>/dev/null || true
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"file:injected\",\"category\":\"file\",\"action\":\"injected\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"file\",\"path\":\"$TARGET_PATH\"},\"tags\":[\"file:injected\",\"staging:auxiliary\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            fi
+            ;;
     esac
 done
 

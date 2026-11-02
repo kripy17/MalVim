@@ -12,6 +12,9 @@ import {
   Terminal,
   AlertCircle,
   Check,
+  UploadCloud,
+  CheckCircle2,
+  FileUp,
 } from 'lucide-react';
 import RFB from '@novnc/novnc';
 
@@ -21,6 +24,8 @@ interface VncDeckProps {
   timeRemainingSec: number;
   onExtendTime: () => void;
   onScreenshotTriggered?: (canvas: HTMLCanvasElement | null) => void;
+  sessionId?: string;
+  connectionMode?: 'demo' | 'live_ws';
 }
 
 export const VncDeck: React.FC<VncDeckProps> = ({
@@ -29,10 +34,13 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   timeRemainingSec,
   onExtendTime,
   onScreenshotTriggered,
+  sessionId,
+  connectionMode = 'live_ws',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
   const retryTimeoutRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [connectionStatus, setConnectionStatus] = useState<
     'disconnected' | 'connecting' | 'connected'
@@ -42,6 +50,64 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [screenshotSuccess, setScreenshotSuccess] = useState(false);
   const [retryAttempt, setRetryAttempt] = useState<number>(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isInjecting, setIsInjecting] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const injectFile = async (file: File) => {
+    setIsInjecting(true);
+    try {
+      if (sessionId && connectionMode === 'live_ws') {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('dest_path', `/tmp/${file.name}`);
+        const res = await fetch(`/api/v1/sessions/${sessionId}/inject_file`, {
+          method: 'POST',
+          body: formData,
+        });
+        if (!res.ok) {
+          throw new Error(`Upload failed HTTP ${res.status}`);
+        }
+      }
+      setToastMessage(`File injected to /tmp/${file.name}`);
+      setTimeout(() => setToastMessage(null), 3500);
+    } catch (err: any) {
+      setToastMessage(`Failed injecting ${file.name}`);
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setIsInjecting(false);
+      setIsDragging(false);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      injectFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      injectFile(e.target.files[0]);
+      e.target.value = '';
+    }
+  };
 
   // Connect to real QEMU RFB VNC WebSocket with auto-retry while VM boots
   const connectRFB = useCallback((isRetry = false) => {
@@ -250,12 +316,36 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       {/* Main Canvas Viewport Area */}
       <div
         className="relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-default select-none"
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         onClick={() => {
           if (rfbRef.current && connectionStatus === 'connected') {
             rfbRef.current.focus();
           }
         }}
       >
+        {/* Drag & Drop Injection Overlay */}
+        {isDragging && (
+          <div className="absolute inset-0 z-40 bg-indigo-950/85 backdrop-blur-sm border-2 border-dashed border-indigo-400 flex flex-col items-center justify-center gap-3 animate-in fade-in duration-150 pointer-events-none">
+            <div className="p-4 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 animate-bounce">
+              <UploadCloud className="h-10 w-10" />
+            </div>
+            <div className="text-center font-mono">
+              <div className="text-base font-bold text-slate-100">Drop to Inject File</div>
+              <div className="text-xs text-indigo-300 mt-1">Destination: /tmp/&lt;filename&gt; (chmod 0755)</div>
+            </div>
+          </div>
+        )}
+
+        {/* Temporary Injection Toast */}
+        {toastMessage && (
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/95 border border-indigo-500/50 shadow-2xl text-xs font-mono text-indigo-300 animate-in fade-in slide-in-from-top-2 duration-200">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
         {/* Real noVNC mount container */}
         <div
           ref={containerRef}
@@ -376,6 +466,25 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             title="Inject Super / Windows key"
           >
             Super
+          </button>
+
+          <span className="w-px h-3 bg-slate-800" />
+
+          {/* Auxiliary File Injector */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileInputChange}
+            className="hidden"
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isInjecting}
+            className="px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 active:bg-indigo-600/40 border border-indigo-500/30 text-indigo-300 hover:text-indigo-200 font-mono text-[11px] font-semibold transition-colors flex items-center gap-1"
+            title="Inject local file directly into guest /tmp/ over VirtIO serial"
+          >
+            <FileUp className="h-3 w-3 text-indigo-400" />
+            <span>{isInjecting ? 'Injecting...' : 'Inject File'}</span>
           </button>
         </div>
 
