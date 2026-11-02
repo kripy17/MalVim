@@ -360,6 +360,26 @@ async def get_session_process_strings(session_id: str, pid: int) -> dict[str, An
     }
 
 
+@router.post("/{session_id}/fast_forward")
+async def fast_forward_session(session_id: str, seconds: int = 60) -> dict[str, Any]:
+    """Fast-forward guest time and terminate active sleep delays."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if not session.status.state.is_active:
+        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
+
+    success = await session.fast_forward(seconds=seconds)
+    return {
+        "status": "ok" if success else "failed",
+        "session_id": session_id,
+        "seconds": seconds,
+        "delivered": success,
+    }
+
+
 @router.get("/{session_id}/iocs")
 async def get_session_iocs(session_id: str) -> dict[str, Any]:
     """Retrieve aggregated real-time IOC bundle for this session."""

@@ -3,6 +3,7 @@ import {
   ShieldAlert,
   Clock,
   PlusCircle,
+  FastForward,
   Camera,
   PowerOff,
   RotateCcw,
@@ -68,6 +69,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
   const [localShowDetonateModal, setLocalShowDetonateModal] = useState(false);
+  const [isFastForwarding, setIsFastForwarding] = useState(false);
+  const [showFastForwardFlash, setShowFastForwardFlash] = useState(false);
+
+  const handleFastForward = async () => {
+    if (isFastForwarding) return;
+    setIsFastForwarding(true);
+    try {
+      if (connectionMode === 'live_ws' && session.id) {
+        await fetch(`/api/v1/sessions/${session.id}/fast_forward?seconds=60`, {
+          method: 'POST',
+        });
+      }
+      setShowFastForwardFlash(true);
+      setTimeout(() => setShowFastForwardFlash(false), 2500);
+    } catch (err) {
+      console.warn('Failed to fast forward session:', err);
+    } finally {
+      setIsFastForwarding(false);
+    }
+  };
 
   const showDetonateModal =
     isOpenDetonateModal !== undefined ? isOpenDetonateModal : localShowDetonateModal;
@@ -249,6 +270,23 @@ export const TopBar: React.FC<TopBarProps> = ({
           <PlusCircle className="h-3.5 w-3.5" />
           <span>+60s</span>
         </button>
+
+        {/* Skip Sleep / Fast-Forward Button */}
+        <button
+          onClick={handleFastForward}
+          disabled={isFastForwarding}
+          className="press flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/30 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold transition-all disabled:opacity-50"
+          title="Skip active sleep loops & accelerate guest clock by 60s"
+        >
+          <FastForward className="h-3.5 w-3.5 text-amber-400" />
+          <span>Skip Sleep</span>
+        </button>
+
+        {showFastForwardFlash && (
+          <span className="text-[11px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-2 py-0.5 rounded border border-amber-500/40">
+            ⏩ Skipped 60s
+          </span>
+        )}
       </div>
 
       {/* Right: Controls & Global Actions */}

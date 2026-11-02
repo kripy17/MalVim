@@ -28,6 +28,19 @@ MITRE_TACTIC_MAP = {
     "T1071": ("Application Layer Protocol", "Command and Control", 20),
     "T1071.001": ("Web Protocols (HTTP/HTTPS C2)", "Command and Control", 20),
     "T1071.004": ("DNS C2 Communication", "Command and Control", 20),
+    "T1082": ("System Information Discovery", "Discovery", 15),
+    "T1083": ("File and Directory Discovery", "Discovery", 15),
+    "T1057": ("Process Discovery", "Discovery", 15),
+    "T1016": ("System Network Configuration Discovery", "Discovery", 15),
+    "T1003": ("OS Credential Dumping", "Credential Access", 30),
+    "T1552": ("Unsecured Credentials", "Credential Access", 20),
+    "T1496": ("Resource Hijacking", "Impact", 30),
+    "T1486": ("Data Encrypted for Impact", "Impact", 35),
+    "T1547": ("Boot or Logon Autostart Execution", "Persistence", 20),
+    "T1548": ("Abuse Elevation Control Mechanism", "Privilege Escalation", 25),
+    "T1041": ("Exfiltration Over C2 Channel", "Exfiltration", 25),
+    "T1021": ("Remote Services", "Lateral Movement", 20),
+    "T1005": ("Data from Local System", "Collection", 15),
 }
 
 

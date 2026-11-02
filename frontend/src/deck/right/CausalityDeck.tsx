@@ -190,7 +190,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             networkSinks={networkSinks}
           />
         )}
-        {activeTab === 'attack' && <AttackMatrixView verdict={verdict} />}
+        {activeTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}
       </div>
     </div>
   );

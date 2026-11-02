@@ -529,6 +529,52 @@ class InGuestAgent:
             "source": "virtio_serial",
         })
 
+    def fast_forward(self, seconds: int = 60) -> int:
+        """Terminate active sleep/nanosleep delays and advance guest system time."""
+        killed_count = 0
+        try:
+            for entry in os.listdir("/proc"):
+                if entry.isdigit():
+                    pid = int(entry)
+                    if pid <= 1:
+                        continue
+                    try:
+                        comm = Path(f"/proc/{pid}/comm").read_text().strip()
+                        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("latin1", errors="replace")
+                        if comm == "sleep" or "sleep" in comm.lower() or "sleep " in cmdline:
+                            os.kill(pid, signal.SIGKILL)
+                            killed_count += 1
+                            logger.info("Fast-forward: killed sleep process PID %d (%s)", pid, comm)
+                    except (ProcessLookupError, FileNotFoundError, PermissionError):
+                        continue
+        except Exception as err:
+            logger.warning("Error scanning sleep processes for fast-forward: %s", err)
+
+        # Advance system clock
+        try:
+            target_time = int(time.time()) + seconds
+            subprocess.run(
+                ["date", "-s", f"@{target_time}"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as err:
+            logger.warning("Error advancing guest clock: %s", err)
+
+        self.channel.emit({
+            "type": "system:fast_forward",
+            "category": "system",
+            "action": "fast_forward",
+            "timestamp_ns": time.time_ns(),
+            "actor": {"pid": os.getpid(), "comm": "system", "exe": "system"},
+            "target": {"type": "time", "details": {"offset_seconds": seconds, "killed_sleep_count": killed_count}},
+            "tags": ["sandbox:fast_forward"],
+            "severity": "info",
+            "source": "virtio_serial",
+        })
+        return killed_count
+
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
         """Poll /proc for active processes and handle host commands."""
         known_pids: dict[int, dict[str, Any]] = {}
@@ -556,6 +602,9 @@ class InGuestAgent:
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:
                                 self.dump_strings(pid)
+                        elif action == "fast_forward":
+                            sec = int(cmd_data.get("seconds", 60))
+                            self.fast_forward(seconds=sec)
                     except Exception as e:
                         logger.warning("Failed to parse host command: %s", e)
 

@@ -231,6 +231,14 @@ while read -r line <&3; do
                 echo "{\"type\":\"process:strings\",\"category\":\"process\",\"action\":\"strings\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$DUMP_PID},\"target\":{\"type\":\"memory\",\"strings\":$STRINGS_JSON},\"tags\":[\"memory:strings\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
             fi
             ;;
+        *'"action":'*'"fast_forward"'*)
+            SEC=$(echo "$line" | sed -n 's/.*"seconds"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+            [ -z "$SEC" ] && SEC=60
+            killall sleep 2>/dev/null || pkill -9 sleep 2>/dev/null || true
+            date -s "@$(($(date +%s) + SEC))" 2>/dev/null || true
+            T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+            echo "{\"type\":\"system:fast_forward\",\"category\":\"system\",\"action\":\"fast_forward\",\"timestamp_ns\":$T_NS,\"actor\":{\"comm\":\"system\"},\"target\":{\"offset_seconds\":$SEC},\"tags\":[\"sandbox:fast_forward\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            ;;
     esac
 done
 

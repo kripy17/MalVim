@@ -438,6 +438,12 @@ class HypervisorSession:
             return False
         return await self._virtio_reader.send_command({"action": "dump_strings", "pid": pid})
 
+    async def fast_forward(self, seconds: int = 60) -> bool:
+        """Skip active sleep cycles and advance guest clock by N seconds."""
+        if not self._virtio_reader:
+            return False
+        return await self._virtio_reader.send_command({"action": "fast_forward", "seconds": seconds})
+
     def get_process_strings(self, pid: int) -> list[str]:
         """Retrieve cached memory strings for target PID."""
         return self.process_strings.get(pid, [])
@@ -723,6 +729,12 @@ class SessionManager:
         if not session:
             raise KeyError(f"Session {session_id} not found")
         return session.extend_time(seconds)
+
+    async def fast_forward_session(self, session_id: str, seconds: int = 60) -> bool:
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+        return await session.fast_forward(seconds)
 
     async def terminate_session(self, session_id: str) -> SessionStatus:
         session = self._sessions.get(session_id)
