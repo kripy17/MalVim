@@ -185,6 +185,12 @@ async def terminate_session(session_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
 
+@router.delete("/{session_id}")
+async def delete_session(session_id: str) -> dict[str, Any]:
+    """Alias to terminate session hypervisor execution and generate report."""
+    return await terminate_session(session_id)
+
+
 @router.get("/{session_id}/events/history")
 async def get_events_history(session_id: str) -> list[dict[str, Any]]:
     """Get all telemetry events received so far for this session."""
@@ -225,6 +231,7 @@ async def stream_session_events(session_id: str) -> StreamingResponse:
 
 
 @router.get("/{session_id}/pcap")
+@router.get("/{session_id}/capture.pcap")
 async def download_session_pcap(session_id: str) -> FileResponse:
     """Download full packet capture (PCAP) for the given analysis session."""
     manager = get_manager()
@@ -303,8 +310,27 @@ async def get_session_report(session_id: str) -> dict[str, Any]:
     return report_dict
 
 
+@router.get("/{session_id}/report.json")
+async def download_session_report_json(session_id: str) -> FileResponse:
+    """Download forensic JSON bundle as an attachment."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    report_file = session.session_dir / "report.json"
+    if not report_file.exists():
+        session.generate_report()
+
+    return FileResponse(
+        path=str(report_file.resolve()),
+        media_type="application/json",
+        filename=f"malvim_report_{session_id}.json",
+    )
+
+
 @router.get("/{session_id}/report.html")
-async def get_session_html_report(session_id: str) -> Response:
+async def get_session_html_report(session_id: str, download: bool = False) -> Response:
     """Serve standalone, self-contained HTML forensic report."""
     manager = get_manager()
     session = manager.get_session(session_id)
@@ -317,4 +343,8 @@ async def get_session_html_report(session_id: str) -> Response:
     else:
         _, html_content = session.generate_report()
 
-    return Response(content=html_content, media_type="text/html")
+    headers = {}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="malvim_report_{session_id}.html"'
+
+    return Response(content=html_content, media_type="text/html", headers=headers)

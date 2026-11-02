@@ -120,5 +120,30 @@ async def test_session_verdict_and_process_tree_endpoints(temp_reports_env):
         assert session_id in resp_html.text
         assert "MalVim Analysis Report" in resp_html.text
 
+        # 5. GET /report.html?download=true
+        resp_html_dl = await client.get(f"/api/v1/sessions/{session_id}/report.html?download=true")
+        assert resp_html_dl.status_code == 200
+        assert "attachment" in resp_html_dl.headers.get("content-disposition", "")
+        assert f"malvim_report_{session_id}.html" in resp_html_dl.headers.get("content-disposition", "")
+
+        # 6. GET /report.json attachment endpoint
+        resp_rep_json = await client.get(f"/api/v1/sessions/{session_id}/report.json")
+        assert resp_rep_json.status_code == 200
+        assert "application/json" in resp_rep_json.headers.get("content-type", "")
+        assert f"malvim_report_{session_id}.json" in resp_rep_json.headers.get("content-disposition", "")
+
+        # 7. GET /capture.pcap alias endpoint
+        from app.network.pcap_parser import create_synthetic_pcap_bytes
+        session.pcap_path.write_bytes(create_synthetic_pcap_bytes([]))
+        resp_pcap = await client.get(f"/api/v1/sessions/{session_id}/capture.pcap")
+        assert resp_pcap.status_code == 200
+        assert "application/vnd.tcpdump.pcap" in resp_pcap.headers.get("content-type", "")
+
+        # 8. DELETE /api/v1/sessions/{session_id} termination alias
+        resp_del = await client.delete(f"/api/v1/sessions/{session_id}")
+        assert resp_del.status_code == 200
+        del_data = resp_del.json()
+        assert del_data["status"] == "terminated"
+
         # Cleanup
         await session.terminate()

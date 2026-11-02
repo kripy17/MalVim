@@ -268,6 +268,9 @@ class HttpSink:
         """Close server and stop listening."""
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            try:
+                await asyncio.wait_for(self.server.wait_closed(), timeout=1.0)
+            except Exception:
+                pass
             self.server = None
         logger.info("HttpSink stopped.")

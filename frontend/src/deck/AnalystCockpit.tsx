@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { TopBar } from './topbar/TopBar';
 import { VncDeck } from './left/VncDeck';
 import { CausalityDeck } from './right/CausalityDeck';
+import { DetonationFinishModal } from './topbar/DetonationFinishModal';
 import { useTelemetryFeed } from './services/useTelemetryFeed';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
@@ -27,9 +28,12 @@ export const AnalystCockpit: React.FC = () => {
     terminateSession,
     restartScenario,
     switchSession,
+    isFinishModalOpen,
+    setIsFinishModalOpen,
   } = useTelemetryFeed();
 
   const [activeTheme, setActiveTheme] = useState('dark-obsidian');
+  const [showDetonateModal, setShowDetonateModal] = useState(false);
 
   // Handle Theme switching
   const handleSelectTheme = (theme: string, palette?: string) => {
@@ -59,6 +63,10 @@ export const AnalystCockpit: React.FC = () => {
         wsConnected={wsConnected}
         activeTheme={activeTheme}
         onSelectTheme={handleSelectTheme}
+        isOpenDetonateModal={showDetonateModal}
+        onOpenDetonateModal={() => setShowDetonateModal(true)}
+        onCloseDetonateModal={() => setShowDetonateModal(false)}
+        onOpenFinishModal={() => setIsFinishModalOpen(true)}
         onDetonateSuccess={(data) => {
           const port =
             data.session?.ws_port ||
@@ -98,6 +106,7 @@ export const AnalystCockpit: React.FC = () => {
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             connectionMode={connectionMode}
+            sessionId={session.id}
           />
         </div>
       </main>
@@ -109,6 +118,20 @@ export const AnalystCockpit: React.FC = () => {
           <span>{showNotification}</span>
         </div>
       )}
+
+      {/* Detonation Finish & Forensic Artifacts Modal */}
+      <DetonationFinishModal
+        isOpen={isFinishModalOpen}
+        onClose={() => setIsFinishModalOpen(false)}
+        session={session}
+        verdict={verdict}
+        eventsCount={events.length}
+        networkSinksCount={networkSinks.length}
+        onDetonateNew={() => {
+          setIsFinishModalOpen(false);
+          setShowDetonateModal(true);
+        }}
+      />
     </div>
   );
 };

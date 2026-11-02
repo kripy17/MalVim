@@ -98,6 +98,18 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
     [networkSinks, selectedPid]
   );
 
+  const processSocketEvents = useMemo(
+    () =>
+      selectedPid !== null
+        ? events.filter(
+            (e) =>
+              e.actor.pid === selectedPid &&
+              (e.category === 'network' || e.target?.type === 'socket')
+          )
+        : [],
+    [events, selectedPid]
+  );
+
   const processFileEvents = useMemo(
     () =>
       selectedPid !== null
@@ -109,6 +121,17 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
         : [],
     [events, selectedPid]
   );
+
+  // Close drawer on Escape key
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedPid !== null) {
+        onSelectPid(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPid, onSelectPid]);
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -356,9 +379,9 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               }`}
             >
               <Globe className="h-3 w-3" />
-              <span>Network</span>
+              <span>Sockets &amp; Sinks</span>
               <span className="text-[9px] px-1 rounded bg-black/30">
-                {processNetworkSinks.length}
+                {processNetworkSinks.length + processSocketEvents.length}
               </span>
             </button>
             <button
@@ -427,12 +450,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               </div>
             )}
 
-            {/* Tab: Network Sinks */}
+            {/* Tab: Network Sinks & Sockets */}
             {activeInspectorTab === 'network' && (
               <div>
-                {processNetworkSinks.length === 0 ? (
+                {processNetworkSinks.length === 0 && processSocketEvents.length === 0 ? (
                   <div className="text-faint text-center py-4">
-                    No network sinks initiated by PID {selectedNode.pid}.
+                    No network connections or sockets opened by PID {selectedNode.pid}.
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -452,6 +475,25 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                         <div className="flex items-center gap-2 shrink-0 text-faint text-[11px]">
                           <span>+{s.relative_sec.toFixed(2)}s</span>
                           <span className="text-emerald-400 font-semibold">{s.status}</span>
+                        </div>
+                      </div>
+                    ))}
+
+                    {processSocketEvents.map((e) => (
+                      <div
+                        key={e.seq}
+                        className="p-2 rounded bg-inset border border-subtle flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <span className="uppercase text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                            SOCKET
+                          </span>
+                          <span className="text-slate-200 truncate font-mono">
+                            {e.action}: {e.target?.addr || e.target?.domain || 'socket'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-faint text-[11px]">
+                          <span>+{e.relative_sec.toFixed(2)}s</span>
                         </div>
                       </div>
                     ))}

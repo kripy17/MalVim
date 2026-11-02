@@ -58,6 +58,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
   );
   const [wsConnected, setWsConnected] = useState(false);
   const [showNotification, setShowNotification] = useState<string | null>(null);
+  const [isFinishModalOpen, setIsFinishModalOpen] = useState(false);
+  const [liveVerdict, setLiveVerdict] = useState<VerdictSummary | null>(null);
 
   const eventIndexRef = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -81,6 +83,28 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setSession((prev) => {
         if (prev.timeRemainingSec <= 1) {
           triggerNotification('Analysis countdown expired. Session terminating.');
+          if (currentSessionId !== 'demo') {
+            fetch(`/api/v1/sessions/${currentSessionId}/terminate`, { method: 'POST' }).catch(() => {});
+            fetch(`/api/v1/sessions/${currentSessionId}/verdict`)
+              .then((r) => r.json())
+              .then((v) => {
+                if (v && v.verdict) {
+                  setLiveVerdict({
+                    verdict: v.verdict,
+                    score: v.score ?? 0,
+                    confidence: v.confidence ?? 1.0,
+                    detectedSignatures: v.detectedSignatures || [],
+                    mitreTechniques: v.mitreTechniques || [],
+                    extractedConfigs: v.extractedConfigs,
+                  });
+                }
+              })
+              .catch(() => {});
+          }
+          setTimeout(() => {
+            setSession((s) => ({ ...s, status: 'completed' }));
+            setIsFinishModalOpen(true);
+          }, 1200);
           return { ...prev, timeRemainingSec: 0, status: 'terminating' };
         }
         return { ...prev, timeRemainingSec: prev.timeRemainingSec - 1 };
@@ -88,7 +112,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [session.status, triggerNotification]);
+  }, [session.status, currentSessionId, triggerNotification]);
 
   // Demo event streaming simulator
   useEffect(() => {
@@ -170,16 +194,21 @@ export function useTelemetryFeed(initialSessionId?: string) {
         // Do not force fallback to demo; allow EventSource to reconnect or await guest boot
       };
 
-      // Also fetch network sinks
-      fetch(`/api/v1/sessions/${currentSessionId}/network`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (Array.isArray(data)) setNetworkSinks(data);
-        })
-        .catch(() => {});
+      // Also poll network sinks periodically so live table reflects incoming flows
+      const pollNetwork = () => {
+        fetch(`/api/v1/sessions/${currentSessionId}/network`)
+          .then((res) => res.json())
+          .then((data) => {
+            if (Array.isArray(data)) setNetworkSinks(data);
+          })
+          .catch(() => {});
+      };
+      pollNetwork();
+      const networkInterval = window.setInterval(pollNetwork, 2000);
 
       return () => {
         sse.close();
+        clearInterval(networkInterval);
       };
     }
 
@@ -239,6 +268,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setNetworkSinks([]);
       setSelectedPid(null);
       setCurrentSessionId(newSessionId);
+      setIsFinishModalOpen(false);
+      setLiveVerdict(null);
 
       setSession((prev) => ({
         ...prev,
@@ -288,10 +319,31 @@ export function useTelemetryFeed(initialSessionId?: string) {
       timeRemainingSec: 0,
     }));
     triggerNotification('Session terminated. Unlinking COW overlay.');
+
+    if (currentSessionId !== 'demo') {
+      fetch(`/api/v1/sessions/${currentSessionId}/terminate`, { method: 'POST' }).catch(() => {});
+      fetch(`/api/v1/sessions/${currentSessionId}/verdict`)
+        .then((r) => r.json())
+        .then((v) => {
+          if (v && v.verdict) {
+            setLiveVerdict({
+              verdict: v.verdict,
+              score: v.score ?? 0,
+              confidence: v.confidence ?? 1.0,
+              detectedSignatures: v.detectedSignatures || [],
+              mitreTechniques: v.mitreTechniques || [],
+              extractedConfigs: v.extractedConfigs,
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
     setTimeout(() => {
       setSession((prev) => ({ ...prev, status: 'completed' }));
-    }, 1500);
-  }, [triggerNotification]);
+      setIsFinishModalOpen(true);
+    }, 1200);
+  }, [currentSessionId, triggerNotification]);
 
   // Reset or restart simulation
   const restartScenario = useCallback(() => {
@@ -344,9 +396,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Verdict calculation
   const verdict = useMemo<VerdictSummary>(() => {
+    if (liveVerdict) return liveVerdict;
     if (events.length < 5) return INITIAL_VERDICT;
     return FINAL_VERDICT;
-  }, [events.length]);
+  }, [liveVerdict, events.length]);
 
   return {
     session,
@@ -371,5 +424,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     terminateSession,
     restartScenario,
     switchSession,
+    isFinishModalOpen,
+    setIsFinishModalOpen,
   };
 }

@@ -30,6 +30,10 @@ interface TopBarProps {
   activeTheme: string;
   onSelectTheme: (theme: string, palette?: string) => void;
   onDetonateSuccess?: (detonationData: any) => void;
+  isOpenDetonateModal?: boolean;
+  onOpenDetonateModal?: () => void;
+  onCloseDetonateModal?: () => void;
+  onOpenFinishModal?: () => void;
 }
 
 const THEME_OPTIONS = [
@@ -56,10 +60,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeTheme,
   onSelectTheme,
   onDetonateSuccess,
+  isOpenDetonateModal,
+  onOpenDetonateModal,
+  onCloseDetonateModal,
+  onOpenFinishModal,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
-  const [showDetonateModal, setShowDetonateModal] = useState(false);
+  const [localShowDetonateModal, setLocalShowDetonateModal] = useState(false);
+
+  const showDetonateModal =
+    isOpenDetonateModal !== undefined ? isOpenDetonateModal : localShowDetonateModal;
+  const setShowDetonateModal = (show: boolean) => {
+    if (show) {
+      if (onOpenDetonateModal) onOpenDetonateModal();
+      else setLocalShowDetonateModal(true);
+    } else {
+      if (onCloseDetonateModal) onCloseDetonateModal();
+      else setLocalShowDetonateModal(false);
+    }
+  };
 
   // Format time mm:ss
   const minutes = Math.floor(session.timeRemainingSec / 60);
@@ -128,16 +148,38 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Middle: Session Status & Countdown Timer */}
       <div className="flex items-center gap-3">
         {/* State Pill */}
-        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-mono">
-          <span className={`w-2 h-2 rounded-full ${
-            session.status === 'interacting' || session.status === 'running'
-              ? 'bg-emerald-400 animate-record'
-              : session.status === 'terminating'
-              ? 'bg-red-500 animate-pulse'
-              : 'bg-amber-400'
-          }`} />
+        <div
+          onClick={
+            session.status === 'completed' && onOpenFinishModal ? onOpenFinishModal : undefined
+          }
+          className={`flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-mono ${
+            session.status === 'completed' && onOpenFinishModal
+              ? 'cursor-pointer hover:bg-elevated hover:border-indigo-400 text-indigo-300'
+              : ''
+          }`}
+          title={
+            session.status === 'completed'
+              ? 'Click to open Forensic Summary & Downloads'
+              : undefined
+          }
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              session.status === 'interacting' || session.status === 'running'
+                ? 'bg-emerald-400 animate-record'
+                : session.status === 'terminating'
+                ? 'bg-red-500 animate-pulse'
+                : session.status === 'completed'
+                ? 'bg-indigo-400'
+                : 'bg-amber-400'
+            }`}
+          />
           <span className="capitalize text-slate-300 font-medium">
-            {session.status === 'interacting' ? 'Active Detonation' : session.status}
+            {session.status === 'interacting'
+              ? 'Active Detonation'
+              : session.status === 'completed'
+              ? 'Detonation Completed (View Report)'
+              : session.status}
           </span>
         </div>
 

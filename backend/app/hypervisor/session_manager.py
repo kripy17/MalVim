@@ -26,7 +26,9 @@ from ..analysis.reporter import generate_forensic_report
 from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
 from ..analysis.verdict import VerdictSummary, calculate_verdict
 from ..core.config import settings
-from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from ..network.http_sink import HttpSink
+from ..network.pcap_parser import parse_pcap_file
+from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
 from .models import SessionConfig, SessionState, SessionStatus
 from .overlay import cleanup_cow_overlay, create_cow_overlay
 from .virtio_reader import VirtioReader
@@ -80,6 +82,12 @@ class HypervisorSession:
         self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
         self.events_history: list[GuestEvent] = []
         self.network_sinks: list[NetworkSinkEntry] = []
+        self.http_sink_port = 18000 + (vnc_display % 200)
+        self._http_sink: HttpSink | None = None
+        self._pcap_poller_task: asyncio.Task[None] | None = None
+        self._last_pcap_size = 0
+        self._seen_sink_signatures: set[str] = set()
+
         self.static_result: StaticAnalysisResult | None = None
         self.sample_name: str | None = None
         self.sample_bytes: bytes | None = None
@@ -156,9 +164,13 @@ class HypervisorSession:
 
         if self.config.enable_network:
             pcap_file = self.pcap_path.resolve()
+            guestfwd_rules = (
+                f",guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{self.http_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:8080-tcp:127.0.0.1:{self.http_sink_port}"
+            )
             args.extend([
                 "-netdev",
-                "user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2",
+                f"user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}",
                 "-device",
                 "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
                 "-object",
@@ -219,6 +231,27 @@ class HypervisorSession:
         logger.info("Spawning QEMU instance for session %s", self.session_id)
 
         try:
+            # Start synthetic HTTP sink before QEMU so guestfwd can bind to it
+            if self.config.enable_network:
+                try:
+                    def _on_http_sink_event(ev: GuestEvent, sink: NetworkSinkEntry) -> None:
+                        sig = f"{sink.type}:{sink.request}"
+                        if sig not in self._seen_sink_signatures:
+                            self._seen_sink_signatures.add(sig)
+                            self.network_sinks.append(sink)
+                            self.events_history.append(ev)
+                            self.events_queue.put_nowait(ev)
+
+                    self._http_sink = HttpSink(
+                        host="127.0.0.1",
+                        port=self.http_sink_port,
+                        session_id=self.session_id,
+                        on_event=_on_http_sink_event,
+                    )
+                    await self._http_sink.start()
+                except Exception as err:
+                    logger.warning("Failed to start synthetic HttpSink on port %d: %s", self.http_sink_port, err)
+
             self._process = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -265,6 +298,13 @@ class HypervisorSession:
                 self._reader_task = asyncio.create_task(
                     self._virtio_reader.run(),
                     name=f"virtio-reader-{self.session_id}",
+                )
+
+            # Start live PCAP poller if network enabled
+            if self.config.enable_network:
+                self._pcap_poller_task = asyncio.create_task(
+                    self._pcap_poller_loop(),
+                    name=f"pcap-poller-{self.session_id}",
                 )
 
             # Start asynchronous timeout supervisor
@@ -316,6 +356,15 @@ class HypervisorSession:
 
     def generate_report(self) -> tuple[dict[str, Any], str]:
         """Generate full JSON and self-contained HTML forensic reports."""
+        # Ensure any PCAP packets are dissected into network_sinks if not already present
+        if not self.network_sinks and self.pcap_path.exists() and self.pcap_path.stat().st_size >= 24:
+            try:
+                summary = parse_pcap_file(self.pcap_path)
+                if summary.network_sinks:
+                    self.network_sinks = list(summary.network_sinks)
+            except Exception as err:
+                logger.warning("Failed to parse pcap during report generation: %s", err)
+
         return generate_forensic_report(
             session_id=self.session_id,
             events=self.events_history,
@@ -352,13 +401,11 @@ class HypervisorSession:
             except asyncio.CancelledError:
                 pass
 
-        # Stop VirtIO reader
-        if self._virtio_reader:
-            await self._virtio_reader.close()
-        if self._reader_task and not self._reader_task.done():
-            self._reader_task.cancel()
+        # Cancel PCAP poller task
+        if self._pcap_poller_task and not self._pcap_poller_task.done():
+            self._pcap_poller_task.cancel()
             try:
-                await self._reader_task
+                await self._pcap_poller_task
             except asyncio.CancelledError:
                 pass
 
@@ -377,6 +424,23 @@ class HypervisorSession:
                     self._process.kill()
                     await self._process.wait()
             except ProcessLookupError:
+                pass
+
+        # Stop synthetic HTTP sink after QEMU exits so connections drop
+        if self._http_sink:
+            try:
+                await self._http_sink.stop()
+            except Exception as err:
+                logger.warning("Error stopping HttpSink: %s", err)
+
+        # Stop VirtIO reader
+        if self._virtio_reader:
+            await self._virtio_reader.close()
+        if self._reader_task and not self._reader_task.done():
+            self._reader_task.cancel()
+            try:
+                await self._reader_task
+            except asyncio.CancelledError:
                 pass
 
         # Generate forensic report before disk cleanup
@@ -417,6 +481,55 @@ class HypervisorSession:
                     await self.terminate(reason="timeout_expired")
                     break
 
+        except asyncio.CancelledError:
+            pass
+
+    async def _pcap_poller_loop(self) -> None:
+        """Periodically poll live capture.pcap for new DNS and network packets."""
+        try:
+            while not self._stop_event.is_set():
+                await asyncio.sleep(0.5)
+                if not self.pcap_path.exists():
+                    continue
+
+                curr_size = self.pcap_path.stat().st_size
+                if curr_size > self._last_pcap_size and curr_size >= 24:
+                    self._last_pcap_size = curr_size
+                    try:
+                        summary = parse_pcap_file(self.pcap_path)
+                        for sink in summary.network_sinks:
+                            sig = f"{sink.type}:{sink.request}"
+                            if sig not in self._seen_sink_signatures:
+                                self._seen_sink_signatures.add(sig)
+                                self.network_sinks.append(sink)
+                                rel_sec = sink.relative_sec or round(
+                                    time.time() - (self.status.started_at_epoch or time.time()), 2
+                                )
+                                ev = GuestEvent(
+                                    session_id=self.session_id,
+                                    timestamp_ns=time.time_ns(),
+                                    relative_sec=rel_sec,
+                                    category="network",
+                                    action=f"connect_{sink.type}",
+                                    actor=ActorInfo(pid=sink.pid or 1, exe="network"),
+                                    target=EventTarget(
+                                        type="socket",
+                                        addr=sink.request,
+                                        protocol=sink.type,
+                                        details={
+                                            "status": sink.status,
+                                            "bytes": sink.bytes,
+                                            "response": sink.response,
+                                        },
+                                    ),
+                                    tags=[f"net_{sink.type}", "T1071"],
+                                    severity="suspicious" if sink.type in ("dns", "http", "https") else "info",
+                                    source="pcap_sniffer",
+                                )
+                                self.events_history.append(ev)
+                                self.events_queue.put_nowait(ev)
+                    except Exception as err:
+                        logger.debug("Error parsing live pcap for session %s: %s", self.session_id, err)
         except asyncio.CancelledError:
             pass
 
