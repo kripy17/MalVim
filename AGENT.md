@@ -19,7 +19,7 @@ Welcome, Agent. This document is the primary operating manual and state synchron
 
 1. **Strict Clean-Room MIT Licensing**:
    - MalVim is 100% MIT-licensed.
-   - Untracked reference repositories in `refs/` (`CAPEv2`, `cuckoo3`, `drakvuf-sandbox`, `flare-fakenet-ng`, `noVNC`) are GPLv3, EUPL, and MPL.
+   - Untracked reference repositories in `refs/` (`CAPEv2`, `cuckoo3`, `drakvuf-sandbox`, `flare-fakenet-ng`, `noVNC`, `anyrun`) are studied for behavioral and architectural modeling only.
    - **NEVER** copy code, internal variable names, class names, or function signatures from `refs/`.
 2. **Honest Telemetry Only**:
    - Zero synthetic/fake telemetry in production pipelines.
