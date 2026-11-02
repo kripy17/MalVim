@@ -97,9 +97,26 @@ def build_process_tree(
         if not exe and cmdline:
             exe = cmdline.split()[0]
         if not exe:
+            for e in evs:
+                if e.target and e.target.path:
+                    exe = e.target.path
+                    break
+        if not exe:
             exe = f"proc_{pid}"
 
+        base_name = Path(exe).name.lower() if exe else ""
+
+        # Filter kernel threads (PPID == 2, kworkers, or empty exe/cmdline)
+        if ppid == 2:
+            continue
+        if base_name.startswith(("kworker", "ksoftirqd", "rcu_", "migration", "cpuhp", "kthreadd", "idle_inject")):
+            continue
+        if not exe and not cmdline and pid > 1:
+            continue
+
         name = Path(exe).name or f"pid_{pid}"
+        if name.startswith("./"):
+            name = name[2:]
 
         # Detect exit status and end time
         end_time: float | None = None
@@ -171,8 +188,18 @@ def build_process_tree(
         else:
             root_nodes.append(node)
 
-    # Sort root nodes by startTimeSec
-    root_nodes.sort(key=lambda n: n.startTimeSec)
+    # Helper to detect if a branch contains detonation activity
+    def is_detonation_branch(node: ProcessNodeData) -> bool:
+        if any(t in node.tags for t in ("sample_root", "execution:entry", "payload:dropped")):
+            return True
+        if "/tmp/" in node.exe or "/dev/shm/" in node.exe or "/var/tmp/" in node.exe:
+            return True
+        if node.risk in ("malicious", "suspicious"):
+            return True
+        return any(is_detonation_branch(child) for child in node.children)
+
+    # Sort root nodes: Detonation branch root FIRST, then by startTimeSec
+    root_nodes.sort(key=lambda n: (not is_detonation_branch(n), n.startTimeSec))
     return root_nodes
 
 

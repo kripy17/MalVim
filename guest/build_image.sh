@@ -137,16 +137,54 @@ echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"acto
         for p in /proc/[0-9]*; do
             [ -d "$p" ] || continue
             PID=${p#/proc/}
+            [ "$PID" -lt 50 ] 2>/dev/null && continue
             case " $KNOWN_PIDS " in
                 *" $PID "*) ;;
                 *)
                     KNOWN_PIDS="$KNOWN_PIDS $PID"
-                    CMD=$(cat "$p/cmdline" 2>/dev/null | tr '\0' ' ' || echo "process")
-                    EXE=$(readlink "$p/exe" 2>/dev/null || echo "$CMD")
-                    if [ "$EXE" != "/bin/sh" ] && [ "$EXE" != "/sbin/init" ] && [ "$EXE" != "/bin/busybox" ]; then
-                        T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
-                        echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$PID,\"ppid\":1,\"exe\":\"$EXE\",\"cmdline\":\"$CMD\"},\"target\":{\"type\":\"process\",\"path\":\"$EXE\"},\"tags\":[\"process:spawn\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+                    # Read PPID from stat
+                    PPID=0
+                    if [ -f "$p/stat" ]; then
+                        PPID=$(sed -n 's/.*) [A-Za-z] \([0-9]*\).*/\1/p' "$p/stat" 2>/dev/null || echo 0)
                     fi
+                    [ "$PPID" -eq 0 ] 2>/dev/null && [ "$PID" -ne 1 ] && continue
+                    [ "$PPID" -eq 2 ] 2>/dev/null && continue
+
+                    COMM=$(cat "$p/comm" 2>/dev/null | tr -d '\n\r' || echo "")
+                    # Filter kernel worker threads by comm
+                    case "$COMM" in
+                        kworker*|ksoftirqd*|rcu_*|migration*|cpuhp*|kthreadd*|idle_inject*) continue ;;
+                    esac
+
+                    CMD=$(cat "$p/cmdline" 2>/dev/null | tr '\0' ' ' || echo "")
+                    EXE=$(readlink "$p/exe" 2>/dev/null || echo "$COMM")
+                    [ -z "$EXE" ] && EXE="$COMM"
+
+                    # Skip if no cmdline and no exe (kernel thread)
+                    [ -z "$CMD" ] && [ "$EXE" = "$COMM" ] && [ ! -x "/bin/$COMM" ] && [ ! -x "/sbin/$COMM" ] && [ ! -x "/usr/bin/$COMM" ] && continue
+
+                    # Skip shell itself and launcher
+                    [ "$PID" -eq $$ ] 2>/dev/null && continue
+                    [ "$COMM" = "sh" ] || [ "$COMM" = "agent_launcher." ] || [ "$COMM" = "agent_shell.sh" ] && continue
+
+                    # Default to clean severity for background daemons; only flag volatile directories
+                    SEV="clean"
+                    TAGS='["process:spawn"]'
+                    case "$EXE" in
+                        /tmp/*|/dev/shm/*|/var/tmp/*)
+                            SEV="suspicious"
+                            TAGS='["process:spawn","staging:tmp"]'
+                            ;;
+                    esac
+                    case "$CMD" in
+                        */tmp/*|*/dev/shm/*|*/var/tmp/*)
+                            SEV="suspicious"
+                            TAGS='["process:spawn","staging:tmp"]'
+                            ;;
+                    esac
+
+                    T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                    echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$PID,\"ppid\":$PPID,\"exe\":\"$EXE\",\"cmdline\":\"$CMD\"},\"target\":{\"type\":\"process\",\"path\":\"$EXE\"},\"tags\":$TAGS,\"severity\":\"$SEV\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
                     ;;
             esac
         done

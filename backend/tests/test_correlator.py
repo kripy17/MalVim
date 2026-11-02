@@ -114,3 +114,75 @@ def test_network_sink_attribution_and_timeline():
     assert timeline[0]["source"] == "event"
     assert timeline[1]["relative_sec"] == 2.0
     assert timeline[1]["source"] == "network_sink"
+
+
+def test_filter_kernel_threads():
+    """Verify kernel threads (PPID 2, kworkers, empty cmdline) are filtered."""
+    ev_kworker = GuestEvent(
+        session_id="test",
+        relative_sec=0.2,
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=12, ppid=2, exe="kworker/u2:0", cmdline=""),
+    )
+    ev_kthread = GuestEvent(
+        session_id="test",
+        relative_sec=0.3,
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=15, ppid=2, exe="rcu_preempt", cmdline=""),
+    )
+    ev_real = GuestEvent(
+        session_id="test",
+        relative_sec=1.0,
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=120, ppid=1, exe="/sbin/dhcpcd", cmdline="/sbin/dhcpcd eth0"),
+        severity="clean",
+    )
+
+    nodes = build_process_tree([ev_kworker, ev_kthread, ev_real])
+    assert len(nodes) == 1
+    assert nodes[0].pid == 120
+    assert nodes[0].name == "dhcpcd"
+
+
+def test_detonation_branch_anchored_first():
+    """Verify the detonation hierarchy (sh -> sample) is sorted to the top root."""
+    ev_daemon = GuestEvent(
+        session_id="test",
+        relative_sec=0.1,  # Started earlier
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=110, ppid=1, exe="/sbin/syslogd", cmdline="/sbin/syslogd -n"),
+        severity="clean",
+    )
+    ev_sh = GuestEvent(
+        session_id="test",
+        relative_sec=1.0,
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=300, ppid=1, exe="/bin/sh", cmdline="/bin/sh"),
+        severity="info",
+    )
+    ev_sample = GuestEvent(
+        session_id="test",
+        relative_sec=1.2,
+        category="process",
+        action="execve",
+        actor=ActorInfo(pid=301, ppid=300, exe="/tmp/sample.elf", cmdline="./sample.elf"),
+        severity="malicious",
+        tags=["sample_root", "execution:entry"],
+    )
+
+    nodes = build_process_tree([ev_daemon, ev_sh, ev_sample])
+    assert len(nodes) == 2
+    # Detonation branch root (sh -> sample.elf) must be anchored at index 0 despite starting later
+    assert nodes[0].pid == 300
+    assert nodes[0].name == "sh"
+    assert len(nodes[0].children) == 1
+    assert nodes[0].children[0].pid == 301
+    assert nodes[0].children[0].name == "sample.elf"
+    assert nodes[1].pid == 110
+    assert nodes[1].name == "syslogd"
+

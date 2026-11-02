@@ -129,10 +129,17 @@ class VirtIOChannel:
 
 
 def get_proc_info(pid: int) -> dict[str, Any]:
-    """Inspect /proc/<pid> to extract executable path and command line."""
+    """Inspect /proc/<pid> to extract executable path, comm, command line, and ppid."""
     exe = ""
     cmdline = ""
+    comm = ""
     ppid = 0
+    try:
+        with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="replace") as f:
+            comm = f.read().strip()
+    except Exception:
+        pass
+
     try:
         exe = os.readlink(f"/proc/{pid}/exe")
     except Exception:
@@ -146,14 +153,20 @@ def get_proc_info(pid: int) -> dict[str, Any]:
         pass
 
     try:
-        with open(f"/proc/{pid}/stat", "r") as f:
-            parts = f.read().split()
-            if len(parts) >= 4:
-                ppid = int(parts[3])
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+            rparen = content.rfind(")")
+            if rparen != -1:
+                fields = content[rparen + 1:].split()
+                if len(fields) >= 2:
+                    ppid = int(fields[1])
     except Exception:
         pass
 
-    return {"exe": exe, "cmdline": cmdline, "ppid": ppid}
+    if not exe and comm:
+        exe = comm
+
+    return {"exe": exe, "comm": comm, "cmdline": cmdline, "ppid": ppid}
 
 
 class InGuestAgent:
@@ -371,12 +384,30 @@ class InGuestAgent:
                 for entry in os.listdir("/proc"):
                     if entry.isdigit():
                         pid = int(entry)
+                        # Filter kernel threads (< 50, empty cmdline, etc.)
+                        if pid < 50 and pid != 1:
+                            continue
                         current_pids.add(pid)
                         if pid not in known_pids:
                             info = get_proc_info(pid)
                             known_pids[pid] = info
+                            # Skip kernel threads
+                            if info["ppid"] in (0, 2) and pid != 1:
+                                continue
+                            if not info["cmdline"] and not info["exe"]:
+                                continue
+                            comm_name = info.get("comm", "")
+                            if comm_name.startswith(("kworker", "ksoftirqd", "rcu_", "migration", "cpuhp", "kthreadd", "idle_inject")):
+                                continue
+
                             if info["exe"] and not info["exe"].startswith("/usr/bin/python"):
-                                is_mal = pid in self.tracked_pids or "/tmp" in info["exe"] or "/dev/shm" in info["exe"]
+                                is_mal = (
+                                    pid in self.tracked_pids
+                                    or "/tmp" in info["exe"]
+                                    or "/dev/shm" in info["exe"]
+                                    or "/var/tmp" in info["exe"]
+                                    or "/tmp" in info["cmdline"]
+                                )
                                 self.channel.emit({
                                     "category": "process",
                                     "action": "execve",
@@ -388,7 +419,7 @@ class InGuestAgent:
                                         "cmdline": info["cmdline"],
                                     },
                                     "target": {"type": "process", "path": info["exe"]},
-                                    "tags": ["T1059", "process:spawn"],
+                                    "tags": ["process:spawn", "staging:tmp"] if is_mal else ["process:spawn"],
                                     "severity": "suspicious" if is_mal else "clean",
                                     "source": "virtio_serial",
                                 })
