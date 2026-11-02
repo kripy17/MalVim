@@ -1,0 +1,166 @@
+"""Host-Side VirtIO Serial Socket Reader & Telemetry Demuxer.
+
+Listens on session agent socket (/tmp/malvim/sessions/{id}/agent.sock).
+Parses line-delimited JSON events out-of-band without guest network dependencies.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+from ..telemetry.models import EventTarget, GuestEvent
+
+logger = logging.getLogger("malvim.hypervisor.virtio_reader")
+
+
+def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
+    """Apply rule-based MITRE ATT&CK tagging and risk scoring."""
+    exe = event.actor.exe.lower()
+    cmd = event.actor.cmdline.lower()
+    path = (event.target.path or "").lower() if event.target else ""
+
+    # Rule 1: Execution from volatile directories
+    if any(loc in exe or loc in path for loc in ("/tmp/", "/dev/shm/", "/var/tmp/")):
+        if "T1059" not in event.tags:
+            event.tags.append("T1059")
+        if "defense-evasion" not in event.tags:
+            event.tags.append("defense-evasion")
+        if event.severity != "malicious":
+            event.severity = "suspicious"
+
+    # Rule 2: Hidden dotfiles
+    if any(seg.startswith(".") for seg in Path(path).parts if seg not in (".", "..")):
+        if "T1564.001" not in event.tags:
+            event.tags.append("T1564.001")
+        if event.severity != "malicious":
+            event.severity = "suspicious"
+
+    # Rule 3: Permission modifications
+    if event.action in ("chmod", "fchmod", "fchmodat") or "chmod +x" in cmd:
+        if "T1222.002" not in event.tags:
+            event.tags.append("T1222.002")
+        if event.severity != "malicious":
+            event.severity = "suspicious"
+
+    # Rule 4: Suspicious process tools
+    if any(tool in exe for tool in ("curl", "wget", "nc", "ncat", "bash", "sh")):
+        if any(ip in cmd for ip in ("http://", "https://", "stratum+tcp://")):
+            if "T1105" not in event.tags:
+                event.tags.append("T1105")
+            event.severity = "malicious"
+
+    return event
+
+
+class VirtioReader:
+    """Asynchronous background worker streaming events from QEMU VirtIO serial socket."""
+
+    def __init__(
+        self,
+        session_id: str,
+        socket_path: Path,
+        events_queue: asyncio.Queue[GuestEvent],
+        events_history: list[GuestEvent] | None = None,
+        max_connect_attempts: int = 25,
+        retry_delay_sec: float = 0.4,
+    ) -> None:
+        self.session_id = session_id
+        self.socket_path = socket_path
+        self.events_queue = events_queue
+        self.events_history = events_history if events_history is not None else []
+        self.max_connect_attempts = max_connect_attempts
+        self.retry_delay_sec = retry_delay_sec
+
+        self._seq = 0
+        self._start_time_ns = time.time_ns()
+        self._running = False
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+
+        # Metrics
+        self.events_received = 0
+        self.bytes_read = 0
+        self.malformed_lines_count = 0
+
+    async def connect(self) -> bool:
+        """Attempt to connect to QEMU's UNIX domain socket with retry loop."""
+        for attempt in range(1, self.max_connect_attempts + 1):
+            if not self._running:
+                return False
+
+            if self.socket_path.exists():
+                try:
+                    self._reader, self._writer = await asyncio.open_unix_connection(
+                        str(self.socket_path.resolve())
+                    )
+                    logger.info("Connected to VirtIO socket for session %s (attempt %d)", self.session_id, attempt)
+                    return True
+                except (ConnectionRefusedError, FileNotFoundError, OSError) as err:
+                    logger.debug("Socket connection retry %d: %s", attempt, err)
+
+            await asyncio.sleep(self.retry_delay_sec)
+
+        logger.warning("VirtIO socket connection timed out for session %s at %s", self.session_id, self.socket_path)
+        return False
+
+    async def run(self) -> None:
+        """Continuous reading loop parsing NDJSON from VirtIO socket."""
+        self._running = True
+        connected = await self.connect()
+        if not connected:
+            self._running = False
+            return
+
+        assert self._reader is not None
+
+        try:
+            while self._running:
+                line_bytes = await self._reader.readline()
+                if not line_bytes:
+                    logger.info("VirtIO socket reached EOF for session %s", self.session_id)
+                    break
+
+                self.bytes_read += len(line_bytes)
+                line = line_bytes.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+
+                self._seq += 1
+                event = GuestEvent.from_json_line(
+                    line=line,
+                    session_id=self.session_id,
+                    default_seq=self._seq,
+                    start_time_ns=self._start_time_ns,
+                )
+
+                if event.action == "malformed_telemetry":
+                    self.malformed_lines_count += 1
+                else:
+                    event = enrich_event_heuristics(event)
+
+                self.events_received += 1
+                self.events_history.append(event)
+                await self.events_queue.put(event)
+
+        except asyncio.CancelledError:
+            logger.debug("VirtioReader task cancelled for session %s", self.session_id)
+        except Exception as err:
+            logger.error("Error in VirtioReader loop for session %s: %s", self.session_id, err)
+        finally:
+            await self.close()
+
+    async def close(self) -> None:
+        """Close connection cleanly."""
+        self._running = False
+        if self._writer:
+            try:
+                self._writer.close()
+                await self._writer.wait_closed()
+            except Exception:
+                pass
+            self._writer = None
+            self._reader = None

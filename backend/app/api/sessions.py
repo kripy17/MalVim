@@ -1,0 +1,149 @@
+"""FastAPI REST & SSE Router for MalVim Hypervisor Sessions."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from ..hypervisor.models import SessionConfig, SessionStatus
+from ..hypervisor.session_manager import HypervisorError, SessionManager
+from ..telemetry.models import GuestEvent
+
+router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+# Singleton session manager instance across API lifetime
+_manager: SessionManager | None = None
+
+
+def get_manager() -> SessionManager:
+    global _manager
+    if _manager is None:
+        _manager = SessionManager()
+    return _manager
+
+
+def set_manager(manager: SessionManager) -> None:
+    global _manager
+    _manager = manager
+
+
+class CreateSessionRequest(BaseModel):
+    session_id: str | None = None
+    timeout_sec: int = Field(default=120, ge=10, le=600)
+    ram_mb: int = Field(default=2048, ge=512, le=16384)
+    smp_cores: int = Field(default=2, ge=1, le=8)
+    enable_kvm: bool = True
+    enable_virtio: bool = True
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
+    """Create and spawn a disposable QEMU/KVM malware detonation session."""
+    manager = get_manager()
+    config = SessionConfig(
+        session_id=req.session_id or f"sess_{int(asyncio.get_event_loop().time() * 1000):x}",
+        timeout_sec=req.timeout_sec,
+        ram_mb=req.ram_mb,
+        smp_cores=req.smp_cores,
+        enable_kvm=req.enable_kvm,
+        enable_virtio=req.enable_virtio,
+    )
+    try:
+        session = await manager.create_session(config)
+        await session.spawn()
+        return {
+            "status": "created",
+            "session": session.status,
+            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+        }
+    except HypervisorError as err:
+        raise HTTPException(status_code=500, detail=str(err)) from err
+
+
+@router.get("")
+async def list_sessions() -> list[SessionStatus]:
+    """List all registered and active analysis sessions."""
+    manager = get_manager()
+    return manager.list_sessions()
+
+
+@router.get("/{session_id}")
+async def get_session(session_id: str) -> dict[str, Any]:
+    """Get live status and telemetry metrics for a session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return {
+        "session": session.status,
+        "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+        "events_count": len(session.events_history),
+    }
+
+
+@router.post("/{session_id}/extend")
+async def extend_session(session_id: str, seconds: int = 60) -> dict[str, Any]:
+    """Add +60s (or custom seconds) to session countdown."""
+    manager = get_manager()
+    try:
+        remaining = manager.extend_session(session_id, seconds)
+        return {"session_id": session_id, "time_remaining_sec": remaining}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
+@router.post("/{session_id}/terminate")
+async def terminate_session(session_id: str) -> dict[str, Any]:
+    """Terminate hypervisor execution and destroy temporary COW overlay."""
+    manager = get_manager()
+    try:
+        status_info = await manager.terminate_session(session_id)
+        return {"status": "terminated", "session": status_info}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
+@router.get("/{session_id}/events/history")
+async def get_events_history(session_id: str) -> list[dict[str, Any]]:
+    """Get all telemetry events received so far for this session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return [ev.to_dict() for ev in session.get_events()]
+
+
+@router.get("/{session_id}/events")
+async def stream_session_events(session_id: str) -> StreamingResponse:
+    """Stream telemetry events live via Server-Sent Events (SSE)."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        # Send initial history batch
+        for historic_event in session.get_events():
+            yield f"data: {historic_event.to_json()}\n\n"
+
+        # Stream live arrivals
+        async for live_event in session.stream_events():
+            yield f"data: {live_event.to_json()}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

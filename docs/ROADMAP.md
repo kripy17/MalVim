@@ -36,12 +36,12 @@ flowchart LR
 - [x] Implement session timeout guardian and cleanup routines (`terminate_session` unlinks overlay and terminates QEMU process cleanly).
 
 ## Stage 3: In-Guest Telemetry Tap (VirtIO Serial Engine)
-- [ ] Build minimal, reproducible Linux guest image (`guest/build_image.sh` using Alpine or minimal Debian Desktop).
-- [ ] Author lightweight in-guest monitor daemon (`guest/agent.py`):
+- [x] Build minimal, reproducible Linux guest image (`guest/build_image.sh` using Alpine or minimal Debian Desktop).
+- [x] Author lightweight in-guest monitor daemon (`guest/agent.py`):
   - Captures process spawns (`execve`, `clone`), file writes, and network connection attempts.
   - Formats events into MalVim JSON protocol.
   - Writes directly to `/dev/virtio-ports/malvim.agent`.
-- [ ] Host-side VirtIO socket reader:
+- [x] Host-side VirtIO socket reader:
   - Listens on UNIX domain socket `/tmp/sessions/{id}/agent.sock`.
   - Deserializes events and feeds MalVim's live SSE stream to the React UI.
 

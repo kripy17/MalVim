@@ -17,12 +17,15 @@ import os
 import signal
 import time
 import uuid
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
 from ..core.config import settings
+from ..telemetry.models import GuestEvent
 from .models import SessionConfig, SessionState, SessionStatus
 from .overlay import cleanup_cow_overlay, create_cow_overlay
+from .virtio_reader import VirtioReader
 
 logger = logging.getLogger("malvim.hypervisor.session_manager")
 
@@ -65,6 +68,12 @@ class HypervisorSession:
             duration_sec=config.timeout_sec,
         )
 
+        # Telemetry ingestion queues
+        self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
+        self.events_history: list[GuestEvent] = []
+        self._virtio_reader: VirtioReader | None = None
+        self._reader_task: asyncio.Task[None] | None = None
+
         self._process: asyncio.subprocess.Process | None = None
         self._supervisor_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -85,21 +94,17 @@ class HypervisorSession:
             str(self.config.smp_cores),
             "-name",
             f"malvim-{self.session_id}",
-            # Hardened copy-on-write overlay drive
             "-drive",
             f"file={self.overlay_path.resolve()},format=qcow2,if=virtio",
-            # Native VNC with integrated WebSocket endpoint
             "-vnc",
             f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
         ]
 
-        # KVM hardware acceleration
         if self.config.enable_kvm and self.is_kvm_available:
             args.extend(["-enable-kvm", "-cpu", "host"])
         else:
             args.extend(["-cpu", "qemu64"])
 
-        # Out-of-band VirtIO serial telemetry port
         if self.config.enable_virtio:
             args.extend([
                 "-device",
@@ -110,10 +115,7 @@ class HypervisorSession:
                 f"virtserialport,chardev=agent_sock,name={settings.VIRTIO_PORT_NAME}",
             ])
 
-        # Isolated guest network (Default isolated / bridge mode)
-        # In early stages before bridge setup, default to safe user network or none
         args.extend(["-net", "none"])
-
         return args
 
     async def initialize(self) -> None:
@@ -130,7 +132,6 @@ class HypervisorSession:
             self.status.error_message = err
             raise FileNotFoundError(err)
 
-        # Fast copy-on-write overlay creation
         try:
             _, creation_ms = create_cow_overlay(
                 base_image=base_image,
@@ -150,13 +151,13 @@ class HypervisorSession:
         )
 
     async def spawn(self) -> None:
-        """Execute QEMU process asynchronously and launch countdown guardian."""
+        """Execute QEMU process asynchronously and start VirtIO reader + timer guardian."""
         if self.status.state != SessionState.INITIALIZING:
             await self.initialize()
 
         self.status.state = SessionState.SPAWNING
         cmd = self.build_qemu_args()
-        logger.info("Spawning QEMU instance for session %s: %s", self.session_id, " ".join(cmd))
+        logger.info("Spawning QEMU instance for session %s", self.session_id)
 
         try:
             self._process = await asyncio.create_subprocess_exec(
@@ -167,6 +168,19 @@ class HypervisorSession:
             self.status.qemu_pid = self._process.pid
             self.status.state = SessionState.INTERACTING
             logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
+
+            # Start VirtIO socket reader
+            if self.config.enable_virtio:
+                self._virtio_reader = VirtioReader(
+                    session_id=self.session_id,
+                    socket_path=self.agent_socket_path,
+                    events_queue=self.events_queue,
+                    events_history=self.events_history,
+                )
+                self._reader_task = asyncio.create_task(
+                    self._virtio_reader.run(),
+                    name=f"virtio-reader-{self.session_id}",
+                )
 
             # Start asynchronous timeout supervisor
             self._stop_event.clear()
@@ -193,13 +207,22 @@ class HypervisorSession:
         )
         self.status.time_remaining_sec = new_remaining
         self.status.duration_sec += seconds
-        logger.info(
-            "Extended session %s by +%ds (Remaining: %ds)",
-            self.session_id,
-            seconds,
-            self.status.time_remaining_sec,
-        )
+        logger.info("Extended session %s by +%ds (Remaining: %ds)", self.session_id, seconds, self.status.time_remaining_sec)
         return self.status.time_remaining_sec
+
+    def get_events(self) -> list[GuestEvent]:
+        """Return history of all events captured so far."""
+        return list(self.events_history)
+
+    async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:
+        """Yield events in real-time as they are deserialized."""
+        while not self._stop_event.is_set():
+            try:
+                event = await asyncio.wait_for(self.events_queue.get(), timeout=1.0)
+                yield event
+            except asyncio.TimeoutError:
+                if self.status.state.is_terminal:
+                    break
 
     async def terminate(self, reason: str = "requested") -> None:
         """Teardown QEMU process cleanly and destroy ephemeral overlay."""
@@ -210,7 +233,7 @@ class HypervisorSession:
         self._stop_event.set()
         logger.info("Terminating session %s (reason: %s)", self.session_id, reason)
 
-        # 1. Cancel supervisor task
+        # Cancel supervisor task
         if self._supervisor_task and not self._supervisor_task.done():
             self._supervisor_task.cancel()
             try:
@@ -218,7 +241,17 @@ class HypervisorSession:
             except asyncio.CancelledError:
                 pass
 
-        # 2. Terminate QEMU process
+        # Stop VirtIO reader
+        if self._virtio_reader:
+            await self._virtio_reader.close()
+        if self._reader_task and not self._reader_task.done():
+            self._reader_task.cancel()
+            try:
+                await self._reader_task
+            except asyncio.CancelledError:
+                pass
+
+        # Terminate QEMU process
         if self._process and self._process.returncode is None:
             try:
                 self._process.terminate()
@@ -229,17 +262,13 @@ class HypervisorSession:
                     )
                     logger.info("QEMU PID %d exited cleanly (SIGTERM)", self.status.qemu_pid)
                 except asyncio.TimeoutError:
-                    logger.warning(
-                        "QEMU PID %d did not exit after %.1fs. Sending SIGKILL.",
-                        self.status.qemu_pid,
-                        settings.CLEANUP_GRACE_PERIOD_SEC,
-                    )
+                    logger.warning("QEMU PID %d did not exit cleanly. Sending SIGKILL.", self.status.qemu_pid)
                     self._process.kill()
                     await self._process.wait()
             except ProcessLookupError:
                 pass
 
-        # 3. Destroy temporary copy-on-write overlay and socket artifacts
+        # Destroy temporary overlay and session directory
         self.status.state = SessionState.POSTPROCESSING
         try:
             cleanup_cow_overlay(self.overlay_path, remove_parent_dir=True)
@@ -256,19 +285,13 @@ class HypervisorSession:
             while not self._stop_event.is_set():
                 await asyncio.sleep(1.0)
 
-                # Check process liveliness
                 if self._process and self._process.returncode is not None:
                     exit_code = self._process.returncode
-                    logger.warning(
-                        "QEMU process exited unexpectedly with code %d for session %s",
-                        exit_code,
-                        self.session_id,
-                    )
+                    logger.warning("QEMU exited unexpectedly with code %d for session %s", exit_code, self.session_id)
                     self.status.error_message = f"Hypervisor crashed or exited with code {exit_code}"
                     self.status.state = SessionState.FAILED
                     break
 
-                # Decrement timer
                 self.status.time_remaining_sec -= 1
                 if self.status.time_remaining_sec <= 0:
                     logger.info("Session %s expired (timeout reached)", self.session_id)
@@ -289,7 +312,6 @@ class SessionManager:
         self._lock = asyncio.Lock()
 
     def _allocate_ports(self) -> tuple[int, int]:
-        """Allocate next available VNC display and WebSocket port."""
         for offset in range(settings.MAX_CONCURRENT_SESSIONS):
             display = settings.VNC_DISPLAY_START + offset
             if display not in self._allocated_displays:
@@ -307,7 +329,6 @@ class SessionManager:
         self,
         config: SessionConfig | None = None,
     ) -> HypervisorSession:
-        """Provision, branch, and register a new analysis session."""
         async with self._lock:
             session_id = config.session_id if config else f"sess_{uuid.uuid4().hex[:8]}"
             if not config:
@@ -334,7 +355,6 @@ class SessionManager:
             raise
 
     async def start_session(self, session_id: str) -> SessionStatus:
-        """Boot the QEMU hypervisor for an initialized session."""
         session = self._sessions.get(session_id)
         if not session:
             raise KeyError(f"Session {session_id} not found")
@@ -343,22 +363,18 @@ class SessionManager:
         return session.status
 
     def get_session(self, session_id: str) -> HypervisorSession | None:
-        """Retrieve a session by ID."""
         return self._sessions.get(session_id)
 
     def list_sessions(self) -> list[SessionStatus]:
-        """Return status snapshots for all registered sessions."""
         return [sess.status for sess in self._sessions.values()]
 
     def extend_session(self, session_id: str, seconds: int = 60) -> int:
-        """Add time to an active session."""
         session = self._sessions.get(session_id)
         if not session:
             raise KeyError(f"Session {session_id} not found")
         return session.extend_time(seconds)
 
     async def terminate_session(self, session_id: str) -> SessionStatus:
-        """Terminate session and free its resources."""
         session = self._sessions.get(session_id)
         if not session:
             raise KeyError(f"Session {session_id} not found")
@@ -370,7 +386,6 @@ class SessionManager:
         return session.status
 
     async def shutdown_all(self) -> None:
-        """Terminate all active sessions cleanly."""
         active = [s for s in self._sessions.values() if s.status.state.is_active]
         if active:
             logger.info("Shutting down %d active hypervisor sessions...", len(active))

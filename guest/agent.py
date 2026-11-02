@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""MalVim In-Guest Sensor & Execution Agent.
+
+Zero-dependency Python 3 daemon running inside the guest VM.
+Transmits process spawns, file writes, and execution telemetry
+out-of-band over /dev/virtio-ports/malvim.agent directly to the host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, BinaryIO, TextIO
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("malvim.agent")
+
+# Default paths
+DEFAULT_VIRTIO_PORT = "/dev/virtio-ports/malvim.agent"
+DEFAULT_SAMPLE_PATH = "/tmp/sample.elf"
+WATCH_DIRS = [Path("/tmp"), Path("/dev/shm"), Path("/var/tmp")]
+
+# Netlink Connector constants
+CN_IDX_PROC = 0x1
+CN_VAL_PROC = 0x1
+PROC_CN_MCAST_LISTEN = 1
+PROC_EVENT_NONE = 0x00000000
+PROC_EVENT_FORK = 0x00000001
+PROC_EVENT_EXEC = 0x00000002
+PROC_EVENT_UID = 0x00000004
+PROC_EVENT_GID = 0x00000040
+PROC_EVENT_EXIT = 0x80000000
+
+
+class VirtIOChannel:
+    """Out-of-band communication channel to host."""
+
+    def __init__(self, port_path: str | None = None, socket_path: str | None = None, use_stdout: bool = False):
+        self.port_path = port_path or os.environ.get("MALVIM_VIRTIO_PORT", DEFAULT_VIRTIO_PORT)
+        self.socket_path = socket_path or os.environ.get("MALVIM_AGENT_SOCKET")
+        self.use_stdout = use_stdout
+        self._file: TextIO | None = None
+        self._sock: socket.socket | None = None
+
+    def connect(self) -> bool:
+        if self.use_stdout:
+            self._file = sys.stdout
+            return True
+
+        if self.socket_path:
+            try:
+                self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self._sock.connect(self.socket_path)
+                self._file = self._sock.makefile("w", buffering=1, encoding="utf-8")
+                logger.info("Connected to host UNIX domain socket: %s", self.socket_path)
+                return True
+            except Exception as err:
+                logger.warning("Failed to connect to socket %s: %s", self.socket_path, err)
+
+        if Path(self.port_path).exists():
+            try:
+                self._file = open(self.port_path, "w", buffering=1, encoding="utf-8")
+                logger.info("Opened VirtIO serial port: %s", self.port_path)
+                return True
+            except Exception as err:
+                logger.warning("Failed to open %s: %s", self.port_path, err)
+
+        # Fallback to stdout if in dev/container mode
+        logger.warning("VirtIO channel unavailable; falling back to stdout.")
+        self._file = sys.stdout
+        return True
+
+    def emit(self, event: dict[str, Any]) -> None:
+        if not self._file:
+            return
+        try:
+            line = json.dumps(event, separators=(",", ":")) + "\n"
+            self._file.write(line)
+            self._file.flush()
+        except (BrokenPipeError, OSError) as err:
+            logger.debug("Channel pipe closed: %s", err)
+            self._file = None
+        except Exception as err:
+            logger.error("Failed to emit event: %s", err)
+
+    def close(self) -> None:
+        if self._file and self._file != sys.stdout:
+            try:
+                self._file.close()
+            except Exception:
+                pass
+        if self._sock:
+            try:
+                self._sock.close()
+            except Exception:
+                pass
+
+
+def get_proc_info(pid: int) -> dict[str, Any]:
+    """Inspect /proc/<pid> to extract executable path and command line."""
+    exe = ""
+    cmdline = ""
+    ppid = 0
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except Exception:
+        pass
+
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+            cmdline = " ".join(part.decode("utf-8", errors="replace") for part in raw.split(b"\x00") if part)
+    except Exception:
+        pass
+
+    try:
+        with open(f"/proc/{pid}/stat", "r") as f:
+            parts = f.read().split()
+            if len(parts) >= 4:
+                ppid = int(parts[3])
+    except Exception:
+        pass
+
+    return {"exe": exe, "cmdline": cmdline, "ppid": ppid}
+
+
+class InGuestAgent:
+    """Main in-guest sensor and execution runner."""
+
+    def __init__(self, channel: VirtIOChannel, sample_path: Path | None = None, auto_detonate: bool = True):
+        self.channel = channel
+        self.sample_path = sample_path or Path(os.environ.get("MALVIM_SAMPLE_PATH", DEFAULT_SAMPLE_PATH))
+        self.auto_detonate = auto_detonate
+        self.running = False
+        self.known_files: dict[Path, float] = {}
+        self.tracked_pids: set[int] = set()
+
+    def send_handshake(self) -> None:
+        uname = os.uname()
+        event = {
+            "category": "system",
+            "action": "ready",
+            "timestamp_ns": time.time_ns(),
+            "actor": {
+                "pid": os.getpid(),
+                "ppid": os.getppid(),
+                "exe": sys.executable,
+                "cmdline": " ".join(sys.argv),
+            },
+            "target": {
+                "type": "system",
+                "details": {
+                    "sysname": uname.sysname,
+                    "release": uname.release,
+                    "version": uname.version,
+                    "machine": uname.machine,
+                },
+            },
+            "tags": ["agent:ready", "kernel:" + uname.release],
+            "severity": "info",
+            "source": "virtio_serial",
+        }
+        self.channel.emit(event)
+
+    def scan_volatile_files(self) -> None:
+        """Scan volatile staging directories for new files or modifications."""
+        current_files: dict[Path, float] = {}
+        for root in WATCH_DIRS:
+            if not root.exists():
+                continue
+            try:
+                # Fast non-recursive scan of volatile staging directory
+                for entry in root.iterdir():
+                    if entry.is_file():
+                        try:
+                            mtime = entry.stat().st_mtime
+                            current_files[entry] = mtime
+                            if entry not in self.known_files:
+                                self.known_files[entry] = mtime
+                                self.channel.emit({
+                                    "category": "file",
+                                    "action": "write",
+                                    "timestamp_ns": time.time_ns(),
+                                    "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                                    "target": {
+                                        "type": "file",
+                                        "path": str(entry),
+                                        "details": {"size": entry.stat().st_size},
+                                    },
+                                    "tags": ["file:created"],
+                                    "severity": "suspicious" if str(entry).startswith(("/tmp/.", "/dev/shm/.")) else "info",
+                                    "source": "virtio_serial",
+                                })
+                        except (FileNotFoundError, PermissionError):
+                            pass
+            except Exception:
+                pass
+
+        # Detect unlinked files
+        for old_file in list(self.known_files.keys()):
+            if old_file not in current_files and not old_file.exists():
+                del self.known_files[old_file]
+                self.channel.emit({
+                    "category": "file",
+                    "action": "unlink",
+                    "timestamp_ns": time.time_ns(),
+                    "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                    "target": {"type": "file", "path": str(old_file)},
+                    "tags": ["file:deleted"],
+                    "severity": "suspicious",
+                    "source": "virtio_serial",
+                })
+
+    def detonate_sample(self) -> None:
+        """Stage and detonate target sample if present."""
+        if not self.sample_path.exists():
+            return
+
+        logger.info("Found target sample at %s. Staging execution...", self.sample_path)
+        try:
+            # chmod +x
+            os.chmod(self.sample_path, 0o755)
+            self.channel.emit({
+                "category": "file",
+                "action": "chmod",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "exe": sys.executable},
+                "target": {"type": "file", "path": str(self.sample_path), "details": {"mode": "0755"}},
+                "tags": ["T1222.002", "staging:chmod"],
+                "severity": "suspicious",
+                "source": "virtio_serial",
+            })
+
+            # Spawn sample
+            proc = subprocess.Popen(
+                [str(self.sample_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd="/tmp",
+            )
+            self.tracked_pids.add(proc.pid)
+            logger.info("Detonated sample PID: %d", proc.pid)
+
+            self.channel.emit({
+                "category": "process",
+                "action": "execve",
+                "timestamp_ns": time.time_ns(),
+                "actor": {
+                    "pid": proc.pid,
+                    "ppid": os.getpid(),
+                    "exe": str(self.sample_path),
+                    "cmdline": str(self.sample_path),
+                },
+                "target": {"type": "process", "path": str(self.sample_path)},
+                "tags": ["sample_root", "execution:entry"],
+                "severity": "malicious",
+                "source": "virtio_serial",
+            })
+
+        except Exception as err:
+            logger.error("Failed to detonate sample: %s", err)
+            self.channel.emit({
+                "category": "system",
+                "action": "detonate_error",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "exe": sys.executable},
+                "target": {"type": "file", "path": str(self.sample_path), "details": {"error": str(err)}},
+                "tags": ["error:detonation"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+
+    def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
+        """Poll /proc for active processes."""
+        known_pids: dict[int, dict[str, Any]] = {}
+
+        while self.running:
+            try:
+                current_pids = set()
+                for entry in os.listdir("/proc"):
+                    if entry.isdigit():
+                        pid = int(entry)
+                        current_pids.add(pid)
+                        if pid not in known_pids:
+                            info = get_proc_info(pid)
+                            known_pids[pid] = info
+                            if info["exe"] and not info["exe"].startswith("/usr/bin/python"):
+                                is_mal = pid in self.tracked_pids or "/tmp" in info["exe"] or "/dev/shm" in info["exe"]
+                                self.channel.emit({
+                                    "category": "process",
+                                    "action": "execve",
+                                    "timestamp_ns": time.time_ns(),
+                                    "actor": {
+                                        "pid": pid,
+                                        "ppid": info["ppid"],
+                                        "exe": info["exe"],
+                                        "cmdline": info["cmdline"],
+                                    },
+                                    "target": {"type": "process", "path": info["exe"]},
+                                    "tags": ["T1059", "process:spawn"],
+                                    "severity": "suspicious" if is_mal else "clean",
+                                    "source": "virtio_serial",
+                                })
+
+                # Detect exited processes
+                for old_pid in list(known_pids.keys()):
+                    if old_pid not in current_pids:
+                        old_info = known_pids.pop(old_pid)
+                        if old_info.get("exe"):
+                            self.channel.emit({
+                                "category": "process",
+                                "action": "exit",
+                                "timestamp_ns": time.time_ns(),
+                                "actor": {"pid": old_pid, "exe": old_info["exe"]},
+                                "target": {"type": "process"},
+                                "tags": ["process:exit"],
+                                "severity": "info",
+                                "source": "virtio_serial",
+                            })
+
+                self.scan_volatile_files()
+                time.sleep(poll_interval)
+
+            except Exception as err:
+                logger.error("Error in agent polling loop: %s", err)
+                time.sleep(1.0)
+
+    def start(self, once: bool = False) -> None:
+        self.running = True
+        self.send_handshake()
+
+        if self.auto_detonate:
+            self.detonate_sample()
+
+        if once:
+            self.scan_volatile_files()
+            self.running = False
+            return
+
+        self.run_proc_poll_loop()
+
+    def stop(self) -> None:
+        self.running = False
+        self.channel.emit({
+            "category": "system",
+            "action": "stopping",
+            "timestamp_ns": time.time_ns(),
+            "actor": {"pid": os.getpid(), "exe": sys.executable},
+            "tags": ["agent:stop"],
+            "severity": "info",
+            "source": "virtio_serial",
+        })
+        self.channel.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="MalVim In-Guest VirtIO Sensor Agent")
+    parser.add_argument("--virtio-port", help="Path to virtio-serial port device")
+    parser.add_argument("--socket", help="Path to UNIX domain socket (test/debug)")
+    parser.add_argument("--stdout", action="store_true", help="Print NDJSON events to stdout")
+    parser.add_argument("--sample", help="Target malware sample path")
+    parser.add_argument("--no-detonate", action="store_true", help="Do not auto-detonate sample")
+    parser.add_argument("--no-scan", action="store_true", help="Do not scan filesystem directories")
+    parser.add_argument("--once", action="store_true", help="Send handshake, scan once, and exit")
+    args = parser.parse_args()
+
+    channel = VirtIOChannel(port_path=args.virtio_port, socket_path=args.socket, use_stdout=args.stdout)
+    if not channel.connect():
+        sys.exit(1)
+
+    agent = InGuestAgent(
+        channel=channel,
+        sample_path=Path(args.sample) if args.sample else None,
+        auto_detonate=not args.no_detonate,
+    )
+
+    def sig_handler(signum, frame):
+        logger.info("Received termination signal %d", signum)
+        agent.stop()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, sig_handler)
+    signal.signal(signal.SIGINT, sig_handler)
+
+    if args.no_scan:
+        agent.send_handshake()
+        channel.close()
+        sys.exit(0)
+
+    agent.start(once=args.once)
+
+
+if __name__ == "__main__":
+    main()

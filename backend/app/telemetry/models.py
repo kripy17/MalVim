@@ -1,0 +1,167 @@
+"""MalVim Telemetry Event Models and Deserialization Engine.
+
+Strictly follows MalVim Event Schema (docs/ARCHITECTURE.md Section 4).
+Used across virtio-serial stream, syscall parser, and REST/SSE API.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+logger = logging.getLogger("malvim.telemetry.models")
+
+
+@dataclass
+class ActorInfo:
+    """Attributes of the executing process causing the telemetry event."""
+
+    pid: int = 0
+    ppid: int = 0
+    exe: str = ""
+    cmdline: str = ""
+    uid: int = 0
+    gid: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ActorInfo:
+        return cls(
+            pid=int(data.get("pid", 0)),
+            ppid=int(data.get("ppid", 0)),
+            exe=str(data.get("exe", "")),
+            cmdline=str(data.get("cmdline", "")),
+            uid=int(data.get("uid", 0)),
+            gid=int(data.get("gid", 0)),
+        )
+
+
+@dataclass
+class EventTarget:
+    """Target object affected by the event (file, socket, process, dns, signature)."""
+
+    type: str = "system"
+    path: str | None = None
+    addr: str | None = None
+    port: int | None = None
+    protocol: str | None = None
+    domain: str | None = None
+    query_type: str | None = None
+    rule: str | None = None
+    description: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> EventTarget:
+        return cls(
+            type=str(data.get("type", "system")),
+            path=data.get("path"),
+            addr=data.get("addr"),
+            port=int(data["port"]) if data.get("port") is not None else None,
+            protocol=data.get("protocol"),
+            domain=data.get("domain"),
+            query_type=data.get("query_type"),
+            rule=data.get("rule"),
+            description=data.get("description"),
+            details=dict(data.get("details", {})),
+        )
+
+
+@dataclass
+class GuestEvent:
+    """Normalized telemetry event emitted by in-guest agents or host taps."""
+
+    session_id: str
+    seq: int = 0
+    timestamp_ns: int = field(default_factory=time.time_ns)
+    relative_sec: float = 0.0
+    category: str = "system"  # system, process, file, network, security, syscall
+    action: str = "ready"  # execve, fork, exit, open, write, unlink, connect, dns_query
+    actor: ActorInfo = field(default_factory=ActorInfo)
+    target: EventTarget | None = None
+    tags: list[str] = field(default_factory=list)
+    severity: str = "info"  # clean, info, suspicious, malicious
+    source: str = "virtio_serial"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to JSON-serializable dictionary."""
+        d = asdict(self)
+        # Drop None target values for clean wire serialization
+        if self.target is None:
+            d["target"] = None
+        return d
+
+    def to_json(self) -> str:
+        """Serialize event to single-line JSON string."""
+        return json.dumps(self.to_dict(), separators=(",", ":"))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], default_session_id: str = "") -> GuestEvent:
+        """Create GuestEvent instance from parsed dictionary."""
+        actor_data = data.get("actor", {})
+        actor = ActorInfo.from_dict(actor_data) if isinstance(actor_data, dict) else ActorInfo()
+
+        target_data = data.get("target")
+        target = EventTarget.from_dict(target_data) if isinstance(target_data, dict) else None
+
+        return cls(
+            session_id=str(data.get("session_id", default_session_id)),
+            seq=int(data.get("seq", 0)),
+            timestamp_ns=int(data.get("timestamp_ns", time.time_ns())),
+            relative_sec=float(data.get("relative_sec", 0.0)),
+            category=str(data.get("category", "system")),
+            action=str(data.get("action", "unknown")),
+            actor=actor,
+            target=target,
+            tags=list(data.get("tags", [])),
+            severity=str(data.get("severity", "info")),
+            source=str(data.get("source", "virtio_serial")),
+        )
+
+    @classmethod
+    def from_json_line(
+        cls,
+        line: str,
+        session_id: str,
+        default_seq: int = 0,
+        start_time_ns: int | None = None,
+    ) -> GuestEvent:
+        """Parse raw newline-delimited JSON safely without crashing."""
+        stripped = line.strip()
+        if not stripped:
+            return cls(
+                session_id=session_id,
+                seq=default_seq,
+                category="system",
+                action="empty_line",
+                severity="info",
+            )
+
+        try:
+            parsed = json.loads(stripped)
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON root must be an object")
+
+            event = cls.from_dict(parsed, default_session_id=session_id)
+            if event.seq == 0 and default_seq != 0:
+                event.seq = default_seq
+
+            if start_time_ns and event.relative_sec == 0.0:
+                elapsed = max(0, event.timestamp_ns - start_time_ns)
+                event.relative_sec = round(elapsed / 1_000_000_000.0, 3)
+
+            return event
+
+        except Exception as err:
+            logger.warning("Malformed telemetry line rejected: %s (error: %s)", stripped[:100], err)
+            return cls(
+                session_id=session_id,
+                seq=default_seq,
+                category="system",
+                action="malformed_telemetry",
+                target=EventTarget(type="system", details={"raw": stripped[:200], "error": str(err)}),
+                severity="info",
+                source="virtio_serial",
+            )
