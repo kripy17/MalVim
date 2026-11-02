@@ -51,6 +51,7 @@ class NetworkSinkEntry:
     pid: int = 0
     bytes: int = 0
     status: str = "intercepted"  # intercepted, sinked, blocked
+    ids_alerts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -67,6 +68,7 @@ class NetworkSinkEntry:
             pid=int(data.get("pid", 0)),
             bytes=int(data.get("bytes", 0)),
             status=str(data.get("status", "intercepted")),
+            ids_alerts=list(data.get("ids_alerts", [])),
         )
 
 

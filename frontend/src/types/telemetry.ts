@@ -89,6 +89,16 @@ export interface ProcessNode {
   children: ProcessNode[];
 }
 
+export interface IdsAlert {
+  sid: number;
+  name: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  category: string;
+  pattern?: string;
+  mitre_technique?: string;
+  evidence?: string;
+}
+
 export interface NetworkSinkEntry {
   id: string;
   timestamp: string;
@@ -99,6 +109,7 @@ export interface NetworkSinkEntry {
   pid: number;
   bytes: number;
   status: 'intercepted' | 'sinked' | 'blocked';
+  ids_alerts?: IdsAlert[];
 }
 
 export interface MitreTechnique {

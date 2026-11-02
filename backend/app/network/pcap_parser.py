@@ -249,6 +249,15 @@ def parse_pcap_file(pcap_path: Path) -> PcapSummary:
 
     with open(pcap_path, "rb") as f:
         summary, _ = parse_pcap_stream(f)
+        try:
+            from .ids_engine import get_ids_engine
+            ids_engine = get_ids_engine()
+            for sink in summary.network_sinks:
+                if not sink.ids_alerts:
+                    alerts = ids_engine.inspect_flow(sink)
+                    sink.ids_alerts = [a.to_dict() for a in alerts]
+        except Exception:
+            pass
         return summary
 
 

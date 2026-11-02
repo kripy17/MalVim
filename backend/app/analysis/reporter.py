@@ -310,6 +310,54 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         </div>
         """
 
+    # Suricata-Style Network IDS Alerts section
+    ids_alert_rows = []
+    for sink in report_data.get("network_sinks", []):
+        for alert in sink.get("ids_alerts", []):
+            sid = html.escape(str(alert.get("sid", "2000000")))
+            a_name = html.escape(str(alert.get("name", "Unknown Alert")))
+            a_sev = html.escape(str(alert.get("severity", "medium")).lower())
+            a_cat = html.escape(str(alert.get("category", "threat")).replace("_", " ").title())
+            a_tech = html.escape(str(alert.get("mitre_technique", "-")))
+            rel_t = float(sink.get("relative_sec", 0.0))
+            proto = html.escape(str(sink.get("type", "TCP")).upper())
+            req = html.escape(str(sink.get("request", "")))
+            evidence = html.escape(str(alert.get("evidence", "")))
+            sev_class = "badge-malicious" if a_sev in ("critical", "high") else "badge-suspicious"
+
+            ids_alert_rows.append(f"""
+            <tr>
+              <td><span class="tag">{proto}</span> +{rel_t:.2f}s</td>
+              <td class="mono"><strong>SID {sid}</strong></td>
+              <td><span class="badge {sev_class}">{a_sev.upper()}</span></td>
+              <td><strong>{a_name}</strong><br/><small style="color: var(--text-muted);">{a_cat} • MITRE {a_tech}</small></td>
+              <td class="mono" style="font-size: 11px;">{req}<br/><span style="color: var(--color-suspicious);">{evidence}</span></td>
+            </tr>
+            """)
+
+    ids_section = ""
+    if ids_alert_rows:
+        ids_table_body = "".join(ids_alert_rows)
+        ids_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-malicious);">
+          <h2>🚨 Network Intrusion Detection (IDS) Alerts ({len(ids_alert_rows)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 110px;">Time / Proto</th>
+                <th style="width: 90px;">Rule SID</th>
+                <th style="width: 90px;">Severity</th>
+                <th>Signature / Category</th>
+                <th>Target Flow / Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ids_table_body}
+            </tbody>
+          </table>
+        </div>
+        """
+
     # Keyframe Gallery section
     keyframes_data = report_data.get("keyframes", [])
     gallery_items = []
@@ -432,6 +480,8 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     </div>
 
     {keyframe_gallery_html}
+
+    {ids_section}
 
     <div class="card">
       <h2>Network Interceptions & Sinks</h2>

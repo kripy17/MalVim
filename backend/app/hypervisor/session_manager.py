@@ -304,8 +304,11 @@ class HypervisorSession:
                     def _on_http_sink_event(ev: GuestEvent, sink: NetworkSinkEntry) -> None:
                         sig = f"{sink.type}:{sink.request}"
                         if sig not in self._seen_sink_signatures:
-                            self._seen_sink_signatures.add(sig)
-                            self.network_sinks.append(sink)
+                            self.record_network_sink(sink)
+                            if sink.ids_alerts:
+                                ev.tags.extend([f"IDS:{a.get('name')}" for a in sink.ids_alerts])
+                                if any(a.get("severity") in ("critical", "high") for a in sink.ids_alerts):
+                                    ev.severity = "malicious"
                             self.events_history.append(ev)
                             self.events_queue.put_nowait(ev)
 
@@ -584,7 +587,6 @@ class HypervisorSession:
                 if hop_loc:
                     sig = f"http_redirect:{hop_loc}"
                     if sig not in self._seen_sink_signatures:
-                        self._seen_sink_signatures.add(sig)
                         sink = NetworkSinkEntry(
                             id=f"hop_{hop.get('hop', 1)}",
                             timestamp=time.strftime("%H:%M:%S", time.gmtime()),
@@ -604,7 +606,20 @@ class HypervisorSession:
                             bytes=len(hop_loc),
                             status="sinked",
                         )
-                        self.network_sinks.append(sink)
+                        self.record_network_sink(sink)
+
+    def record_network_sink(self, sink: NetworkSinkEntry) -> None:
+        """Inspect network transaction with Suricata IDS engine and record to session sinks."""
+        from ..network.ids_engine import get_ids_engine
+
+        if not sink.ids_alerts:
+            alerts = get_ids_engine().inspect_flow(sink)
+            sink.ids_alerts = [a.to_dict() for a in alerts]
+
+        sig = f"{sink.type}:{sink.request}"
+        if sig not in self._seen_sink_signatures:
+            self._seen_sink_signatures.add(sig)
+            self.network_sinks.append(sink)
 
     def get_process_strings(self, pid: int) -> list[str]:
         """Retrieve cached memory strings for target PID."""
@@ -803,11 +818,17 @@ class HypervisorSession:
                         for sink in summary.network_sinks:
                             sig = f"{sink.type}:{sink.request}"
                             if sig not in self._seen_sink_signatures:
-                                self._seen_sink_signatures.add(sig)
-                                self.network_sinks.append(sink)
+                                self.record_network_sink(sink)
                                 rel_sec = sink.relative_sec or round(
                                     time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time()), 2
                                 )
+                                ev_tags = [f"net_{sink.type}", "T1071"]
+                                ev_sev = "suspicious" if sink.type in ("dns", "http", "https") else "info"
+                                if sink.ids_alerts:
+                                    ev_tags.extend([f"IDS:{a.get('name')}" for a in sink.ids_alerts])
+                                    if any(a.get("severity") in ("critical", "high") for a in sink.ids_alerts):
+                                        ev_sev = "malicious"
+
                                 ev = GuestEvent(
                                     session_id=self.session_id,
                                     timestamp_ns=time.time_ns(),
@@ -823,10 +844,11 @@ class HypervisorSession:
                                             "status": sink.status,
                                             "bytes": sink.bytes,
                                             "response": sink.response,
+                                            "ids_alerts": sink.ids_alerts,
                                         },
                                     ),
-                                    tags=[f"net_{sink.type}", "T1071"],
-                                    severity="suspicious" if sink.type in ("dns", "http", "https") else "info",
+                                    tags=ev_tags,
+                                    severity=ev_sev,
                                     source="pcap_sniffer",
                                 )
                                 self.events_history.append(ev)

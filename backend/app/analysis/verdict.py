@@ -45,6 +45,9 @@ MITRE_TACTIC_MAP = {
     "T1566.002": ("Spearphishing Link", "Initial Access", 30),
     "T1056": ("Input Capture", "Credential Access", 20),
     "T1056.003": ("Web Portal Credential Harvester", "Credential Access", 30),
+    "T1568": ("Dynamic Resolution", "Command and Control", 20),
+    "T1568.001": ("Dynamic DNS / Fast Flux", "Command and Control", 20),
+    "T1568.002": ("Domain Generation Algorithms", "Command and Control", 25),
 }
 
 
@@ -134,7 +137,7 @@ def calculate_verdict(
             elif tag_clean.startswith("MALWARE:"):
                 detected_signatures.add(tag)
 
-    # 3. Process network sinks
+    # 3. Process network sinks and IDS alerts
     if network_sinks:
         for sink in network_sinks:
             if sink.status == "sinked":
@@ -144,6 +147,31 @@ def calculate_verdict(
                 elif sink.type == "dns" and "duckdns" in sink.request:
                     score += 15
                     technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
+
+            # Process Suricata-style Network IDS alerts on the flow
+            sink_alerts = getattr(sink, "ids_alerts", None) or []
+            if not sink_alerts:
+                try:
+                    from ..network.ids_engine import get_ids_engine
+                    sink_alerts = [a.to_dict() for a in get_ids_engine().inspect_flow(sink)]
+                except Exception:
+                    sink_alerts = []
+
+            for alert in sink_alerts:
+                a_name = alert.get("name", "Network Intrusion Signature")
+                a_sev = alert.get("severity", "medium").lower()
+                a_tech = alert.get("mitre_technique", "")
+
+                detected_signatures.add(f"IDS: {a_name}")
+                if a_sev in ("critical", "high"):
+                    score += 25
+                elif a_sev == "medium":
+                    score += 10
+                else:
+                    score += 5
+
+                if a_tech:
+                    technique_counts[a_tech] = technique_counts.get(a_tech, 0) + 1
 
     # 4. Apply technique weights
     for tech_id in technique_counts:
