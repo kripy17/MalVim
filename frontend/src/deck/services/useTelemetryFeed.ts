@@ -41,6 +41,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     : null;
   const activeSessionId = initialSessionId || urlSessionId || 'demo';
 
+  const [currentSessionId, setCurrentSessionId] = useState<string>(activeSessionId);
   const [session, setSession] = useState<SessionInfo>({
     ...INITIAL_SESSION,
     id: activeSessionId !== 'demo' ? activeSessionId : INITIAL_SESSION.id,
@@ -131,14 +132,14 @@ export function useTelemetryFeed(initialSessionId?: string) {
     }
 
     // If active session ID is given, use Server-Sent Events (SSE)
-    if (activeSessionId !== 'demo') {
-      const sseUrl = `/api/v1/sessions/${activeSessionId}/events`;
+    if (currentSessionId !== 'demo') {
+      const sseUrl = `/api/v1/sessions/${currentSessionId}/events`;
       const sse = new EventSource(sseUrl);
       sseRef.current = sse;
 
       sse.onopen = () => {
         setWsConnected(true);
-        triggerNotification(`Connected to Live MalVim Session (${activeSessionId})`);
+        triggerNotification(`Connected to Live MalVim Session (${currentSessionId})`);
       };
 
       sse.onmessage = (msgEvent) => {
@@ -171,7 +172,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
       };
 
       // Also fetch network sinks
-      fetch(`/api/v1/sessions/${activeSessionId}/network`)
+      fetch(`/api/v1/sessions/${currentSessionId}/network`)
         .then((res) => res.json())
         .then((data) => {
           if (Array.isArray(data)) setNetworkSinks(data);
@@ -222,7 +223,50 @@ export function useTelemetryFeed(initialSessionId?: string) {
     } catch {
       setWsConnected(false);
     }
-  }, [connectionMode, activeSessionId, session.eventsWsUrl, triggerNotification]);
+  }, [connectionMode, currentSessionId, session.eventsWsUrl, triggerNotification]);
+
+  // Switch session dynamically (e.g. on new sample detonation)
+  const switchSession = useCallback(
+    (newSessionId: string, sampleInfo?: any, vncPort?: number) => {
+      // Close previous SSE / WS connections if any
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+
+      setEvents([]);
+      setNetworkSinks([]);
+      setSelectedPid(null);
+      setCurrentSessionId(newSessionId);
+
+      setSession((prev) => ({
+        ...prev,
+        id: newSessionId,
+        sample: sampleInfo
+          ? {
+              name: sampleInfo.name || prev.sample.name,
+              sizeBytes: sampleInfo.size_bytes || sampleInfo.sizeBytes || prev.sample.sizeBytes,
+              sha256: sampleInfo.hashes?.sha256 || sampleInfo.sha256 || prev.sample.sha256,
+              md5: sampleInfo.hashes?.md5 || sampleInfo.md5 || prev.sample.md5,
+              mimeType: sampleInfo.mime_type || sampleInfo.mimeType || prev.sample.mimeType,
+              architecture: sampleInfo.architecture || prev.sample.architecture,
+            }
+          : prev.sample,
+        status: 'interacting',
+        timeRemainingSec: 120,
+        durationSec: 120,
+        vncUrl: `ws://127.0.0.1:${vncPort || 6080}`,
+      }));
+
+      setConnectionMode('live_ws');
+      triggerNotification(`Detonation started: ${newSessionId}`);
+    },
+    [triggerNotification]
+  );
 
   // Extend countdown by 60 seconds
   const extendTime = useCallback(() => {
@@ -326,5 +370,6 @@ export function useTelemetryFeed(initialSessionId?: string) {
     extendTime,
     terminateSession,
     restartScenario,
+    switchSession,
   };
 }

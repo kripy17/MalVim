@@ -26,6 +26,7 @@ export const AnalystCockpit: React.FC = () => {
     extendTime,
     terminateSession,
     restartScenario,
+    switchSession,
   } = useTelemetryFeed();
 
   const [activeTheme, setActiveTheme] = useState('dark-obsidian');
@@ -58,6 +59,13 @@ export const AnalystCockpit: React.FC = () => {
         wsConnected={wsConnected}
         activeTheme={activeTheme}
         onSelectTheme={handleSelectTheme}
+        onDetonateSuccess={(data) => {
+          switchSession(
+            data.session_id,
+            data.sample_metadata || data.sample,
+            data.session?.ws_port || data.vnc_port
+          );
+        }}
       />
 
       {/* Main Dual-Deck Operational Cockpit */}

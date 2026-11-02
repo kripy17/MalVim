@@ -54,5 +54,15 @@ echo -e "    - Analyst Cockpit: \033[4;36mhttp://localhost:5173\033[0m"
 echo -e "    - REST API Docs:   \033[4;36mhttp://127.0.0.1:8000/docs\033[0m"
 echo -e "    - Press Ctrl+C to stop all services.\n"
 
+# 3. Auto-launch default browser
+sleep 1.5
+URL="http://localhost:5173"
+echo -e "\033[1;32m[+] Opening MalVim in browser: ${URL}\033[0m"
+if command -v xdg-open &>/dev/null; then
+    xdg-open "${URL}" &>/dev/null &
+elif command -v open &>/dev/null; then
+    open "${URL}" &>/dev/null &
+fi
+
 # Wait on background tasks
 wait
