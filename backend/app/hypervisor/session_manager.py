@@ -21,6 +21,10 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+from ..analysis.correlator import ProcessNodeData, build_process_tree
+from ..analysis.reporter import generate_forensic_report
+from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
+from ..analysis.verdict import VerdictSummary, calculate_verdict
 from ..core.config import settings
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 from .models import SessionConfig, SessionState, SessionStatus
@@ -74,6 +78,7 @@ class HypervisorSession:
         self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
         self.events_history: list[GuestEvent] = []
         self.network_sinks: list[NetworkSinkEntry] = []
+        self.static_result: StaticAnalysisResult | None = None
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -165,6 +170,14 @@ class HypervisorSession:
             self.status.overlay_creation_time_ms,
         )
 
+        # Pre-detonation static analysis if sample provided
+        if self.config.sample_path and Path(self.config.sample_path).exists():
+            try:
+                self.static_result = analyze_sample(self.config.sample_path)
+                logger.info("Pre-detonation static analysis completed for %s", self.config.sample_path)
+            except Exception as err:
+                logger.warning("Pre-detonation static analysis failed for %s: %s", self.config.sample_path, err)
+
     async def spawn(self) -> None:
         """Execute QEMU process asynchronously and start VirtIO reader + timer guardian."""
         if self.status.state != SessionState.INITIALIZING:
@@ -229,6 +242,32 @@ class HypervisorSession:
         """Return history of all events captured so far."""
         return list(self.events_history)
 
+    def get_verdict(self) -> VerdictSummary:
+        """Compute live ATT&CK score and authoritative forensic verdict."""
+        return calculate_verdict(
+            events=self.events_history,
+            network_sinks=self.network_sinks,
+            static_result=self.static_result,
+        )
+
+    def get_process_tree(self) -> list[ProcessNodeData]:
+        """Assemble hierarchical process causality DAG."""
+        return build_process_tree(
+            events=self.events_history,
+            network_sinks=self.network_sinks,
+        )
+
+    def generate_report(self) -> tuple[dict[str, Any], str]:
+        """Generate full JSON and self-contained HTML forensic reports."""
+        return generate_forensic_report(
+            session_id=self.session_id,
+            events=self.events_history,
+            network_sinks=self.network_sinks,
+            static_result=self.static_result,
+            duration_sec=self.config.timeout_sec,
+            output_dir=self.session_dir if self.session_dir.exists() else None,
+        )
+
     async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:
         """Yield events in real-time as they are deserialized."""
         while not self._stop_event.is_set():
@@ -283,10 +322,18 @@ class HypervisorSession:
             except ProcessLookupError:
                 pass
 
-        # Destroy temporary overlay and session directory
+        # Generate forensic report before disk cleanup
+        try:
+            self.generate_report()
+        except Exception as err:
+            logger.error("Error generating forensic report for %s: %s", self.session_id, err)
+
+        # Destroy temporary overlay while preserving forensic reports and captures
         self.status.state = SessionState.POSTPROCESSING
         try:
-            cleanup_cow_overlay(self.overlay_path, remove_parent_dir=True)
+            cleanup_cow_overlay(self.overlay_path, remove_parent_dir=False)
+            if self.agent_socket_path.exists():
+                self.agent_socket_path.unlink()
         except Exception as err:
             logger.error("Error during overlay cleanup for %s: %s", self.session_id, err)
 

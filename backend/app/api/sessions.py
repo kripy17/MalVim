@@ -188,3 +188,61 @@ async def get_session_network_sinks(session_id: str) -> list[dict[str, Any]]:
         session.network_sinks.extend(summary.network_sinks)
 
     return [s.to_dict() for s in session.network_sinks]
+
+
+@router.get("/{session_id}/verdict")
+async def get_session_verdict(session_id: str) -> dict[str, Any]:
+    """Retrieve dynamic ATT&CK threat score and authoritative verdict."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return session.get_verdict().to_dict()
+
+
+@router.get("/{session_id}/process-tree")
+async def get_session_process_tree(session_id: str) -> list[dict[str, Any]]:
+    """Retrieve hierarchical process causality tree (DAG) for this session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return [node.to_dict() for node in session.get_process_tree()]
+
+
+@router.get("/{session_id}/report")
+async def get_session_report(session_id: str) -> dict[str, Any]:
+    """Retrieve complete forensic analysis JSON report bundle."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    report_file = session.session_dir / "report.json"
+    if report_file.exists():
+        try:
+            return json.loads(report_file.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    report_dict, _ = session.generate_report()
+    return report_dict
+
+
+@router.get("/{session_id}/report.html")
+async def get_session_html_report(session_id: str) -> Response:
+    """Serve standalone, self-contained HTML forensic report."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    html_file = session.session_dir / "report.html"
+    if html_file.exists():
+        html_content = html_file.read_text(encoding="utf-8")
+    else:
+        _, html_content = session.generate_report()
+
+    return Response(content=html_content, media_type="text/html")

@@ -1,0 +1,191 @@
+"""MalVim Pre-Detonation Static Analysis Pipeline.
+
+Analyzes sample binaries prior to VM execution:
+1. Computes cryptographic hashes (MD5, SHA1, SHA256) and binary architecture.
+2. Runs native YARA rule inspection with graceful fallback.
+3. Executes pure-Python RAT configuration decoders (Remcos, AsyncRAT, RedLine, Cobalt Strike, Agent Tesla).
+4. Determines initial pre-detonation threat classification.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import struct
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .decoders.manager import run_family_decoders
+
+logger = logging.getLogger("malvim.analysis.static_pipeline")
+
+try:
+    import yara  # type: ignore[import-untyped]
+    _YARA_AVAILABLE = True
+except ImportError:
+    _YARA_AVAILABLE = False
+    logger.warning("yara-python not installed; static pipeline using regex/byte fallback")
+
+
+@dataclass
+class StaticAnalysisResult:
+    """Pre-detonation static analysis findings."""
+
+    name: str
+    size_bytes: int
+    hashes: dict[str, str]  # md5, sha1, sha256
+    mime_type: str
+    architecture: str
+    matched_rules: list[dict[str, Any]] = field(default_factory=list)
+    extracted_configs: list[dict[str, Any]] = field(default_factory=list)
+    initial_risk: str = "clean"  # clean, suspicious, malicious
+    tags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def detect_architecture(data: bytes) -> tuple[str, str]:
+    """Detect binary architecture and MIME type from raw magic bytes."""
+    if len(data) < 4:
+        return "Unknown / Empty", "application/octet-stream"
+
+    # ELF detection
+    if data[:4] == b"\x7fELF":
+        bitness = "64-bit" if len(data) > 4 and data[4] == 2 else "32-bit"
+        endian = "LSB" if len(data) > 5 and data[5] == 1 else "MSB"
+        machine_name = "x86_64"
+        if len(data) >= 20:
+            machine = struct.unpack("<H" if endian == "LSB" else ">H", data[18:20])[0]
+            machine_map = {
+                0x03: "x86",
+                0x3E: "x86_64",
+                0x28: "ARM",
+                0xB7: "AArch64",
+                0xF3: "RISC-V",
+                0x08: "MIPS",
+            }
+            machine_name = machine_map.get(machine, f"Machine_{machine:#x}")
+        return f"ELF {bitness} {endian} ({machine_name})", "application/x-executable"
+
+    # Windows PE detection
+    if data[:2] == b"MZ" and len(data) >= 0x40:
+        pe_offset = struct.unpack("<I", data[0x3C:0x40])[0]
+        if len(data) >= pe_offset + 6 and data[pe_offset : pe_offset + 4] == b"PE\x00\x00":
+            machine = struct.unpack("<H", data[pe_offset + 4 : pe_offset + 6])[0]
+            arch = "x86_64 (PE32+)" if machine == 0x8664 else "x86 (PE32)"
+            return f"Windows PE {arch}", "application/vnd.microsoft.portable-executable"
+
+    # Script / Shell Shebang
+    if data[:2] == b"#!":
+        first_line = data[:64].split(b"\n")[0].decode("ascii", errors="replace")
+        return f"Script ({first_line})", "text/x-shellscript"
+
+    return "Data / Binary blob", "application/octet-stream"
+
+
+def scan_yara_rules(data: bytes, rules_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Scan data using YARA rules located in the rules directory."""
+    dir_path = rules_dir or (Path(__file__).parent / "rules")
+    matches: list[dict[str, Any]] = []
+
+    if _YARA_AVAILABLE and dir_path.is_dir():
+        rule_files = {p.stem: str(p.resolve()) for p in dir_path.glob("*.yar")}
+        if rule_files:
+            try:
+                compiled = yara.compile(filepaths=rule_files)
+                yara_matches = compiled.match(data=data)
+                for ym in yara_matches:
+                    meta = dict(ym.meta) if ym.meta else {}
+                    matches.append({
+                        "rule": ym.rule,
+                        "tags": list(ym.tags),
+                        "meta": meta,
+                        "severity": meta.get("severity", "medium"),
+                        "mitre_technique": meta.get("mitre_technique"),
+                    })
+                return matches
+            except Exception as err:
+                logger.warning("YARA compilation/match error: %s", err)
+
+    # Fallback pattern scanning if yara is unavailable or fails
+    if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in data:
+        matches.append({
+            "rule": "EICAR_Standard_Antivirus_Test_File",
+            "tags": ["eicar", "test"],
+            "meta": {"severity": "high", "description": "Standard EICAR test string"},
+            "severity": "high",
+            "mitre_technique": "T1059",
+        })
+
+    if b"/bin/sh" in data or b"/bin/bash" in data or b"rm -rf" in data:
+        matches.append({
+            "rule": "Suspicious_Script_Commands",
+            "tags": ["shell", "script"],
+            "meta": {"severity": "medium"},
+            "severity": "medium",
+            "mitre_technique": "T1059.004",
+        })
+
+    return matches
+
+
+def analyze_sample(sample_path: Path | str, rules_dir: Path | None = None) -> StaticAnalysisResult:
+    """Execute complete static analysis pipeline on a target sample."""
+    path = Path(sample_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Sample not found: {path}")
+
+    data = path.read_bytes()
+    name = path.name
+    size = len(data)
+
+    hashes = {
+        "md5": hashlib.md5(data).hexdigest(),
+        "sha1": hashlib.sha1(data).hexdigest(),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+    architecture, mime_type = detect_architecture(data)
+
+    # 1. Run YARA scan
+    matched_rules = scan_yara_rules(data, rules_dir=rules_dir)
+
+    # 2. Run RAT configuration decoders
+    metadata = {"filename": name, "hashes": hashes}
+    extracted_configs = run_family_decoders(data, metadata=metadata)
+
+    # 3. Determine initial risk and tags
+    tags: list[str] = []
+    initial_risk = "clean"
+
+    for r in matched_rules:
+        tech = r.get("mitre_technique")
+        if tech:
+            tags.append(tech)
+        sev = r.get("severity", "info").lower()
+        if sev in ("high", "critical") or r.get("meta", {}).get("verdict_impact") == "authoritative":
+            initial_risk = "malicious"
+        elif sev == "medium" and initial_risk != "malicious":
+            initial_risk = "suspicious"
+
+    if extracted_configs:
+        initial_risk = "malicious"
+        for cfg in extracted_configs:
+            family = cfg.get("family", "UnknownRAT")
+            tags.append(f"malware:{family.lower()}")
+            tags.append("T1071.001")
+
+    return StaticAnalysisResult(
+        name=name,
+        size_bytes=size,
+        hashes=hashes,
+        mime_type=mime_type,
+        architecture=architecture,
+        matched_rules=matched_rules,
+        extracted_configs=extracted_configs,
+        initial_risk=initial_risk,
+        tags=list(set(tags)),
+    )

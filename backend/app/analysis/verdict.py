@@ -1,0 +1,182 @@
+"""MalVim ATT&CK Scoring & Forensic Verdict Engine.
+
+Calculates composite threat scores (0-100), maps observed behaviors to
+MITRE ATT&CK techniques, and emits authoritative verdicts (CLEAN, SUSPICIOUS, MALICIOUS)
+adhering strictly to honest telemetry rules.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from .static_pipeline import StaticAnalysisResult
+
+logger = logging.getLogger("malvim.analysis.verdict")
+
+# Standard ATT&CK Matrix metadata lookup
+MITRE_TACTIC_MAP = {
+    "T1059": ("Command and Scripting Interpreter", "Execution", 15),
+    "T1059.004": ("Unix Shell", "Execution", 15),
+    "T1105": ("Ingress Tool Transfer", "Command and Control", 25),
+    "T1222": ("File and Directory Permissions Modification", "Defense Evasion", 15),
+    "T1222.002": ("Linux Permissions Modification", "Defense Evasion", 15),
+    "T1564": ("Hide Artifacts", "Defense Evasion", 15),
+    "T1564.001": ("Hidden Files and Directories", "Defense Evasion", 15),
+    "T1071": ("Application Layer Protocol", "Command and Control", 20),
+    "T1071.001": ("Web Protocols (HTTP/HTTPS C2)", "Command and Control", 20),
+    "T1071.004": ("DNS C2 Communication", "Command and Control", 20),
+}
+
+
+@dataclass
+class MitreTechniqueInfo:
+    """Observed MITRE ATT&CK technique with execution metrics."""
+
+    id: str
+    name: str
+    tactic: str
+    confidence: float
+    count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class VerdictSummary:
+    """Authoritative dynamic analysis verdict and ATT&CK findings."""
+
+    verdict: str  # "CLEAN" | "SUSPICIOUS" | "MALICIOUS"
+    confidence: float
+    score: int  # 0 to 100
+    detectedSignatures: list[str] = field(default_factory=list)
+    mitreTechniques: list[dict[str, Any]] = field(default_factory=list)
+    extractedConfigs: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def calculate_verdict(
+    events: list[GuestEvent],
+    network_sinks: list[NetworkSinkEntry] | None = None,
+    static_result: StaticAnalysisResult | None = None,
+) -> VerdictSummary:
+    """Evaluate static and dynamic behaviors to compute score and verdict."""
+    score = 0
+    detected_signatures: set[str] = set()
+    technique_counts: dict[str, int] = {}
+    extracted_configs: dict[str, Any] | None = None
+
+    # 1. Process static analysis findings
+    if static_result:
+        for rule_info in static_result.matched_rules:
+            rule_name = rule_info.get("rule", "UnknownRule")
+            detected_signatures.add(rule_name)
+            sev = rule_info.get("severity", "medium").lower()
+            if sev in ("high", "critical"):
+                score += 30
+            elif sev == "medium":
+                score += 15
+
+            tech = rule_info.get("mitre_technique")
+            if tech:
+                technique_counts[tech] = technique_counts.get(tech, 0) + 1
+
+        if static_result.extracted_configs:
+            cfg = static_result.extracted_configs[0]
+            family = cfg.get("family", "UnknownRAT")
+            detected_signatures.add(f"Extracted Config: {family}")
+            score += 50
+            # Extract formatted config block
+            extracted_configs = {
+                "family": family,
+                "c2Servers": cfg.get("c2_servers", cfg.get("c2", [])),
+                "mutex": cfg.get("mutex", ""),
+                "encryptionKey": cfg.get("encryption_key", cfg.get("key", "")),
+                "installPath": cfg.get("install_path", ""),
+            }
+
+    # 2. Process dynamic runtime events
+    for ev in events:
+        sev = ev.severity.lower()
+        if sev == "malicious":
+            score += 20
+        elif sev == "suspicious":
+            score += 10
+
+        # Check tags for ATT&CK techniques
+        for tag in ev.tags:
+            tag_clean = tag.strip().upper()
+            if tag_clean.startswith("T1"):
+                technique_counts[tag_clean] = technique_counts.get(tag_clean, 0) + 1
+            elif tag_clean.startswith("MALWARE:"):
+                detected_signatures.add(tag)
+
+    # 3. Process network sinks
+    if network_sinks:
+        for sink in network_sinks:
+            if sink.status == "sinked":
+                if sink.type in ("https", "raw_tcp"):
+                    score += 10
+                    technique_counts["T1071.001"] = technique_counts.get("T1071.001", 0) + 1
+                elif sink.type == "dns" and "duckdns" in sink.request:
+                    score += 15
+                    technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
+
+    # 4. Apply technique weights
+    for tech_id in technique_counts:
+        # Base technique or subtechnique lookup
+        lookup_id = tech_id.split(".")[0] if tech_id not in MITRE_TACTIC_MAP else tech_id
+        if lookup_id in MITRE_TACTIC_MAP:
+            _, _, weight = MITRE_TACTIC_MAP[lookup_id]
+            score += weight
+
+    # Force minimum score of 75 if RAT config was successfully extracted
+    if extracted_configs:
+        score = max(score, 75)
+
+    score = max(0, min(100, score))
+
+    # 5. Classify final verdict
+    if score >= 60:
+        verdict = "MALICIOUS"
+        confidence = 0.95 if extracted_configs else 0.88
+    elif score >= 21:
+        verdict = "SUSPICIOUS"
+        confidence = 0.75
+    else:
+        verdict = "CLEAN"
+        confidence = 0.90
+
+    # 6. Build MITRE techniques list
+    mitre_list: list[dict[str, Any]] = []
+    for tech_id, count in technique_counts.items():
+        base_id = tech_id.split(".")[0]
+        meta = MITRE_TACTIC_MAP.get(tech_id) or MITRE_TACTIC_MAP.get(base_id)
+        if meta:
+            name, tactic, _ = meta
+        else:
+            name, tactic = "Unknown Technique", "Execution"
+
+        mitre_list.append({
+            "id": tech_id,
+            "name": name,
+            "tactic": tactic,
+            "confidence": 0.9 if count > 1 else 0.8,
+            "count": count,
+        })
+
+    mitre_list.sort(key=lambda x: x["count"], reverse=True)
+
+    return VerdictSummary(
+        verdict=verdict,
+        confidence=confidence,
+        score=score,
+        detectedSignatures=sorted(list(detected_signatures)),
+        mitreTechniques=mitre_list,
+        extractedConfigs=extracted_configs,
+    )

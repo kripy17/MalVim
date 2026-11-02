@@ -1,0 +1,364 @@
+"""MalVim Forensic Report Generator.
+
+Exports comprehensive JSON and self-contained HTML forensic reports adhering
+to MalVim's dark forensic design system (zero external CDN dependencies).
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from .correlator import build_process_tree, build_unified_timeline
+from .static_pipeline import StaticAnalysisResult
+from .verdict import VerdictSummary, calculate_verdict
+
+logger = logging.getLogger("malvim.analysis.reporter")
+
+CSS_DARK_THEME = """
+:root {
+  --bg-primary: #0a0e14;
+  --bg-surface: #121820;
+  --bg-surface-elevated: #1a2330;
+  --border: #223044;
+  --text-primary: #e6edf3;
+  --text-muted: #8b949e;
+  --color-clean: #00ff88;
+  --color-info: #00b4d8;
+  --color-suspicious: #ffb700;
+  --color-malicious: #ff3366;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  padding: 24px;
+}
+.container { max-width: 1200px; margin: 0 auto; }
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; }
+.brand span { font-size: 13px; color: var(--text-muted); font-family: var(--font-mono); }
+.badge {
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  font-family: var(--font-mono);
+}
+.badge-clean { background: rgba(0, 255, 136, 0.15); color: var(--color-clean); border: 1px solid var(--color-clean); }
+.badge-suspicious { background: rgba(255, 183, 0, 0.15); color: var(--color-suspicious); border: 1px solid var(--color-suspicious); }
+.badge-malicious { background: rgba(255, 51, 102, 0.15); color: var(--color-malicious); border: 1px solid var(--color-malicious); }
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 18px;
+  margin-bottom: 20px;
+}
+.card h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-family: var(--font-mono);
+}
+th, td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+th { color: var(--text-muted); font-weight: 600; background: var(--bg-surface-elevated); }
+tr:hover td { background: rgba(255, 255, 255, 0.02); }
+.mono { font-family: var(--font-mono); }
+.tree-node {
+  padding: 8px 12px;
+  border-left: 2px solid var(--border);
+  margin-left: 14px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.tree-leaf {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.tag {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+"""
+
+
+def _render_process_tree_html(nodes: list[dict[str, Any]], depth: int = 0) -> str:
+    """Render nested HTML process tree."""
+    if not nodes:
+        return "<p style='color: var(--text-muted); font-size: 13px;'>No processes recorded.</p>"
+
+    html_parts = []
+    for node in nodes:
+        risk = node.get("risk", "info")
+        badge_cls = f"badge-{risk}" if risk in ("clean", "suspicious", "malicious") else ""
+        pid = node.get("pid", 0)
+        name = html.escape(node.get("name", ""))
+        cmdline = html.escape(node.get("cmdline", ""))
+        tags = "".join(f"<span class='tag'>{html.escape(t)}</span> " for t in node.get("tags", []))
+
+        html_parts.append(f"""
+        <div class="tree-node" style="margin-left: {depth * 16}px;">
+          <div class="tree-leaf">
+            <span class="mono" style="color: var(--color-info);">PID {pid}</span>
+            <strong>{name}</strong>
+            <span style="color: var(--text-muted); font-size: 12px;">{cmdline}</span>
+            {tags}
+          </div>
+          {_render_process_tree_html(node.get("children", []), depth + 1)}
+        </div>
+        """)
+    return "".join(html_parts)
+
+
+def generate_html_report(report_data: dict[str, Any]) -> str:
+    """Render self-contained HTML report from report dictionary."""
+    session_id = html.escape(str(report_data.get("session_id", "Unknown")))
+    verdict_info = report_data.get("verdict", {})
+    verdict = str(verdict_info.get("verdict", "CLEAN"))
+    score = int(verdict_info.get("score", 0))
+    badge_cls = f"badge-{verdict.lower()}"
+
+    sample = report_data.get("sample", {})
+    sample_name = html.escape(str(sample.get("name", "sample.bin")))
+    hashes = sample.get("hashes", {})
+    md5 = html.escape(hashes.get("md5", "N/A"))
+    sha1 = html.escape(hashes.get("sha1", "N/A"))
+    sha256 = html.escape(hashes.get("sha256", "N/A"))
+    arch = html.escape(sample.get("architecture", "Unknown"))
+    size = sample.get("size_bytes", 0)
+
+    # Process tree
+    process_tree = report_data.get("process_tree", [])
+    process_tree_html = _render_process_tree_html(process_tree)
+
+    # Network sinks table rows
+    network_sinks = report_data.get("network_sinks", [])
+    network_rows = []
+    for s in network_sinks:
+        network_rows.append(f"""
+        <tr>
+          <td>+{s.get("relative_sec", 0.0)}s</td>
+          <td><span class="tag">{html.escape(s.get("type", ""))}</span></td>
+          <td>{html.escape(s.get("request", ""))}</td>
+          <td>{html.escape(s.get("response", ""))}</td>
+          <td>{s.get("bytes", 0)} B</td>
+          <td>{html.escape(s.get("status", ""))}</td>
+        </tr>
+        """)
+    network_table = "".join(network_rows) or "<tr><td colspan='6' style='color: var(--text-muted);'>No network sinks intercepted.</td></tr>"
+
+    # MITRE ATT&CK rows
+    mitre_techniques = verdict_info.get("mitreTechniques", [])
+    mitre_rows = []
+    for m in mitre_techniques:
+        mitre_rows.append(f"""
+        <tr>
+          <td><strong style="color: var(--color-suspicious);">{html.escape(m.get("id", ""))}</strong></td>
+          <td>{html.escape(m.get("name", ""))}</td>
+          <td><span class="tag">{html.escape(m.get("tactic", ""))}</span></td>
+          <td>{m.get("count", 1)}</td>
+        </tr>
+        """)
+    mitre_table = "".join(mitre_rows) or "<tr><td colspan='4' style='color: var(--text-muted);'>No techniques detected.</td></tr>"
+
+    # Extracted Configs section
+    cfg = verdict_info.get("extractedConfigs")
+    cfg_section = ""
+    if cfg:
+        c2s = ", ".join(cfg.get("c2Servers", []))
+        cfg_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-malicious);">
+          <h2>🚨 Extracted Malware Configuration ({html.escape(cfg.get("family", "RAT"))})</h2>
+          <table>
+            <tr><th style="width: 200px;">Family</th><td>{html.escape(cfg.get("family", ""))}</td></tr>
+            <tr><th>C2 Endpoints</th><td><strong>{html.escape(c2s)}</strong></td></tr>
+            <tr><th>Mutex</th><td>{html.escape(cfg.get("mutex", "None"))}</td></tr>
+            <tr><th>Encryption Key</th><td><code>{html.escape(cfg.get("encryptionKey", "None"))}</code></td></tr>
+          </table>
+        </div>
+        """
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>MalVim Forensic Report - {session_id}</title>
+  <style>{CSS_DARK_THEME}</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>MalVim Analysis Report</h1>
+        <span>SESSION: {session_id}</span>
+      </div>
+      <div>
+        <span class="badge {badge_cls}">{verdict} (SCORE: {score}/100)</span>
+      </div>
+    </header>
+
+    {cfg_section}
+
+    <div class="card">
+      <h2>Target Sample Metadata</h2>
+      <table>
+        <tr><th style="width: 200px;">Filename</th><td>{sample_name}</td></tr>
+        <tr><th>File Size</th><td>{size} bytes</td></tr>
+        <tr><th>Architecture</th><td>{arch}</td></tr>
+        <tr><th>SHA256</th><td>{sha256}</td></tr>
+        <tr><th>MD5</th><td>{md5}</td></tr>
+        <tr><th>SHA1</th><td>{sha1}</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>MITRE ATT&CK Matrix Findings</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Technique ID</th>
+            <th>Name</th>
+            <th>Tactic</th>
+            <th>Detections</th>
+          </tr>
+        </thead>
+        <tbody>
+          {mitre_table}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Process Causality Tree (DAG)</h2>
+      {process_tree_html}
+    </div>
+
+    <div class="card">
+      <h2>Network Interceptions & Sinks</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Type</th>
+            <th>Request / Domain</th>
+            <th>Response</th>
+            <th>Bytes</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {network_table}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+
+def generate_forensic_report(
+    session_id: str,
+    events: list[GuestEvent],
+    network_sinks: list[NetworkSinkEntry],
+    static_result: StaticAnalysisResult | None = None,
+    duration_sec: int = 120,
+    output_dir: Path | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Generate both JSON and standalone HTML reports and write to disk."""
+    # 1. Process tree
+    process_nodes = build_process_tree(events, network_sinks=network_sinks)
+    process_tree_dicts = [n.to_dict() for n in process_nodes]
+
+    # 2. Unified timeline
+    timeline = build_unified_timeline(events, network_sinks=network_sinks)
+
+    # 3. Verdict
+    verdict = calculate_verdict(events, network_sinks=network_sinks, static_result=static_result)
+
+    # 4. Target sample metadata
+    if static_result:
+        sample_meta = {
+            "name": static_result.name,
+            "size_bytes": static_result.size_bytes,
+            "mime_type": static_result.mime_type,
+            "architecture": static_result.architecture,
+            "hashes": static_result.hashes,
+        }
+        static_dict = static_result.to_dict()
+    else:
+        sample_meta = {
+            "name": "sample.bin",
+            "size_bytes": 0,
+            "mime_type": "application/octet-stream",
+            "architecture": "Unknown",
+            "hashes": {"md5": "", "sha1": "", "sha256": ""},
+        }
+        static_dict = {}
+
+    report_data: dict[str, Any] = {
+        "session_id": session_id,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "duration_sec": duration_sec,
+        "sample": sample_meta,
+        "static_analysis": static_dict,
+        "verdict": verdict.to_dict(),
+        "process_tree": process_tree_dicts,
+        "network_sinks": [s.to_dict() for s in network_sinks],
+        "events_count": len(events),
+        "timeline": timeline,
+    }
+
+    html_content = generate_html_report(report_data)
+
+    if output_dir:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        json_path = output_dir / "report.json"
+        html_path = output_dir / "report.html"
+
+        json_path.write_text(json.dumps(report_data, indent=2), encoding="utf-8")
+        html_path.write_text(html_content, encoding="utf-8")
+        logger.info("Forensic report saved to %s and %s", json_path, html_path)
+
+    return report_data, html_content

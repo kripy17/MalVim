@@ -56,10 +56,12 @@ flowchart LR
   - REST endpoints for PCAP download and network sink JSON retrieval.
 
 ## Stage 5: Integrated Pipeline & Forensic Reports
-- [ ] Integrate salvaged static RAT decoders (Remcos, AsyncRAT, RedLine, Cobalt Strike) for pre-detonation configuration extraction.
-- [ ] Implement timeline correlation: associate network packet timestamps with specific process PIDs.
-- [ ] Implement ATT&CK matrix tagging for observed behaviors.
-- [ ] Export comprehensive JSON / HTML forensic report bundle.
+- [x] Integrate salvaged static RAT decoders (Remcos, AsyncRAT, RedLine, Cobalt Strike, Agent Tesla) for pre-detonation configuration extraction.
+- [x] Implement timeline correlation: associate network packet timestamps with specific process PIDs into hierarchical `ProcessNode` DAG.
+- [x] Implement ATT&CK matrix tagging, threat score weighting, and authoritative verdicts (CLEAN, SUSPICIOUS, MALICIOUS).
+- [x] Export comprehensive JSON (`report.json`) and zero-CDN dark forensic HTML (`report.html`) report bundle.
+- [x] Expose REST endpoints: `/verdict`, `/process-tree`, `/report`, `/report.html`.
+- [x] Update frontend `useTelemetryFeed` hook to consume live SSE feed with demo fallback.
 
 ## Stage 6: Windows Guest Adapter (Future Work)
 - [ ] Design CAPEv2 engine adapter:

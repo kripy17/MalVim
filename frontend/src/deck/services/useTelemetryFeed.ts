@@ -35,21 +35,31 @@ const INITIAL_SESSION: SessionInfo = {
   startedAt: new Date().toISOString(),
 };
 
-export function useTelemetryFeed() {
-  const [session, setSession] = useState<SessionInfo>(INITIAL_SESSION);
+export function useTelemetryFeed(initialSessionId?: string) {
+  const urlSessionId = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('session')
+    : null;
+  const activeSessionId = initialSessionId || urlSessionId || 'demo';
+
+  const [session, setSession] = useState<SessionInfo>({
+    ...INITIAL_SESSION,
+    id: activeSessionId !== 'demo' ? activeSessionId : INITIAL_SESSION.id,
+  });
   const [events, setEvents] = useState<AnalysisEvent[]>([]);
   const [networkSinks, setNetworkSinks] = useState<NetworkSinkEntry[]>([]);
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<EventCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLiveStreaming, setIsLiveStreaming] = useState(true);
-  const [connectionMode, setConnectionMode] = useState<'demo' | 'live_ws'>('demo');
+  const [connectionMode, setConnectionMode] = useState<'demo' | 'live_ws'>(
+    activeSessionId !== 'demo' ? 'live_ws' : 'demo'
+  );
   const [wsConnected, setWsConnected] = useState(false);
   const [showNotification, setShowNotification] = useState<string | null>(null);
 
-  const timerRef = useRef<number | null>(null);
   const eventIndexRef = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
+  const sseRef = useRef<EventSource | null>(null);
 
   // Trigger transient toast/pill notification
   const triggerNotification = useCallback((msg: string) => {
@@ -105,17 +115,75 @@ export function useTelemetryFeed() {
     return () => clearInterval(streamInterval);
   }, [connectionMode, isLiveStreaming, events.length]);
 
-  // Real WebSocket connection handler
+  // Real SSE & WebSocket connection handler
   useEffect(() => {
     if (connectionMode !== 'live_ws') {
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
       setWsConnected(false);
       return;
     }
 
+    // If active session ID is given, use Server-Sent Events (SSE)
+    if (activeSessionId !== 'demo') {
+      const sseUrl = `/api/v1/sessions/${activeSessionId}/events`;
+      const sse = new EventSource(sseUrl);
+      sseRef.current = sse;
+
+      sse.onopen = () => {
+        setWsConnected(true);
+        triggerNotification(`Connected to Live MalVim Session (${activeSessionId})`);
+      };
+
+      sse.onmessage = (msgEvent) => {
+        try {
+          const raw = JSON.parse(msgEvent.data);
+          const ev: AnalysisEvent = {
+            seq: raw.seq || 0,
+            timestamp_ns: raw.timestamp_ns || Date.now() * 1000000,
+            timestamp_iso: new Date().toISOString(),
+            relative_sec: raw.relative_sec || 0,
+            category: raw.category || 'system',
+            action: raw.action || 'unknown',
+            actor: raw.actor || { pid: 0, exe: '', cmdline: '' },
+            target: raw.target,
+            tags: raw.tags || [],
+            severity: raw.severity || 'info',
+            source: raw.source || 'virtio_serial',
+          };
+          setEvents((prev) => [...prev, ev]);
+        } catch (e) {
+          console.error('Failed to parse SSE event:', e);
+        }
+      };
+
+      sse.onerror = () => {
+        setWsConnected(false);
+        triggerNotification('Live SSE disconnected. Falling back to Demo mode.');
+        setConnectionMode('demo');
+        sse.close();
+      };
+
+      // Also fetch network sinks
+      fetch(`/api/v1/sessions/${activeSessionId}/network`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (Array.isArray(data)) setNetworkSinks(data);
+        })
+        .catch(() => {});
+
+      return () => {
+        sse.close();
+      };
+    }
+
+    // Fallback WebSocket connection handler
     try {
       const ws = new WebSocket(session.eventsWsUrl);
       wsRef.current = ws;
@@ -154,7 +222,7 @@ export function useTelemetryFeed() {
     } catch {
       setWsConnected(false);
     }
-  }, [connectionMode, session.eventsWsUrl, triggerNotification]);
+  }, [connectionMode, activeSessionId, session.eventsWsUrl, triggerNotification]);
 
   // Extend countdown by 60 seconds
   const extendTime = useCallback(() => {
