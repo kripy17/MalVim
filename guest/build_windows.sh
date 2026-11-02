@@ -84,11 +84,15 @@ fi
 
 # 2. Check unattended provisioning scripts
 echo "[+] Verifying unattended provisioning assets in ${PROVISION_DIR}..."
+if [[ -f "${SCRIPT_DIR}/win_agent.py" ]]; then
+  cp -f "${SCRIPT_DIR}/win_agent.py" "${PROVISION_DIR}/win_agent.py"
+fi
 REQUIRED_ASSETS=(
   "autounattend.xml"
   "provision_neutralize.ps1"
   "setup_soc_tools.ps1"
   "sysmonconfig-export.xml"
+  "win_agent.py"
 )
 for asset in "${REQUIRED_ASSETS[@]}"; do
   if [[ ! -f "${PROVISION_DIR}/${asset}" ]]; then

@@ -92,19 +92,26 @@ Get-ToolFile -FileName "autorunsc.exe" `
              -DownloadUrl "https://live.sysinternals.com/autorunsc.exe" `
              -DestinationPath "$ToolsDir\autorunsc.exe"
 
-# 5. Create Windows Agent Launcher Batch Script
+# 5. Stage Windows Agent Python Script & Launcher
+$agentScriptPath = "$TargetDir\win_agent.py"
+Get-ToolFile -FileName "win_agent.py" -DestinationPath $agentScriptPath
+
 $agentBatPath = "$TargetDir\win_agent.bat"
 $batContent = @"
 @echo off
 rem MalVim Windows In-Guest Agent Launcher
 title MalVim Guest Agent
 cd /d C:\MalVim
+set SCRIPT_NAME=win_agent.py
+if not exist win_agent.py (
+    if exist agent.py ( set SCRIPT_NAME=agent.py )
+)
 if exist "C:\Python312\python.exe" (
-    C:\Python312\python.exe agent.py
+    C:\Python312\python.exe %SCRIPT_NAME%
 ) else if exist "C:\Program Files\Python312\python.exe" (
-    "C:\Program Files\Python312\python.exe" agent.py
+    "C:\Program Files\Python312\python.exe" %SCRIPT_NAME%
 ) else if exist "python.exe" (
-    python.exe agent.py
+    python.exe %SCRIPT_NAME%
 ) else (
     echo [!] Python runtime not found. Standing by for VirtIO serial push...
 )

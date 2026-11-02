@@ -23,8 +23,8 @@ def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
     cmd = event.actor.cmdline.lower()
     path = (event.target.path or "").lower() if event.target else ""
 
-    # Rule 1: Execution from volatile directories
-    if any(loc in exe or loc in path for loc in ("/tmp/", "/dev/shm/", "/var/tmp/")):
+    # Rule 1: Execution from volatile directories (Linux & Windows)
+    if any(loc in exe or loc in path for loc in ("/tmp/", "/dev/shm/", "/var/tmp/", "appdata\\local\\temp", "\\temp\\", "/temp/")):
         if "T1059" not in event.tags:
             event.tags.append("T1059")
         if "defense-evasion" not in event.tags:
@@ -46,12 +46,39 @@ def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
         if event.severity != "malicious":
             event.severity = "suspicious"
 
-    # Rule 4: Suspicious process tools
-    if any(tool in exe for tool in ("curl", "wget", "nc", "ncat", "bash", "sh")):
-        if any(ip in cmd for ip in ("http://", "https://", "stratum+tcp://")):
+    # Rule 4: Suspicious process tools (Linux & Windows)
+    if any(tool in exe for tool in ("curl", "wget", "nc", "ncat", "bash", "sh", "powershell", "rundll32", "wscript", "cscript", "mshta", "certutil")):
+        if any(ip in cmd for ip in ("http://", "https://", "stratum+tcp://", "-enc", "-encodedcommand", "downloadstring", "dllregistersvr")):
             if "T1105" not in event.tags:
                 event.tags.append("T1105")
             event.severity = "malicious"
+
+    # Rule 5: Process Injection (Sysmon 8 / 10 / generic injection)
+    if event.category == "process" and event.action in ("inject", "createremotethread"):
+        if "T1055" not in event.tags:
+            event.tags.append("T1055")
+        if "process-injection" not in event.tags:
+            event.tags.append("process-injection")
+        event.severity = "malicious"
+
+    # Rule 6: Registry Persistence
+    if event.category == "registry":
+        target_path = (event.target.path or "").lower() if event.target else ""
+        if any(k in target_path for k in ("\\run", "\\runonce", "winlogon", "services", "startup", "currentversion\\policies")):
+            if "T1547.001" not in event.tags:
+                event.tags.append("T1547.001")
+            if "persistence" not in event.tags:
+                event.tags.append("persistence")
+            if event.severity != "malicious":
+                event.severity = "suspicious"
+
+    # Rule 7: Memory Carve (pe-sieve / carved artifacts)
+    if event.category == "memory" and event.action in ("carve", "dump"):
+        if "T1055" not in event.tags:
+            event.tags.append("T1055")
+        if "memory-carve" not in event.tags:
+            event.tags.append("memory-carve")
+        event.severity = "malicious"
 
     return event
 

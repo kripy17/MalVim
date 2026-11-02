@@ -91,6 +91,12 @@ class EventTarget:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EventTarget:
         details = dict(data.get("details", {}))
+        for k, v in data.items():
+            if k not in (
+                "type", "path", "addr", "port", "protocol", "domain",
+                "query_type", "rule", "description", "strings", "details"
+            ):
+                details[k] = v
         strings = list(data.get("strings", details.get("strings", [])))
         if strings and "strings" not in details:
             details["strings"] = strings

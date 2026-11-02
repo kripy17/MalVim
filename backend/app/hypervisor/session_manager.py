@@ -415,10 +415,13 @@ class HypervisorSession:
         if (event.action == "strings" or event.category == "process") and event.target and event.target.strings:
             self.process_strings[event.actor.pid] = event.target.strings
 
-        # In-Flight Dropped Artifact Scanner
-        if event.category == "file" and event.action in ("write", "create", "chmod"):
+        # In-Flight Dropped Artifact & Memory Carve Scanner
+        if (event.category == "file" and event.action in ("write", "create", "chmod")) or (event.category == "memory" and event.action == "carve"):
             path = event.target.path if event.target else ""
-            if path and any(loc in path for loc in ("/tmp/", "/dev/shm/", "/var/tmp/")):
+            if path and (
+                event.category == "memory"
+                or any(loc in path.lower() for loc in ("/tmp/", "/dev/shm/", "/var/tmp/", "appdata\\local\\temp", "\\temp\\", "/temp/"))
+            ):
                 details = event.target.details if event.target else {}
                 content_b64 = details.get("content_b64")
                 if content_b64:
