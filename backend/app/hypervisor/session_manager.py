@@ -154,7 +154,7 @@ class HypervisorSession:
             pcap_file = self.pcap_path.resolve()
             args.extend([
                 "-netdev",
-                "user,id=net0,restrict=on,net=192.168.100.0/24,dhcpstart=192.168.100.15,dns=192.168.100.2",
+                "user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2",
                 "-device",
                 "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
                 "-object",
@@ -221,6 +221,16 @@ class HypervisorSession:
                 stderr=asyncio.subprocess.PIPE,
             )
             self.status.qemu_pid = self._process.pid
+
+            # Fast check to catch early CLI errors
+            await asyncio.sleep(0.05)
+            if self._process.returncode is not None:
+                err_text = ""
+                if self._process.stderr:
+                    err_bytes = await self._process.stderr.read()
+                    err_text = err_bytes.decode("utf-8", errors="replace").strip()
+                raise HypervisorError(f"QEMU failed to start (exit code {self._process.returncode}): {err_text}")
+
             self.status.state = SessionState.INTERACTING
             logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
 
