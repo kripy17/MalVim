@@ -89,6 +89,48 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isLowTime = session.timeRemainingSec <= 30;
   const isCriticalTime = session.timeRemainingSec <= 10;
 
+  const getOsBadge = (osProfile?: string) => {
+    switch (osProfile) {
+      case 'windows_10':
+        return (
+          <span
+            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold"
+            title="Target Guest: Windows 10 Pro x64"
+          >
+            <span>🪟</span> Win10 x64
+          </span>
+        );
+      case 'windows_11':
+        return (
+          <span
+            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold"
+            title="Target Guest: Windows 11 Enterprise x64"
+          >
+            <span>🪟</span> Win11 x64
+          </span>
+        );
+      case 'linux_ubuntu':
+        return (
+          <span
+            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-orange-500/15 text-orange-300 border border-orange-500/30 font-semibold"
+            title="Target Guest: Ubuntu 24.04 LTS"
+          >
+            <span>🐧</span> Ubuntu 24.04
+          </span>
+        );
+      case 'linux_alpine':
+      default:
+        return (
+          <span
+            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-semibold"
+            title="Target Guest: Alpine Linux 3.19 Minimal"
+          >
+            <span>🐧</span> Alpine 3.19
+          </span>
+        );
+    }
+  };
+
   return (
     <header className="topbar px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 select-none">
       {/* Brand & Session ID */}
@@ -121,6 +163,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           </div>
         </div>
+
+        {/* OS Environment Badge */}
+        {getOsBadge(session.osProfile)}
 
         {/* Target Sample Chip */}
         <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs font-mono">

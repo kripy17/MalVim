@@ -15,6 +15,7 @@ import {
   Globe,
   Terminal,
 } from 'lucide-react';
+import { OSProfile } from '../../types/telemetry';
 
 interface SampleUploadModalProps {
   isOpen: boolean;
@@ -28,6 +29,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   onDetonateSuccess,
 }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [osProfile, setOsProfile] = useState<OSProfile>('linux_alpine');
   const [timeoutSec, setTimeoutSec] = useState<number>(120);
   const [enableNetwork, setEnableNetwork] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -38,18 +40,30 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
 
   if (!isOpen) return null;
 
+  const detectOs = (filename: string): OSProfile => {
+    const ext = filename.split('.').pop()?.toLowerCase();
+    if (['exe', 'dll', 'msi', 'bat', 'ps1', 'vbs', 'docm', 'xlsm', 'com'].includes(ext || '')) {
+      return 'windows_10';
+    }
+    return 'linux_alpine';
+  };
+
   const handleFileDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      setSelectedFile(e.dataTransfer.files[0]);
+      const file = e.dataTransfer.files[0];
+      setSelectedFile(file);
+      setOsProfile(detectOs(file.name));
       setErrorMessage(null);
     }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      setSelectedFile(e.target.files[0]);
+      const file = e.target.files[0];
+      setSelectedFile(file);
+      setOsProfile(detectOs(file.name));
       setErrorMessage(null);
     }
   };
@@ -61,6 +75,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
 
     if (type === 'miner') {
       name = 'crypto_miner_sim.sh';
+      setOsProfile('linux_alpine');
       content = `#!/bin/sh
 # MalVim Showcase: Simulated XMRig Cryptominer (T1496 / T1059.004)
 echo "[*] Initializing simulated crypto miner worker..."
@@ -80,6 +95,7 @@ echo "[+] Mining simulation completed."
 `;
     } else if (type === 'stealer') {
       name = 'credential_stealer.sh';
+      setOsProfile('linux_alpine');
       content = `#!/bin/sh
 # MalVim Showcase: Credential Stealer & Exfiltration (T1003.008 / T1048 / T1071.001)
 echo "[*] Scanning system for credentials..."
@@ -97,6 +113,7 @@ echo "[+] Exfiltration payload executed."
     } else if (type === 'eicar') {
       name = 'eicar.com';
       mime = 'application/octet-stream';
+      setOsProfile('windows_10');
       content = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
     }
 
@@ -117,9 +134,10 @@ echo "[+] Exfiltration payload executed."
 
     const formData = new FormData();
     formData.append('file', selectedFile);
+    formData.append('os_profile', osProfile);
     formData.append('timeout_sec', timeoutSec.toString());
     formData.append('enable_network', enableNetwork ? 'true' : 'false');
-    formData.append('ram_mb', '2048');
+    formData.append('ram_mb', osProfile.startsWith('windows') ? '4096' : '2048');
     formData.append('smp_cores', '2');
 
     try {
@@ -284,6 +302,112 @@ echo "[+] Exfiltration payload executed."
             </div>
           </div>
 
+          {/* Target Environment Selector */}
+          <div>
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase font-bold mb-2">
+              <span className="flex items-center gap-1.5">
+                <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Target Guest Environment</span>
+              </span>
+              <span className="text-[10px] text-slate-500 font-normal lowercase">
+                auto-detected by extension
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {/* Windows 10 Card */}
+              <button
+                type="button"
+                onClick={() => setOsProfile('windows_10')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  osProfile === 'windows_10'
+                    ? 'bg-blue-950/60 border-blue-500 shadow-md shadow-blue-500/20 ring-1 ring-blue-500'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
+                    <span>🪟</span> Win 10 Pro x64
+                  </span>
+                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                    4GB • q35
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 font-sans">
+                  Office, PowerShell, .NET Framework
+                </div>
+              </button>
+
+              {/* Windows 11 Card */}
+              <button
+                type="button"
+                onClick={() => setOsProfile('windows_11')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  osProfile === 'windows_11'
+                    ? 'bg-sky-950/60 border-sky-500 shadow-md shadow-sky-500/20 ring-1 ring-sky-500'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
+                    <span>🪟</span> Win 11 Enterprise
+                  </span>
+                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                    4GB • q35
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 font-sans">
+                  Modern Defender, Edge, Hyper-V
+                </div>
+              </button>
+
+              {/* Linux Alpine Card */}
+              <button
+                type="button"
+                onClick={() => setOsProfile('linux_alpine')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  osProfile === 'linux_alpine'
+                    ? 'bg-cyan-950/60 border-cyan-500 shadow-md shadow-cyan-500/20 ring-1 ring-cyan-500'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
+                    <span>🐧</span> Alpine 3.19
+                  </span>
+                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                    ~3s Boot
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 font-sans">
+                  Minimal CLI micro-sandbox (Default)
+                </div>
+              </button>
+
+              {/* Linux Ubuntu Card */}
+              <button
+                type="button"
+                onClick={() => setOsProfile('linux_ubuntu')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  osProfile === 'linux_ubuntu'
+                    ? 'bg-orange-950/60 border-orange-500 shadow-md shadow-orange-500/20 ring-1 ring-orange-500'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
+                    <span>🐧</span> Ubuntu 24.04 LTS
+                  </span>
+                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-orange-500/20 text-orange-300 border border-orange-500/30">
+                    Desktop GUI
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 font-sans">
+                  Full system environment &amp; dev utilities
+                </div>
+              </button>
+            </div>
+          </div>
+
           {/* Configuration Grid */}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -327,7 +451,11 @@ echo "[+] Exfiltration payload executed."
             <span className="flex items-center gap-1.5 text-emerald-400">
               <Cpu className="h-3.5 w-3.5" /> Hardware KVM Acceleration
             </span>
-            <span>2 vCPU • 2048 MB RAM</span>
+            <span>
+              {osProfile.startsWith('windows')
+                ? '2 vCPU • 4096 MB RAM • Hyper-V Enlightenments'
+                : '2 vCPU • 2048 MB RAM • Direct Kernel Boot'}
+            </span>
           </div>
 
           {/* Error Message */}

@@ -84,3 +84,65 @@ async def test_detonate_sample_upload_lifecycle(temp_detonate_env):
 
         # Cleanup session
         await session.terminate()
+
+
+@pytest.mark.asyncio
+async def test_detonate_multi_os_selection(temp_detonate_env):
+    """Verify os_profile validation and missing OS image error handling."""
+    tmpdir, base_img, manager = temp_detonate_env
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Invalid OS profile -> 400
+        files = {"file": ("malware.bin", io.BytesIO(b"dummy payload"), "application/octet-stream")}
+        data_invalid = {"os_profile": "macos_ventura"}
+        resp_invalid = await client.post("/api/v1/sessions/detonate", files=files, data=data_invalid)
+        assert resp_invalid.status_code == 400
+        assert "Invalid os_profile" in resp_invalid.json()["detail"]
+
+        # 2. Windows 10 requested without base_win10.qcow2 provisioned -> 400 with friendly message
+        files2 = {"file": ("malware.exe", io.BytesIO(b"dummy payload"), "application/octet-stream")}
+        data_win = {"os_profile": "windows_10"}
+        resp_win = await client.post("/api/v1/sessions/detonate", files=files2, data=data_win)
+        assert resp_win.status_code == 400
+        assert "OS image 'windows_10' not found" in resp_win.json()["detail"]
+        assert "Please provision image in guest/images/" in resp_win.json()["detail"]
+
+        # 3. Default linux_alpine succeeds
+        files3 = {"file": ("sample.sh", io.BytesIO(b"#!/bin/sh\necho hi"), "application/octet-stream")}
+        data_alpine = {"os_profile": "linux_alpine"}
+        resp_alp = await client.post("/api/v1/sessions/detonate", files=files3, data=data_alpine)
+        assert resp_alp.status_code == 201
+        alp_json = resp_alp.json()
+        assert alp_json["os_profile"] == "linux_alpine"
+        alp_sess = manager.get_session(alp_json["session_id"])
+        assert alp_sess is not None
+        await alp_sess.terminate()
+
+
+def test_windows_qemu_args_composition(temp_detonate_env):
+    """Verify Windows 10 QEMU arguments use q35 and Hyper-V enlightenments without direct kernel boot."""
+    from app.hypervisor.models import OSProfile, SessionConfig
+    from app.hypervisor.session_manager import HypervisorSession
+
+    tmpdir, base_img, _ = temp_detonate_env
+    win_config = SessionConfig(
+        session_id="win10_test_args",
+        custom_base_image=base_img,
+        custom_sessions_dir=tmpdir / "sessions",
+        os_profile=OSProfile.WINDOWS_10,
+        enable_kvm=True,
+    )
+    session = HypervisorSession(config=win_config, vnc_display=22, ws_port=6092)
+    args = session.build_qemu_args()
+    args_str = " ".join(args)
+
+    assert "-machine" in args
+    assert "q35" in args
+    assert "hv_relaxed" in args_str
+    assert "hv_spinlocks=0x1fff" in args_str
+    assert "hv_vapic" in args_str
+    assert "hv_time" in args_str
+    assert "-kernel" not in args
+    assert "-initrd" not in args
+    assert "virtio-9p-pci" not in args_str

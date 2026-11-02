@@ -75,7 +75,8 @@ export const AnalystCockpit: React.FC = () => {
           switchSession(
             data.session_id,
             data.sample_metadata || data.sample,
-            port
+            port,
+            data.os_profile || data.session?.os_profile
           );
         }}
       />

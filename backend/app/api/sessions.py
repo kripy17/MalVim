@@ -14,8 +14,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..analysis.static_pipeline import analyze_sample
-from ..hypervisor.models import SessionConfig, SessionStatus
-from ..hypervisor.session_manager import HypervisorError, SessionManager
+from ..core.config import settings
+from ..hypervisor.models import OSProfile, SessionConfig, SessionStatus
+from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent
 
@@ -81,12 +82,30 @@ async def detonate_sample(
     ram_mb: int = Form(2048),
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
+    os_profile: str = Form("linux_alpine"),
 ) -> dict[str, Any]:
     """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
     manager = get_manager()
     session_id = f"sess_det_{int(time.time() * 1000):x}"
     session_dir = manager.sessions_dir / session_id
     session_dir.mkdir(parents=True, exist_ok=True)
+
+    # Validate requested OS profile
+    try:
+        profile_enum = OSProfile(os_profile.lower().strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid os_profile '{os_profile}'. Allowed: {[p.value for p in OSProfile]}",
+        )
+
+    # Check if target OS image exists
+    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    if not target_img.exists():
+        raise HTTPException(
+            status_code=400,
+            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/",
+        )
 
     filename = file.filename or "sample.bin"
     sample_path = session_dir / filename
@@ -101,14 +120,16 @@ async def detonate_sample(
         logger.warning("Pre-detonation static analysis failed for %s: %s", filename, err)
 
     # 2. Configure and spawn session
+    effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
     config = SessionConfig(
         session_id=session_id,
         sample_path=sample_path,
         timeout_sec=timeout_sec,
-        ram_mb=ram_mb,
+        ram_mb=effective_ram,
         smp_cores=smp_cores,
         enable_network=enable_network,
         custom_sessions_dir=manager.sessions_dir,
+        os_profile=profile_enum,
     )
 
     try:
@@ -121,6 +142,7 @@ async def detonate_sample(
             "status": "detonating",
             "session_id": session_id,
             "session": session.status,
+            "os_profile": profile_enum.value,
             "sample_metadata": {
                 "name": static_result.name if static_result else filename,
                 "size_bytes": static_result.size_bytes if static_result else len(content),

@@ -34,6 +34,7 @@ const INITIAL_SESSION: SessionInfo = {
   vncUrl: 'ws://127.0.0.1:6080',
   eventsWsUrl: 'ws://127.0.0.1:8000/ws/events',
   startedAt: new Date().toISOString(),
+  osProfile: 'linux_alpine',
 };
 
 export function useTelemetryFeed(initialSessionId?: string) {
@@ -253,7 +254,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Switch session dynamically (e.g. on new sample detonation)
   const switchSession = useCallback(
-    (newSessionId: string, sampleInfo?: any, vncPort?: number) => {
+    (newSessionId: string, sampleInfo?: any, vncPort?: number, osProfile?: any) => {
       // Close previous SSE / WS connections if any
       if (sseRef.current) {
         sseRef.current.close();
@@ -288,6 +289,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
         timeRemainingSec: 120,
         durationSec: 120,
         vncUrl: `ws://127.0.0.1:${vncPort || 6080}`,
+        osProfile: osProfile || prev.osProfile || 'linux_alpine',
       }));
 
       setConnectionMode('live_ws');

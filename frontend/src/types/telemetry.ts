@@ -7,6 +7,12 @@ export type SessionStatus =
   | 'terminating'
   | 'completed';
 
+export type OSProfile =
+  | 'linux_alpine'
+  | 'linux_ubuntu'
+  | 'windows_10'
+  | 'windows_11';
+
 export type EventCategory = 'process' | 'network' | 'file' | 'security' | 'syscall';
 
 export type EventSeverity = 'clean' | 'info' | 'suspicious' | 'malicious';
@@ -31,6 +37,7 @@ export interface SessionInfo {
   vncUrl: string;
   eventsWsUrl: string;
   startedAt: string;
+  osProfile?: OSProfile;
 }
 
 export interface ActorInfo {

@@ -29,11 +29,18 @@ from ..core.config import settings
 from ..network.http_sink import HttpSink
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
-from .models import SessionConfig, SessionState, SessionStatus
+from .models import OSProfile, SessionConfig, SessionState, SessionStatus
 from .overlay import cleanup_cow_overlay, create_cow_overlay
 from .virtio_reader import VirtioReader
 
 logger = logging.getLogger("malvim.hypervisor.session_manager")
+
+OS_BASE_IMAGES: dict[OSProfile, Path] = {
+    OSProfile.LINUX_ALPINE: Path("guest/images/base_linux.qcow2"),
+    OSProfile.LINUX_UBUNTU: Path("guest/images/base_ubuntu.qcow2"),
+    OSProfile.WINDOWS_10: Path("guest/images/base_win10.qcow2"),
+    OSProfile.WINDOWS_11: Path("guest/images/base_win11.qcow2"),
+}
 
 
 class HypervisorError(Exception):
@@ -76,7 +83,12 @@ class HypervisorSession:
             ws_port=self.ws_port,
             time_remaining_sec=config.timeout_sec,
             duration_sec=config.timeout_sec,
+            os_profile=config.os_profile,
         )
+
+        self.os_profile = config.os_profile
+        if self.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) and self.config.ram_mb < 4096:
+            self.config.ram_mb = 4096
 
         # Telemetry ingestion queues
         self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
@@ -124,33 +136,50 @@ class HypervisorSession:
             f"file:{self.serial_log_path.resolve()}",
         ]
 
-        # Fast direct kernel boot when guest kernel & initramfs exist (renders boot to tty0 / VNC)
-        kernel_path = Path("guest/images/vmlinuz-virt")
-        initrd_path = Path("guest/images/initramfs-virt")
-        if kernel_path.exists() and initrd_path.exists():
-            args.extend([
-                "-kernel",
-                str(kernel_path.resolve()),
-                "-initrd",
-                str(initrd_path.resolve()),
-                "-append",
-                "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200 ds=nocloud;s=/dev/null",
-            ])
+        # Fast direct kernel boot only for Alpine Linux when guest kernel & initramfs exist
+        if self.config.os_profile == OSProfile.LINUX_ALPINE:
+            kernel_path = Path("guest/images/vmlinuz-virt")
+            initrd_path = Path("guest/images/initramfs-virt")
+            if kernel_path.exists() and initrd_path.exists():
+                args.extend([
+                    "-kernel",
+                    str(kernel_path.resolve()),
+                    "-initrd",
+                    str(initrd_path.resolve()),
+                    "-append",
+                    "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200 ds=nocloud;s=/dev/null",
+                ])
 
-        # Optional 9p guest directory share for guest agent injection
-        guest_dir = Path("guest").resolve()
-        if guest_dir.exists():
-            args.extend([
-                "-fsdev",
-                f"local,security_model=none,id=fsdev_guest,path={guest_dir}",
-                "-device",
-                "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
-            ])
+        # Optional 9p guest directory share for Linux guest agent injection
+        if "linux" in self.config.os_profile.value:
+            guest_dir = Path("guest").resolve()
+            if guest_dir.exists():
+                args.extend([
+                    "-fsdev",
+                    f"local,security_model=none,id=fsdev_guest,path={guest_dir}",
+                    "-device",
+                    "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
+                ])
 
-        if self.config.enable_kvm and self.is_kvm_available:
-            args.extend(["-enable-kvm", "-cpu", "host"])
+        # Machine & CPU configuration: Windows uses q35 & Hyper-V enlightenments
+        if self.config.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+            args.extend(["-machine", "q35"])
+            if self.config.enable_kvm and self.is_kvm_available:
+                args.extend([
+                    "-enable-kvm",
+                    "-cpu",
+                    "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
+                ])
+            else:
+                args.extend([
+                    "-cpu",
+                    "qemu64,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
+                ])
         else:
-            args.extend(["-cpu", "qemu64"])
+            if self.config.enable_kvm and self.is_kvm_available:
+                args.extend(["-enable-kvm", "-cpu", "host"])
+            else:
+                args.extend(["-cpu", "qemu64"])
 
         if self.config.enable_virtio:
             args.extend([
@@ -188,9 +217,14 @@ class HypervisorSession:
 
         self.session_dir.mkdir(parents=True, exist_ok=True)
 
-        base_image = self.config.custom_base_image or settings.base_image_path
+        base_image = self.config.custom_base_image or OS_BASE_IMAGES.get(
+            self.config.os_profile, settings.base_image_path
+        )
         if not base_image.exists():
-            err = f"Golden base image missing: {base_image}"
+            err = (
+                f"OS image '{self.config.os_profile.value}' not found at '{base_image}'. "
+                f"Please provision image in guest/images/"
+            )
             self.status.state = SessionState.FAILED
             self.status.error_message = err
             raise FileNotFoundError(err)

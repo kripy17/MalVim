@@ -38,6 +38,15 @@ class SessionState(str, Enum):
         return self in (SessionState.COMPLETED, SessionState.FAILED)
 
 
+class OSProfile(str, Enum):
+    """Guest operating system environment profiles."""
+
+    LINUX_ALPINE = "linux_alpine"
+    LINUX_UBUNTU = "linux_ubuntu"
+    WINDOWS_10 = "windows_10"
+    WINDOWS_11 = "windows_11"
+
+
 @dataclass
 class SessionConfig:
     """Configuration requested for launching a guest VM."""
@@ -52,6 +61,7 @@ class SessionConfig:
     enable_network: bool = True
     custom_base_image: Path | None = None
     custom_sessions_dir: Path | None = None
+    os_profile: OSProfile = OSProfile.LINUX_ALPINE
 
 
 @dataclass
@@ -75,3 +85,4 @@ class SessionStatus:
     terminated_at_epoch: float | None = None
     overlay_creation_time_ms: float = 0.0
     error_message: str | None = None
+    os_profile: OSProfile = OSProfile.LINUX_ALPINE
