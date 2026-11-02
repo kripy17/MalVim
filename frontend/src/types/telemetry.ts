@@ -13,7 +13,15 @@ export type OSProfile =
   | 'windows_10'
   | 'windows_11';
 
-export type EventCategory = 'process' | 'network' | 'file' | 'security' | 'syscall';
+export type EventCategory =
+  | 'process'
+  | 'network'
+  | 'file'
+  | 'security'
+  | 'syscall'
+  | 'registry'
+  | 'memory'
+  | 'system';
 
 export type EventSeverity = 'clean' | 'info' | 'suspicious' | 'malicious';
 
@@ -48,7 +56,7 @@ export interface ActorInfo {
 }
 
 export interface EventTarget {
-  type: 'file' | 'socket' | 'dns' | 'process' | 'signature';
+  type: 'file' | 'socket' | 'dns' | 'process' | 'signature' | 'registry' | 'memory' | 'system';
   path?: string;
   addr?: string;
   port?: number;
@@ -67,11 +75,12 @@ export interface AnalysisEvent {
   relative_sec: number;
   category: EventCategory;
   action: string;
+  type?: string;
   actor: ActorInfo;
   target?: EventTarget;
   tags: string[];
   severity: EventSeverity;
-  source: 'traced' | 'virtio_serial' | 'fake_dns' | 'fake_http' | 'static_yara' | 'syscall_parser';
+  source: 'traced' | 'virtio_serial' | 'fake_dns' | 'fake_http' | 'static_yara' | 'syscall_parser' | 'sysmon';
 }
 
 export interface ProcessNode {

@@ -19,6 +19,7 @@ import {
   Binary,
   RefreshCw,
   Search,
+  Database,
 } from 'lucide-react';
 import {
   ProcessNode,
@@ -90,7 +91,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   sessionId,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'mitre' | 'strings'>('info');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings'>('info');
 
   // In-flight process controls and memory strings state
   const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
@@ -199,6 +200,20 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             (e) =>
               e.actor.pid === selectedPid &&
               (e.category === 'file' || e.target?.type === 'file')
+          )
+        : [],
+    [events, selectedPid]
+  );
+
+  const processRegistryEvents = useMemo(
+    () =>
+      selectedPid !== null
+        ? events.filter(
+            (e) =>
+              e.actor.pid === selectedPid &&
+              (e.category === 'registry' ||
+                e.target?.type === 'registry' ||
+                (e.type && e.type.startsWith('registry:')))
           )
         : [],
     [events, selectedPid]
@@ -509,6 +524,20 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               </span>
             </button>
             <button
+              onClick={() => setActiveInspectorTab('registry')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'registry'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              <Database className="h-3 w-3" />
+              <span>Registry</span>
+              <span className="text-[9px] px-1 rounded bg-black/30">
+                {processRegistryEvents.length}
+              </span>
+            </button>
+            <button
               onClick={() => {
                 setActiveInspectorTab('strings');
                 if (selectedNode && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0)) {
@@ -658,6 +687,68 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab: Windows Registry Operations */}
+            {activeInspectorTab === 'registry' && (
+              <div>
+                {processRegistryEvents.length === 0 ? (
+                  <div className="text-faint text-center py-4">
+                    No Windows registry keys modified by PID {selectedNode.pid}.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {processRegistryEvents.map((e, idx) => {
+                      const keyPath = e.target?.path || '';
+                      const details = (e.target?.details as Record<string, unknown>) || {};
+                      const valData = String(details.value || details.details || '');
+                      const actionStr = String(details.event_type || e.action || 'SetValue');
+                      const isPersist =
+                        keyPath.toLowerCase().includes('\\run') ||
+                        keyPath.toLowerCase().includes('winlogon') ||
+                        e.tags.includes('T1547.001');
+
+                      return (
+                        <div
+                          key={`proc-reg-${e.seq || idx}`}
+                          className="p-2 rounded bg-inset border border-subtle flex items-center justify-between text-xs font-mono"
+                        >
+                          <div className="flex-1 truncate mr-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-faint text-[10px]">+{e.relative_sec.toFixed(2)}s</span>
+                              <span className="text-[10px] px-1 rounded bg-black/40 text-indigo-300 font-semibold">
+                                {actionStr}
+                              </span>
+                              <span className="text-slate-200 truncate font-semibold" title={keyPath}>
+                                {keyPath}
+                              </span>
+                            </div>
+                            {valData && (
+                              <div className="text-[11px] text-amber-200/90 truncate mt-0.5 ml-14">
+                                = {valData}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {isPersist && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-950 text-red-300 border border-red-800">
+                                PERSISTENCE
+                              </span>
+                            )}
+                            <button
+                              onClick={() => navigator.clipboard.writeText(keyPath)}
+                              className="text-faint hover:text-primary transition-colors"
+                              title="Copy Key Path"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

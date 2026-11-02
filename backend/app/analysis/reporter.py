@@ -387,6 +387,108 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     else:
         keyframe_gallery_html = ""
 
+    # Windows Registry Modifications & Persistence section
+    reg_data = report_data.get("registry_modifications", [])
+    reg_section = ""
+    if reg_data:
+        reg_rows = []
+        for r in reg_data:
+            rel_t = float(r.get("relative_sec", 0.0))
+            pid = html.escape(str(r.get("pid", 0)))
+            raw_exe = str(r.get("exe", "system"))
+            exe = html.escape(raw_exe.split("\\")[-1] if "\\" in raw_exe else raw_exe.split("/")[-1])
+            act = html.escape(str(r.get("action", "SetValue")))
+            k = html.escape(str(r.get("key", "")))
+            v = html.escape(str(r.get("value", "")))
+            is_persist = r.get("is_persistence", False)
+            is_tamper = r.get("is_tampering", False)
+
+            if is_persist:
+                badge = '<span class="badge badge-malicious">PERSISTENCE</span>'
+            elif is_tamper:
+                badge = '<span class="badge badge-suspicious">TAMPERING</span>'
+            else:
+                badge = '<span class="badge badge-clean">INFO</span>'
+
+            reg_rows.append(f"""
+            <tr>
+              <td>+{rel_t:.2f}s</td>
+              <td class="mono"><strong>{pid}</strong> {exe}</td>
+              <td><span class="tag">{act}</span></td>
+              <td class="mono" style="font-size: 11px;"><strong>{k}</strong></td>
+              <td class="mono" style="font-size: 11px; color: var(--color-suspicious);">{v}</td>
+              <td>{badge}</td>
+            </tr>
+            """)
+        reg_table = "".join(reg_rows)
+        reg_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-suspicious);">
+          <h2>🗄️ Windows Registry Modifications &amp; Persistence ({len(reg_data)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 90px;">Time</th>
+                <th style="width: 140px;">Process</th>
+                <th style="width: 100px;">Action</th>
+                <th>Target Registry Key</th>
+                <th>Value &amp; Data</th>
+                <th style="width: 120px;">Threat Tag</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reg_table}
+            </tbody>
+          </table>
+        </div>
+        """
+
+    # In-Memory Carved Payloads section
+    carve_data = report_data.get("carved_payloads", [])
+    carve_section = ""
+    if carve_data:
+        carve_rows = []
+        for c in carve_data:
+            rel_t = float(c.get("relative_sec", 0.0))
+            pid = html.escape(str(c.get("pid", 0)))
+            raw_exe = str(c.get("exe", "pe-sieve"))
+            exe = html.escape(raw_exe.split("\\")[-1] if "\\" in raw_exe else raw_exe.split("/")[-1])
+            path = html.escape(str(c.get("path", "")))
+            finding = html.escape(str(c.get("finding", "injected_pe")).replace("_", " ").upper())
+            size = html.escape(str(c.get("size", 0)))
+            sha256 = html.escape(str(c.get("sha256", "")))
+
+            carve_rows.append(f"""
+            <tr>
+              <td>+{rel_t:.2f}s</td>
+              <td class="mono"><strong>{pid}</strong> {exe}</td>
+              <td><span class="badge badge-malicious">{finding}</span></td>
+              <td class="mono" style="font-size: 11px;">{path}</td>
+              <td class="mono">{size} bytes</td>
+              <td class="mono" style="font-size: 10px;">{sha256}</td>
+            </tr>
+            """)
+        carve_table = "".join(carve_rows)
+        carve_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-malicious);">
+          <h2>🧠 In-Memory Carved Payloads &amp; Shellcode ({len(carve_data)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 90px;">Time</th>
+                <th style="width: 140px;">Target Process</th>
+                <th style="width: 140px;">Technique</th>
+                <th>Dump Artifact Path</th>
+                <th style="width: 100px;">Size</th>
+                <th>SHA-256 Hash</th>
+              </tr>
+            </thead>
+            <tbody>
+              {carve_table}
+            </tbody>
+          </table>
+        </div>
+        """
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -483,6 +585,10 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
 
     {ids_section}
 
+    {reg_section}
+
+    {carve_section}
+
     <div class="card">
       <h2>Network Interceptions & Sinks</h2>
       <table>
@@ -555,6 +661,48 @@ def generate_forensic_report(
         }
         static_dict = {}
 
+    # 5. Windows Registry modifications & persistence
+    registry_events: list[dict[str, Any]] = []
+    for ev in events:
+        if ev.category == "registry" or (ev.target and ev.target.type == "registry") or ev.action == "persistence":
+            p = ev.target.path if ev.target else ""
+            details = ev.target.details if ev.target else {}
+            val = details.get("value") or details.get("details") or ""
+            is_persist = any(k in p.lower() for k in (r"\run", r"\runonce", "winlogon", "services", "startup", r"policies\explorer\run")) or "T1547.001" in ev.tags
+            is_tamper = any(k in p.lower() for k in ("windows defender", "policies\\system", "uac", "firewall", "security")) or "defense-evasion" in ev.tags
+            registry_events.append({
+                "pid": ev.actor.pid,
+                "exe": ev.actor.exe,
+                "action": ev.action,
+                "key": p,
+                "value": str(val),
+                "is_persistence": is_persist,
+                "is_tampering": is_tamper,
+                "severity": ev.severity,
+                "tags": ev.tags,
+                "relative_sec": ev.relative_sec,
+            })
+
+    # 6. In-memory carved payloads (pe-sieve)
+    carved_payloads: list[dict[str, Any]] = []
+    for ev in events:
+        if ev.category == "memory" and ev.action in ("carve", "dump"):
+            p = ev.target.path if ev.target else ""
+            details = ev.target.details if ev.target else {}
+            carved_payloads.append({
+                "pid": ev.actor.pid,
+                "exe": ev.actor.exe,
+                "path": p,
+                "finding": details.get("finding", "injected_pe"),
+                "scanner": details.get("scanner", "pe-sieve64"),
+                "size": details.get("size", 0),
+                "sha256": details.get("sha256", ""),
+                "content_b64": details.get("content_b64", ""),
+                "tags": ev.tags,
+                "severity": ev.severity,
+                "relative_sec": ev.relative_sec,
+            })
+
     report_data: dict[str, Any] = {
         "session_id": session_id,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -565,6 +713,8 @@ def generate_forensic_report(
         "process_tree": process_tree_dicts,
         "network_sinks": [s.to_dict() for s in network_sinks],
         "dropped_artifacts": dropped_artifacts or [],
+        "registry_modifications": registry_events,
+        "carved_payloads": carved_payloads,
         "iocs": iocs or {},
         "keyframes": keyframes or [],
         "phishing": phishing_result or {},
