@@ -94,8 +94,11 @@ class HypervisorSession:
         )
 
         self.os_profile = config.os_profile
-        if self.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) and self.config.ram_mb < 4096:
-            self.config.ram_mb = 4096
+        if self.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+            if self.config.ram_mb < 4096:
+                self.config.ram_mb = 4096
+            if self.config.smp_cores < 2:
+                self.config.smp_cores = 2
 
         # Telemetry ingestion queues
         self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
@@ -244,7 +247,7 @@ class HypervisorSession:
         if not base_image.exists():
             err = (
                 f"OS image '{self.config.os_profile.value}' not found at '{base_image}'. "
-                f"Please provision image in guest/images/"
+                f"Please provision image in guest/images/ or run ./guest/build_windows.sh"
             )
             self.status.state = SessionState.FAILED
             self.status.error_message = err

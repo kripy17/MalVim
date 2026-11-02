@@ -1,0 +1,73 @@
+<!-- MalVim SwiftOnSecurity Sysmon Baseline Configuration -->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>md5,sha256,imphash</HashAlgorithms>
+  <CheckRevocation/>
+  <EventFiltering>
+    <!-- Event ID 1: Process Creation -->
+    <RuleGroup name="ProcessCreation" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+        <!-- System background processes -->
+      </ProcessCreate>
+      <ProcessCreate onmatch="include">
+        <IntegrityLevel condition="is">High</IntegrityLevel>
+        <IntegrityLevel condition="is">System</IntegrityLevel>
+        <CommandLine condition="contains">powershell</CommandLine>
+        <CommandLine condition="contains">cmd.exe</CommandLine>
+        <CommandLine condition="contains">wscript.exe</CommandLine>
+        <CommandLine condition="contains">cscript.exe</CommandLine>
+        <CommandLine condition="contains">mshta.exe</CommandLine>
+        <CommandLine condition="contains">rundll32.exe</CommandLine>
+        <CommandLine condition="contains">regsvr32.exe</CommandLine>
+        <CommandLine condition="contains">certutil</CommandLine>
+        <CommandLine condition="contains">bitsadmin</CommandLine>
+        <CommandLine condition="contains">curl.exe</CommandLine>
+        <CommandLine condition="contains">wget</CommandLine>
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- Event ID 3: Network Connection -->
+    <RuleGroup name="NetworkConnection" groupRelation="or">
+      <NetworkConnect onmatch="include">
+        <DestinationPort condition="is">80</DestinationPort>
+        <DestinationPort condition="is">443</DestinationPort>
+        <DestinationPort condition="is">8080</DestinationPort>
+        <DestinationPort condition="is">53</DestinationPort>
+        <DestinationPort condition="is">4444</DestinationPort>
+        <DestinationPort condition="is">3389</DestinationPort>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- Event ID 7: Image Loaded (DLLs) -->
+    <RuleGroup name="ImageLoaded" groupRelation="or">
+      <ImageLoad onmatch="include">
+        <ImageLoaded condition="contains">clr.dll</ImageLoaded>
+        <ImageLoaded condition="contains">amsi.dll</ImageLoaded>
+      </ImageLoad>
+    </RuleGroup>
+
+    <!-- Event ID 8: CreateRemoteThread (Injection / Hollowing) -->
+    <RuleGroup name="CreateRemoteThread" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude"/>
+    </RuleGroup>
+
+    <!-- Event ID 11: File Creation -->
+    <RuleGroup name="FileCreate" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename condition="begin with">C:\Users\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\Temp\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+
+    <!-- Event ID 12/13/14: Registry Modification (Persistence) -->
+    <RuleGroup name="RegistryEvents" groupRelation="or">
+      <RegistryEvent onmatch="include">
+        <TargetObject condition="contains">CurrentVersion\Run</TargetObject>
+        <TargetObject condition="contains">CurrentVersion\RunOnce</TargetObject>
+        <TargetObject condition="contains">Policies\System</TargetObject>
+        <TargetObject condition="contains">Windows Defender</TargetObject>
+        <TargetObject condition="contains">SecurityProviders</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>
