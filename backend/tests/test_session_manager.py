@@ -86,6 +86,9 @@ def test_build_qemu_args_composition(temp_env):
     assert "127.0.0.1:15,websocket=6085" in args
     assert "virtio-serial-pci" in " ".join(args)
     assert "malvim.agent" in " ".join(args)
+    assert "-serial" in args
+    assert f"file:{session.serial_log_path.resolve()}" in args
+    assert session.status.serial_log_path == session.serial_log_path
     assert str(session.overlay_path.resolve()) in " ".join(args)
 
 

@@ -59,6 +59,7 @@ class HypervisorSession:
         self.overlay_path = self.session_dir / "overlay.qcow2"
         self.agent_socket_path = self.session_dir / "agent.sock"
         self.pcap_path = self.session_dir / "capture.pcap"
+        self.serial_log_path = self.session_dir / "serial.log"
 
         self.status = SessionStatus(
             session_id=self.session_id,
@@ -67,6 +68,7 @@ class HypervisorSession:
             overlay_path=self.overlay_path,
             agent_socket_path=self.agent_socket_path,
             pcap_path=self.pcap_path,
+            serial_log_path=self.serial_log_path,
             vnc_display=self.vnc_display,
             vnc_port=self.vnc_port,
             ws_port=self.ws_port,
@@ -110,6 +112,8 @@ class HypervisorSession:
             "std",
             "-vnc",
             f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
+            "-serial",
+            f"file:{self.serial_log_path.resolve()}",
         ]
 
         # Fast direct kernel boot when guest kernel & initramfs exist (renders boot to tty0 / VNC)
@@ -122,7 +126,7 @@ class HypervisorSession:
                 "-initrd",
                 str(initrd_path.resolve()),
                 "-append",
-                "root=LABEL=/ modules=sd-mod,usb-storage,ext4 console=tty0 console=ttyS0,115200 quiet ds=nocloud;s=/dev/null",
+                "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200 ds=nocloud;s=/dev/null",
             ])
 
         # Optional 9p guest directory share for guest agent injection
@@ -236,6 +240,11 @@ class HypervisorSession:
 
             # Start VirtIO socket reader
             if self.config.enable_virtio:
+                if (not self.sample_bytes or not self.sample_name) and self.config.sample_path and Path(self.config.sample_path).exists():
+                    p = Path(self.config.sample_path)
+                    self.sample_name = self.sample_name or p.name
+                    self.sample_bytes = self.sample_bytes or p.read_bytes()
+
                 sample_payload = None
                 if self.sample_name and self.sample_bytes:
                     import base64

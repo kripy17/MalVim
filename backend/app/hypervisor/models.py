@@ -64,6 +64,7 @@ class SessionStatus:
     overlay_path: Path = field(default_factory=Path)
     agent_socket_path: Path = field(default_factory=Path)
     pcap_path: Path = field(default_factory=Path)
+    serial_log_path: Path = field(default_factory=Path)
     vnc_display: int = 0
     vnc_port: int = 0
     ws_port: int = 0

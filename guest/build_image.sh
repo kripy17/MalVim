@@ -66,10 +66,10 @@ if command -v debugfs &>/dev/null; then
 
 # Auto-login root shell on tty1 (VNC viewport) and ttyS0 (serial)
 tty1::respawn:/sbin/getty -n -l /bin/sh 38400 tty1
-ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100
+ttyS0::respawn:/sbin/getty -n -l /bin/sh 115200 ttyS0 vt100
 
 # MalVim in-guest agent daemon
-agent::respawn:/usr/local/bin/agent_launcher.sh
+::respawn:/usr/local/bin/agent_launcher.sh
 
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
@@ -86,7 +86,7 @@ LABEL virt
   MENU LABEL Linux virt
   LINUX vmlinuz-virt
   INITRD initramfs-virt
-  APPEND root=LABEL=/ modules=sd-mod,usb-storage,ext4 console=tty0 console=ttyS0,115200n8 ds=nocloud;s=/dev/null quiet
+  APPEND root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200n8 ds=nocloud;s=/dev/null
 EOF
 
   # 3. Agent launcher wrapper
@@ -96,14 +96,15 @@ mkdir -p /mnt/guest 2>/dev/null
 mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
 
 PORT=""
-for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1; do
+for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
     if [ -e "$p" ]; then
         PORT="$p"
         break
     fi
 done
 
-[ -z "$PORT" ] && { sleep 1; exit 0; }
+[ -z "$PORT" ] && { echo "[malvim_agent] Waiting for virtio port..." > /dev/kmsg 2>/dev/null || true; sleep 1; exit 0; }
+echo "[malvim_agent] Virtio port found: $PORT" > /dev/kmsg 2>/dev/null || true
 
 if command -v python3 >/dev/null 2>&1; then
     if [ -f /mnt/guest/agent.py ]; then
@@ -122,8 +123,13 @@ EOF
 PORT="$1"
 [ -z "$PORT" ] && exit 1
 
+echo "[malvim_agent_shell] Initializing on $PORT" > /dev/kmsg 2>/dev/null || true
+
+# Open PORT for read+write on descriptor 3
+exec 3<>"$PORT" 2>/dev/null || { echo "[malvim_agent_shell] Failed to open $PORT" > /dev/kmsg 2>/dev/null || true; sleep 1; exit 1; }
+
 NOW=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
-echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"system\"},\"tags\":[\"agent:ready\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"system\"},\"tags\":[\"agent:ready\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
 
 (
     KNOWN_PIDS=""
@@ -137,9 +143,9 @@ echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"acto
                     KNOWN_PIDS="$KNOWN_PIDS $PID"
                     CMD=$(cat "$p/cmdline" 2>/dev/null | tr '\0' ' ' || echo "process")
                     EXE=$(readlink "$p/exe" 2>/dev/null || echo "$CMD")
-                    if [ "$EXE" != "/bin/sh" ] && [ "$EXE" != "/sbin/init" ]; then
+                    if [ "$EXE" != "/bin/sh" ] && [ "$EXE" != "/sbin/init" ] && [ "$EXE" != "/bin/busybox" ]; then
                         T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
-                        echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$PID,\"ppid\":1,\"exe\":\"$EXE\",\"cmdline\":\"$CMD\"},\"target\":{\"type\":\"process\",\"path\":\"$EXE\"},\"tags\":[\"process:spawn\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+                        echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$PID,\"ppid\":1,\"exe\":\"$EXE\",\"cmdline\":\"$CMD\"},\"target\":{\"type\":\"process\",\"path\":\"$EXE\"},\"tags\":[\"process:spawn\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
                     fi
                     ;;
             esac
@@ -149,7 +155,7 @@ echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"acto
 ) &
 MONITOR_PID=$!
 
-while read -r line; do
+while read -r line <&3; do
     case "$line" in
         *'"action":'*'"detonate"'*)
             SAMPLE_NAME=$(echo "$line" | sed -n 's/.*"name"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
@@ -159,36 +165,48 @@ while read -r line; do
                 echo "$CONTENT" | base64 -d > "/tmp/$SAMPLE_NAME" 2>/dev/null
                 chmod +x "/tmp/$SAMPLE_NAME"
                 T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
-                echo "{\"category\":\"file\",\"action\":\"write\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"file\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"payload:dropped\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+                echo "{\"category\":\"file\",\"action\":\"write\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"file\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"payload:dropped\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
                 
                 cd /tmp
                 "./$SAMPLE_NAME" >/dev/null 2>&1 &
                 SAMPLE_PID=$!
-                echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$SAMPLE_PID,\"ppid\":$$,\"exe\":\"/tmp/$SAMPLE_NAME\",\"cmdline\":\"./$SAMPLE_NAME\"},\"target\":{\"type\":\"process\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"sample_root\",\"execution:entry\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+                echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$SAMPLE_PID,\"ppid\":$$,\"exe\":\"/tmp/$SAMPLE_NAME\",\"cmdline\":\"./$SAMPLE_NAME\"},\"target\":{\"type\":\"process\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"sample_root\",\"execution:entry\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
             fi
             ;;
     esac
-done < "$PORT"
+done
 
 kill $MONITOR_PID 2>/dev/null || true
+exec 3>&-
+exec 3<&-
 EOF
 
   debugfs -w -R "rm etc/inittab" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${TMP_DIR}/inittab etc/inittab" "${RAW_IMG}" >/dev/null 2>&1
-  debugfs -w -R "sif etc/inittab mode 0644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/inittab mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
 
   debugfs -w -R "rm boot/extlinux.conf" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${TMP_DIR}/extlinux.conf boot/extlinux.conf" "${RAW_IMG}" >/dev/null 2>&1
-  debugfs -w -R "sif boot/extlinux.conf mode 0644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif boot/extlinux.conf mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
 
   debugfs -w -R "write ${SCRIPT_DIR}/agent.py usr/local/bin/agent.py" "${RAW_IMG}" >/dev/null 2>&1
-  debugfs -w -R "sif usr/local/bin/agent.py mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent.py mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
 
   debugfs -w -R "write ${TMP_DIR}/agent_launcher.sh usr/local/bin/agent_launcher.sh" "${RAW_IMG}" >/dev/null 2>&1
-  debugfs -w -R "sif usr/local/bin/agent_launcher.sh mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent_launcher.sh mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
 
   debugfs -w -R "write ${TMP_DIR}/agent_shell.sh usr/local/bin/agent_shell.sh" "${RAW_IMG}" >/dev/null 2>&1
-  debugfs -w -R "sif usr/local/bin/agent_shell.sh mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent_shell.sh mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
+
+  # Disable slow cloud-init, ssh keygen, and chronyd services for sub-2s boot
+  debugfs -w -R "rm etc/runlevels/default/tiny-cloud-early" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/runlevels/default/tiny-cloud-main" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/runlevels/default/tiny-cloud-final" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/runlevels/boot/tiny-cloud-boot" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/runlevels/default/sshd" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/runlevels/default/chronyd" "${RAW_IMG}" >/dev/null 2>&1 || true
+
+  e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
 
   qemu-img convert -f raw -O qcow2 "${RAW_IMG}" "${IMAGE_PATH}"
   rm -rf "${RAW_IMG}" "${TMP_DIR}"
