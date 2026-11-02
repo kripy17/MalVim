@@ -29,6 +29,7 @@ interface ProcessTreeDagProps {
   onSelectPid: (pid: number | null) => void;
   events?: AnalysisEvent[];
   networkSinks?: NetworkSinkEntry[];
+  connectionMode?: 'demo' | 'live_ws';
 }
 
 interface FlattenedProcess {
@@ -80,6 +81,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   onSelectPid,
   events = [],
   networkSinks = [],
+  connectionMode = 'demo',
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'mitre'>('info');
@@ -164,8 +166,19 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
       </div>
 
       {/* Main Dense Tree List (ANY.RUN Style) */}
-      <div className="flex-1 overflow-y-auto font-mono text-xs divide-y divide-subtle/30">
-        {flattenedList.map(({ node, prefix }) => {
+      {flattenedList.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center font-mono select-none">
+          <div className="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-cyan-400 mb-3" />
+          <div className="text-xs text-slate-200 font-semibold mb-1">
+            Awaiting guest execution...
+          </div>
+          <div className="text-[11px] text-faint max-w-xs leading-relaxed">
+            VirtIO serial tap is listening for process lifecycle events. Spawned processes will appear in the causality DAG in real time.
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto font-mono text-xs divide-y divide-subtle/30">
+          {flattenedList.map(({ node, prefix }) => {
           const isSelected = selectedPid === node.pid;
           const isMalicious = node.risk === 'malicious';
           const isSuspicious = node.risk === 'suspicious';
@@ -261,7 +274,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
 
       {/* ANY.RUN-Style Process Inspector Drawer (Bottom Panel) */}
       {selectedNode && (

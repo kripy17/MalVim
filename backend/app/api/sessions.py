@@ -114,6 +114,8 @@ async def detonate_sample(
     try:
         session = await manager.create_session(config)
         session.static_result = static_result
+        session.sample_name = filename
+        session.sample_bytes = content
         await session.spawn()
         return {
             "status": "detonating",

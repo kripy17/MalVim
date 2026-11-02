@@ -21,6 +21,7 @@ dist/
 *.iso
 *.vmdk
 *.raw
+guest/images/
 
 # Network & PCAPs
 *.pcap

@@ -49,6 +49,7 @@ class VirtIOChannel:
         self.socket_path = socket_path or os.environ.get("MALVIM_AGENT_SOCKET")
         self.use_stdout = use_stdout
         self._file: TextIO | None = None
+        self._read_file: TextIO | None = None
         self._sock: socket.socket | None = None
 
     def connect(self) -> bool:
@@ -61,6 +62,7 @@ class VirtIOChannel:
                 self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 self._sock.connect(self.socket_path)
                 self._file = self._sock.makefile("w", buffering=1, encoding="utf-8")
+                self._read_file = self._sock.makefile("r", buffering=1, encoding="utf-8")
                 logger.info("Connected to host UNIX domain socket: %s", self.socket_path)
                 return True
             except Exception as err:
@@ -68,7 +70,9 @@ class VirtIOChannel:
 
         if Path(self.port_path).exists():
             try:
-                self._file = open(self.port_path, "w", buffering=1, encoding="utf-8")
+                f = open(self.port_path, "r+", buffering=1, encoding="utf-8")
+                self._file = f
+                self._read_file = f
                 logger.info("Opened VirtIO serial port: %s", self.port_path)
                 return True
             except Exception as err:
@@ -78,6 +82,20 @@ class VirtIOChannel:
         logger.warning("VirtIO channel unavailable; falling back to stdout.")
         self._file = sys.stdout
         return True
+
+    def read_line(self, timeout: float = 0.0) -> str | None:
+        """Non-blocking or timed read of a single line from the host channel."""
+        if not self._read_file:
+            return None
+        import select
+        try:
+            rlist, _, _ = select.select([self._read_file], [], [], timeout)
+            if rlist:
+                line = self._read_file.readline()
+                return line.strip() if line else None
+        except Exception:
+            pass
+        return None
 
     def emit(self, event: dict[str, Any]) -> None:
         if not self._file:
@@ -96,6 +114,11 @@ class VirtIOChannel:
         if self._file and self._file != sys.stdout:
             try:
                 self._file.close()
+            except Exception:
+                pass
+        if self._read_file and self._read_file != self._file:
+            try:
+                self._read_file.close()
             except Exception:
                 pass
         if self._sock:
@@ -279,12 +302,71 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
+    def detonate_payload(self, name: str, content_b64: str) -> None:
+        """Drop base64 sample payload to /tmp, chmod +x, and execute."""
+        import base64
+        target_path = Path("/tmp") / name
+        try:
+            raw_bytes = base64.b64decode(content_b64)
+            target_path.write_bytes(raw_bytes)
+            os.chmod(target_path, 0o755)
+            self.channel.emit({
+                "category": "file",
+                "action": "write",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "exe": sys.executable},
+                "target": {"type": "file", "path": str(target_path), "details": {"size": len(raw_bytes)}},
+                "tags": ["payload:dropped"],
+                "severity": "suspicious",
+                "source": "virtio_serial",
+            })
+
+            proc = subprocess.Popen(
+                [str(target_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd="/tmp",
+            )
+            self.tracked_pids.add(proc.pid)
+            logger.info("Detonated pushed sample PID: %d", proc.pid)
+
+            self.channel.emit({
+                "category": "process",
+                "action": "execve",
+                "timestamp_ns": time.time_ns(),
+                "actor": {
+                    "pid": proc.pid,
+                    "ppid": os.getpid(),
+                    "exe": str(target_path),
+                    "cmdline": str(target_path),
+                },
+                "target": {"type": "process", "path": str(target_path)},
+                "tags": ["sample_root", "execution:entry"],
+                "severity": "malicious",
+                "source": "virtio_serial",
+            })
+        except Exception as err:
+            logger.error("Failed to detonate payload: %s", err)
+
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
-        """Poll /proc for active processes."""
+        """Poll /proc for active processes and handle host commands."""
         known_pids: dict[int, dict[str, Any]] = {}
 
         while self.running:
             try:
+                # Check for incoming commands from host
+                cmd_line = self.channel.read_line(timeout=0.05)
+                if cmd_line:
+                    try:
+                        cmd_data = json.loads(cmd_line)
+                        if cmd_data.get("action") == "detonate":
+                            self.detonate_payload(
+                                cmd_data.get("name", "sample.elf"),
+                                cmd_data.get("content", ""),
+                            )
+                    except Exception as e:
+                        logger.warning("Failed to parse host command: %s", e)
+
                 current_pids = set()
                 for entry in os.listdir("/proc"):
                     if entry.isdigit():

@@ -30,6 +30,7 @@ interface CausalityDeckProps {
   onSelectCategory: (cat: EventCategory | 'all') => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  connectionMode?: 'demo' | 'live_ws';
 }
 
 type TabType = 'dag' | 'events' | 'network' | 'attack';
@@ -45,6 +46,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   onSelectCategory,
   searchQuery,
   onSearchChange,
+  connectionMode = 'demo',
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('dag');
 
@@ -136,6 +138,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             onSelectPid={onSelectPid}
             events={events}
             networkSinks={networkSinks}
+            connectionMode={connectionMode}
           />
         )}
         {activeTab === 'events' && (

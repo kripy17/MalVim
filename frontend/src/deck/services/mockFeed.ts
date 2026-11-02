@@ -395,3 +395,70 @@ export function buildProcessTree(events: AnalysisEvent[]): ProcessNode[] {
 
   return [rootNode];
 }
+
+export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
+  const nodeMap = new Map<number, ProcessNode>();
+
+  for (const ev of events) {
+    const pid = ev.actor?.pid;
+    if (!pid || pid <= 0) continue;
+
+    let node = nodeMap.get(pid);
+    if (!node) {
+      const exe = ev.actor.exe || '';
+      const cmdline = ev.actor.cmdline || '';
+      const name = exe
+        ? exe.split('/').pop() || exe
+        : cmdline
+        ? cmdline.split(' ')[0].split('/').pop() || 'process'
+        : `pid_${pid}`;
+
+      node = {
+        pid,
+        ppid: ev.actor.ppid || null,
+        name,
+        exe,
+        cmdline,
+        startTimeSec: ev.relative_sec || 0,
+        endTimeSec: null,
+        status: 'running',
+        risk: ev.severity || 'clean',
+        tags: [...(ev.tags || [])],
+        eventCount: 0,
+        children: [],
+      };
+      nodeMap.set(pid, node);
+    }
+
+    node.eventCount += 1;
+    if (ev.tags) {
+      for (const t of ev.tags) {
+        if (!node.tags.includes(t)) node.tags.push(t);
+      }
+    }
+
+    const sevOrder: Record<string, number> = { clean: 0, info: 1, suspicious: 2, malicious: 3 };
+    if ((sevOrder[ev.severity] || 0) > (sevOrder[node.risk] || 0)) {
+      node.risk = ev.severity;
+    }
+
+    if (ev.action === 'exit' || ev.action === 'killed') {
+      node.status = 'exited';
+      node.endTimeSec = ev.relative_sec;
+    }
+  }
+
+  const roots: ProcessNode[] = [];
+  nodeMap.forEach((node) => {
+    if (node.ppid && nodeMap.has(node.ppid) && node.ppid !== node.pid) {
+      const parent = nodeMap.get(node.ppid)!;
+      if (!parent.children.some((c) => c.pid === node.pid)) {
+        parent.children.push(node);
+      }
+    } else {
+      roots.push(node);
+    }
+  });
+
+  return roots;
+}

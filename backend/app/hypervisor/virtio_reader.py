@@ -65,6 +65,7 @@ class VirtioReader:
         socket_path: Path,
         events_queue: asyncio.Queue[GuestEvent],
         events_history: list[GuestEvent] | None = None,
+        sample_payload: dict[str, Any] | None = None,
         max_connect_attempts: int = 25,
         retry_delay_sec: float = 0.4,
     ) -> None:
@@ -72,12 +73,14 @@ class VirtioReader:
         self.socket_path = socket_path
         self.events_queue = events_queue
         self.events_history = events_history if events_history is not None else []
+        self.sample_payload = sample_payload
         self.max_connect_attempts = max_connect_attempts
         self.retry_delay_sec = retry_delay_sec
 
         self._seq = 0
         self._start_time_ns = time.time_ns()
         self._running = False
+        self._payload_sent = False
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
 
@@ -107,6 +110,22 @@ class VirtioReader:
         logger.warning("VirtIO socket connection timed out for session %s at %s", self.session_id, self.socket_path)
         return False
 
+    async def send_sample_payload(self) -> bool:
+        """Push sample detonation payload to guest agent over virtio serial."""
+        if not self.sample_payload or self._writer is None:
+            return False
+        try:
+            import json
+            line = json.dumps(self.sample_payload) + "\n"
+            self._writer.write(line.encode("utf-8"))
+            await self._writer.drain()
+            self._payload_sent = True
+            logger.info("Pushed sample detonation payload to guest agent for session %s", self.session_id)
+            return True
+        except Exception as err:
+            logger.warning("Failed to push sample detonation payload to session %s: %s", self.session_id, err)
+            return False
+
     async def run(self) -> None:
         """Continuous reading loop parsing NDJSON from VirtIO socket."""
         self._running = True
@@ -116,6 +135,10 @@ class VirtioReader:
             return
 
         assert self._reader is not None
+
+        # Automatically push sample payload upon socket connection
+        if self.sample_payload:
+            await self.send_sample_payload()
 
         try:
             while self._running:
@@ -136,6 +159,10 @@ class VirtioReader:
                     default_seq=self._seq,
                     start_time_ns=self._start_time_ns,
                 )
+
+                # Ensure payload was delivered if guest sent ready handshake
+                if event.action in ("ready", "handshake") and not self._payload_sent and self.sample_payload:
+                    await self.send_sample_payload()
 
                 if event.action == "malformed_telemetry":
                     self.malformed_lines_count += 1

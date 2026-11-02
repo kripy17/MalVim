@@ -79,6 +79,8 @@ class HypervisorSession:
         self.events_history: list[GuestEvent] = []
         self.network_sinks: list[NetworkSinkEntry] = []
         self.static_result: StaticAnalysisResult | None = None
+        self.sample_name: str | None = None
+        self.sample_bytes: bytes | None = None
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -104,9 +106,34 @@ class HypervisorSession:
             f"malvim-{self.session_id}",
             "-drive",
             f"file={self.overlay_path.resolve()},format=qcow2,if=virtio",
+            "-vga",
+            "std",
             "-vnc",
             f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
         ]
+
+        # Fast direct kernel boot when guest kernel & initramfs exist (renders boot to tty0 / VNC)
+        kernel_path = Path("guest/images/vmlinuz-virt")
+        initrd_path = Path("guest/images/initramfs-virt")
+        if kernel_path.exists() and initrd_path.exists():
+            args.extend([
+                "-kernel",
+                str(kernel_path.resolve()),
+                "-initrd",
+                str(initrd_path.resolve()),
+                "-append",
+                "root=LABEL=/ modules=sd-mod,usb-storage,ext4 console=tty0 console=ttyS0,115200 quiet ds=nocloud;s=/dev/null",
+            ])
+
+        # Optional 9p guest directory share for guest agent injection
+        guest_dir = Path("guest").resolve()
+        if guest_dir.exists():
+            args.extend([
+                "-fsdev",
+                f"local,security_model=none,id=fsdev_guest,path={guest_dir}",
+                "-device",
+                "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
+            ])
 
         if self.config.enable_kvm and self.is_kvm_available:
             args.extend(["-enable-kvm", "-cpu", "host"])
@@ -199,11 +226,22 @@ class HypervisorSession:
 
             # Start VirtIO socket reader
             if self.config.enable_virtio:
+                sample_payload = None
+                if self.sample_name and self.sample_bytes:
+                    import base64
+                    sample_b64 = base64.b64encode(self.sample_bytes).decode("ascii")
+                    sample_payload = {
+                        "action": "detonate",
+                        "name": self.sample_name,
+                        "content": sample_b64,
+                    }
+
                 self._virtio_reader = VirtioReader(
                     session_id=self.session_id,
                     socket_path=self.agent_socket_path,
                     events_queue=self.events_queue,
                     events_history=self.events_history,
+                    sample_payload=sample_payload,
                 )
                 self._reader_task = asyncio.create_task(
                     self._virtio_reader.run(),

@@ -60,3 +60,67 @@ def test_agent_handshake_over_socket(temp_agent_env):
         server_sock.close()
         if proc.poll() is None:
             proc.kill()
+
+
+def test_agent_sample_push_protocol(temp_agent_env):
+    """Verify agent receives push payload, drops binary, and emits events."""
+    import base64
+    tmpdir, sock_path = temp_agent_env
+
+    server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server_sock.bind(str(sock_path))
+    server_sock.listen(1)
+    server_sock.settimeout(5.0)
+
+    agent_script = Path(__file__).resolve().parent.parent.parent / "guest" / "agent.py"
+    proc = subprocess.Popen(
+        [sys.executable, str(agent_script), "--socket", str(sock_path), "--no-detonate"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    try:
+        conn, _ = server_sock.accept()
+        conn.settimeout(4.0)
+
+        r_file = conn.makefile("r", encoding="utf-8")
+        w_file = conn.makefile("w", encoding="utf-8")
+
+        # 1. Read handshake
+        line1 = r_file.readline().strip()
+        assert line1
+        ev1 = json.loads(line1)
+        assert ev1["action"] == "ready"
+
+        # 2. Push sample payload (a benign echo shell script)
+        script_content = b"#!/bin/sh\necho 'payload running'\n"
+        payload = {
+            "action": "detonate",
+            "name": "test_dropped_payload.sh",
+            "content": base64.b64encode(script_content).decode("ascii"),
+        }
+        w_file.write(json.dumps(payload) + "\n")
+        w_file.flush()
+
+        # 3. Read emitted events: file:write and process:execve
+        events = []
+        for _ in range(2):
+            l = r_file.readline().strip()
+            if l:
+                events.append(json.loads(l))
+
+        actions = [e.get("action") for e in events]
+        assert "write" in actions or "execve" in actions
+
+        conn.close()
+        proc.terminate()
+        proc.wait(timeout=3.0)
+
+    finally:
+        server_sock.close()
+        if proc.poll() is None:
+            proc.kill()
+        # Clean up test dropped payload if created
+        dropped = Path("/tmp/test_dropped_payload.sh")
+        if dropped.exists():
+            dropped.unlink()

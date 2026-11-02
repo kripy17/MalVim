@@ -93,6 +93,7 @@ export const AnalystCockpit: React.FC = () => {
             onSelectCategory={setSelectedCategory}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
+            connectionMode={connectionMode}
           />
         </div>
       </main>

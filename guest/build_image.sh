@@ -3,8 +3,13 @@
 # MalVim: Automated Guest Base Image Builder (Alpine Linux Minimal Cloud Base)
 # ==============================================================================
 # Builds or downloads a clean, bootable Alpine Linux qcow2 base image.
+# Injects tty0 console configuration, guest agent auto-start, and disables
+# cloud-init timeout waits.
 #
-# Output: guest/images/base_linux.qcow2 (Read-only golden image)
+# Output:
+#   guest/images/base_linux.qcow2  (Read-only golden image)
+#   guest/images/vmlinuz-virt      (Direct kernel boot)
+#   guest/images/initramfs-virt    (Direct initramfs boot)
 # ==============================================================================
 
 set -euo pipefail
@@ -21,44 +26,174 @@ echo "=========================================================="
 
 mkdir -p "${OUTPUT_DIR}"
 
-if [[ -f "${IMAGE_PATH}" ]]; then
-  echo "[!] Golden base image already exists at: ${IMAGE_PATH}"
-  echo "[+] Validating qcow2 format..."
-  qemu-img info "${IMAGE_PATH}"
-  chmod 0444 "${IMAGE_PATH}" || true
-  echo "[✓] Base image validated and set read-only (0444)."
-  exit 0
+if [[ ! -f "${IMAGE_PATH}" ]]; then
+  echo "[+] Attempting to download bootable Alpine Linux Cloud qcow2 image..."
+  TMP_IMG="${IMAGE_PATH}.tmp"
+
+  if command -v curl &>/dev/null && curl -fsSL -o "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
+    mv "${TMP_IMG}" "${IMAGE_PATH}"
+    echo "[✓] Successfully downloaded bootable Alpine cloud image."
+  elif command -v wget &>/dev/null && wget -q -O "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
+    mv "${TMP_IMG}" "${IMAGE_PATH}"
+    echo "[✓] Successfully downloaded bootable Alpine cloud image."
+  else
+    echo "[!] Network download failed or offline; allocating sparse ${DISK_SIZE} fallback disk..."
+    qemu-img create -f qcow2 "${IMAGE_PATH}" "${DISK_SIZE}"
+  fi
 fi
 
-echo "[+] Attempting to download bootable Alpine Linux Cloud qcow2 image..."
-TMP_IMG="${IMAGE_PATH}.tmp"
-
-if command -v curl &>/dev/null && curl -fsSL -o "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
-  mv "${TMP_IMG}" "${IMAGE_PATH}"
-  echo "[✓] Successfully downloaded bootable Alpine cloud image."
-elif command -v wget &>/dev/null && wget -q -O "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
-  mv "${TMP_IMG}" "${IMAGE_PATH}"
-  echo "[✓] Successfully downloaded bootable Alpine cloud image."
-else
-  echo "[!] Network download failed or offline; allocating sparse ${DISK_SIZE} fallback disk..."
-  qemu-img create -f qcow2 "${IMAGE_PATH}" "${DISK_SIZE}"
+# Extract vmlinuz-virt and initramfs-virt for sub-second direct kernel boot
+echo "[+] Extracting direct kernel boot components..."
+if command -v 7z &>/dev/null; then
+  7z e "${IMAGE_PATH}" boot/vmlinuz-virt boot/initramfs-virt -o"${OUTPUT_DIR}" -y >/dev/null 2>&1 || true
 fi
 
-# 2. Setup agent service configuration template
-cat << 'EOF' > "${SCRIPT_DIR}/malvim-agent.service"
-#!/sbin/openrc-run
-description="MalVim In-Guest VirtIO Sensor Agent"
+# Inject console=tty0, guest agent, and disable cloud-init if debugfs is present
+if command -v debugfs &>/dev/null; then
+  echo "[+] Injecting MalVim agent and console=tty0 inittab..."
+  chmod 0644 "${IMAGE_PATH}" || true
+  RAW_IMG="${IMAGE_PATH}.raw"
+  qemu-img convert -f qcow2 -O raw "${IMAGE_PATH}" "${RAW_IMG}"
 
-command="/usr/bin/python3"
-command_args="/usr/local/bin/agent.py --virtio-port /dev/virtio-ports/malvim.agent"
-command_background=true
-pidfile="/run/malvim-agent.pid"
+  TMP_DIR=$(mktemp -d /tmp/malvim_inject_XXXXXX)
+  
+  # 1. Custom inittab with tty1 auto-login and agent launcher
+  cat << 'EOF' > "${TMP_DIR}/inittab"
+# /etc/inittab
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
 
-depend() {
-  need dev
-  after localmount
-}
+# Auto-login root shell on tty1 (VNC viewport) and ttyS0 (serial)
+tty1::respawn:/sbin/getty -n -l /bin/sh 38400 tty1
+ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100
+
+# MalVim in-guest agent daemon
+agent::respawn:/usr/local/bin/agent_launcher.sh
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown
 EOF
+
+  # 2. Extlinux config with console=tty0 and ds=nocloud;s=/dev/null
+  cat << 'EOF' > "${TMP_DIR}/extlinux.conf"
+SERIAL ttyS0 115200
+DEFAULT virt
+PROMPT 0
+TIMEOUT 1
+LABEL virt
+  MENU DEFAULT
+  MENU LABEL Linux virt
+  LINUX vmlinuz-virt
+  INITRD initramfs-virt
+  APPEND root=LABEL=/ modules=sd-mod,usb-storage,ext4 console=tty0 console=ttyS0,115200n8 ds=nocloud;s=/dev/null quiet
+EOF
+
+  # 3. Agent launcher wrapper
+  cat << 'EOF' > "${TMP_DIR}/agent_launcher.sh"
+#!/bin/sh
+mkdir -p /mnt/guest 2>/dev/null
+mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
+
+PORT=""
+for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1; do
+    if [ -e "$p" ]; then
+        PORT="$p"
+        break
+    fi
+done
+
+[ -z "$PORT" ] && { sleep 1; exit 0; }
+
+if command -v python3 >/dev/null 2>&1; then
+    if [ -f /mnt/guest/agent.py ]; then
+        exec python3 /mnt/guest/agent.py --virtio-port "$PORT"
+    elif [ -f /usr/local/bin/agent.py ]; then
+        exec python3 /usr/local/bin/agent.py --virtio-port "$PORT"
+    fi
+fi
+
+exec /usr/local/bin/agent_shell.sh "$PORT"
+EOF
+
+  # 4. Agent shell daemon fallback
+  cat << 'EOF' > "${TMP_DIR}/agent_shell.sh"
+#!/bin/sh
+PORT="$1"
+[ -z "$PORT" ] && exit 1
+
+NOW=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+echo "{\"category\":\"system\",\"action\":\"ready\",\"timestamp_ns\":$NOW,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"system\"},\"tags\":[\"agent:ready\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+
+(
+    KNOWN_PIDS=""
+    while true; do
+        for p in /proc/[0-9]*; do
+            [ -d "$p" ] || continue
+            PID=${p#/proc/}
+            case " $KNOWN_PIDS " in
+                *" $PID "*) ;;
+                *)
+                    KNOWN_PIDS="$KNOWN_PIDS $PID"
+                    CMD=$(cat "$p/cmdline" 2>/dev/null | tr '\0' ' ' || echo "process")
+                    EXE=$(readlink "$p/exe" 2>/dev/null || echo "$CMD")
+                    if [ "$EXE" != "/bin/sh" ] && [ "$EXE" != "/sbin/init" ]; then
+                        T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                        echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$PID,\"ppid\":1,\"exe\":\"$EXE\",\"cmdline\":\"$CMD\"},\"target\":{\"type\":\"process\",\"path\":\"$EXE\"},\"tags\":[\"process:spawn\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+                    fi
+                    ;;
+            esac
+        done
+        sleep 1
+    done
+) &
+MONITOR_PID=$!
+
+while read -r line; do
+    case "$line" in
+        *'"action":'*'"detonate"'*)
+            SAMPLE_NAME=$(echo "$line" | sed -n 's/.*"name"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            [ -z "$SAMPLE_NAME" ] && SAMPLE_NAME="sample.elf"
+            CONTENT=$(echo "$line" | sed -n 's/.*"content"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            if [ -n "$CONTENT" ]; then
+                echo "$CONTENT" | base64 -d > "/tmp/$SAMPLE_NAME" 2>/dev/null
+                chmod +x "/tmp/$SAMPLE_NAME"
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"category\":\"file\",\"action\":\"write\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"file\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"payload:dropped\"],\"severity\":\"suspicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+                
+                cd /tmp
+                "./$SAMPLE_NAME" >/dev/null 2>&1 &
+                SAMPLE_PID=$!
+                echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$SAMPLE_PID,\"ppid\":$$,\"exe\":\"/tmp/$SAMPLE_NAME\",\"cmdline\":\"./$SAMPLE_NAME\"},\"target\":{\"type\":\"process\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"sample_root\",\"execution:entry\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" > "$PORT" 2>/dev/null || true
+            fi
+            ;;
+    esac
+done < "$PORT"
+
+kill $MONITOR_PID 2>/dev/null || true
+EOF
+
+  debugfs -w -R "rm etc/inittab" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/inittab etc/inittab" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/inittab mode 0644" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "rm boot/extlinux.conf" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/extlinux.conf boot/extlinux.conf" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif boot/extlinux.conf mode 0644" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "write ${SCRIPT_DIR}/agent.py usr/local/bin/agent.py" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent.py mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "write ${TMP_DIR}/agent_launcher.sh usr/local/bin/agent_launcher.sh" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent_launcher.sh mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "write ${TMP_DIR}/agent_shell.sh usr/local/bin/agent_shell.sh" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif usr/local/bin/agent_shell.sh mode 0755" "${RAW_IMG}" >/dev/null 2>&1
+
+  qemu-img convert -f raw -O qcow2 "${RAW_IMG}" "${IMAGE_PATH}"
+  rm -rf "${RAW_IMG}" "${TMP_DIR}"
+  echo "[✓] In-guest agent & console configuration successfully injected."
+fi
 
 chmod 0444 "${IMAGE_PATH}" || true
 

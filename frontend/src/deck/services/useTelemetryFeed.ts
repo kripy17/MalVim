@@ -13,6 +13,7 @@ import {
   INITIAL_VERDICT,
   FINAL_VERDICT,
   buildProcessTree,
+  buildLiveProcessTree,
 } from './mockFeed';
 
 const INITIAL_SESSION: SessionInfo = {
@@ -313,8 +314,11 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Computed process tree
   const processTree = useMemo<ProcessNode[]>(() => {
-    return buildProcessTree(events);
-  }, [events]);
+    if (connectionMode === 'demo') {
+      return buildProcessTree(events);
+    }
+    return buildLiveProcessTree(events);
+  }, [events, connectionMode]);
 
   // Filtered event list
   const filteredEvents = useMemo(() => {
