@@ -46,13 +46,14 @@ flowchart LR
   - Deserializes events and feeds MalVim's live SSE stream to the React UI.
 
 ## Stage 4: Isolated Network Simulation & PCAP Capture
-- [ ] Create isolated Linux bridge interface (`br_malvim`) with no default gateway or physical LAN routing.
-- [ ] Implement lightweight fake network sink:
-  - Synthetic DNS resolver: Returns local bridge IP for all queries.
-  - Synthetic HTTP/HTTPS sink: Responds with dummy 200 OK payloads.
-- [ ] Host-side network recorder:
-  - Spawns `tcpdump -i br_malvim -w session_{id}.pcap` for the duration of the session.
-  - Generates downloadable PCAP upon session completion.
+- [x] Create isolated Linux bridge interface (`br_malvim`) and rootless QEMU user-mode network (`restrict=on`).
+- [x] Implement lightweight fake network sink:
+  - Synthetic DNS resolver (`DnsSink`): Returns local gateway IP for all queries via async UDP.
+  - Synthetic HTTP/HTTPS sink (`HttpSink`): Responds with dummy 200 OK payloads and dynamic TLS context.
+- [x] Host-side network recorder:
+  - Zero-privilege QEMU filter dump recording session PCAP (`capture.pcap`).
+  - Zero-dependency pure-Python libpcap binary parser (`pcap_parser.py`).
+  - REST endpoints for PCAP download and network sink JSON retrieval.
 
 ## Stage 5: Integrated Pipeline & Forensic Reports
 - [ ] Integrate salvaged static RAT decoders (Remcos, AsyncRAT, RedLine, Cobalt Strike) for pre-detonation configuration extraction.

@@ -1,0 +1,273 @@
+"""MalVim Synthetic HTTP / HTTPS Sink.
+
+Asynchronous rootless HTTP/HTTPS listener responding to guest requests with
+benign 200 OK payloads, handling dynamic TLS handshakes, and emitting
+structured telemetry.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+import ssl
+import subprocess
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
+
+logger = logging.getLogger("malvim.network.http_sink")
+
+SUSPICIOUS_PATHS = (
+    ".php",
+    ".exe",
+    ".sh",
+    ".bin",
+    ".elf",
+    "/gate",
+    "/c2",
+    "/beacon",
+    "/connect",
+    "/panel",
+    "/admin",
+    "/login",
+    "/api/v1/bot",
+)
+
+SUSPICIOUS_AGENTS = (
+    "curl",
+    "wget",
+    "python",
+    "powershell",
+    "certutil",
+    "bitsadmin",
+    "winhttp",
+    "go-http-client",
+)
+
+
+def generate_self_signed_cert(cert_path: Path, key_path: Path) -> bool:
+    """Generate a self-signed RSA key/certificate pair using openssl CLI."""
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    openssl_bin = shutil.which("openssl")
+    if not openssl_bin:
+        logger.warning("openssl not found; cannot generate self-signed certificate")
+        return False
+
+    cmd = [
+        openssl_bin,
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        str(key_path),
+        "-out",
+        str(cert_path),
+        "-days",
+        "365",
+        "-subj",
+        "/CN=malvim-synthetic-sink/O=MalVim/C=US",
+    ]
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return True
+    except Exception as err:
+        logger.error("Failed to generate self-signed cert: %s", err)
+        return False
+
+
+def create_sink_ssl_context(cert_dir: Path | None = None) -> ssl.SSLContext | None:
+    """Create an SSL context loaded with a synthetic self-signed certificate."""
+    target_dir = cert_dir or (Path(tempfile.gettempdir()) / "malvim_certs")
+    cert_path = target_dir / "sink_cert.pem"
+    key_path = target_dir / "sink_key.pem"
+
+    if not (cert_path.exists() and key_path.exists()):
+        if not generate_self_signed_cert(cert_path, key_path):
+            return None
+
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+        return ctx
+    except Exception as err:
+        logger.error("Failed to load SSL context: %s", err)
+        return None
+
+
+class HttpSink:
+    """Asynchronous synthetic HTTP / HTTPS listener."""
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        is_ssl: bool = False,
+        ssl_cert_dir: Path | None = None,
+        session_id: str = "",
+        on_event: Callable[[GuestEvent, NetworkSinkEntry], None] | None = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.is_ssl = is_ssl
+        self.ssl_cert_dir = ssl_cert_dir
+        self.session_id = session_id
+        self.on_event = on_event
+        self.server: asyncio.Server | None = None
+        self.start_time = time.time()
+        self.captured_events: list[GuestEvent] = []
+        self.captured_sinks: list[NetworkSinkEntry] = []
+
+    async def _handle_connection(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        peer = writer.get_extra_info("peername") or ("unknown", 0)
+        client_ip, client_port = peer[0], peer[1]
+
+        try:
+            line_bytes = await reader.readline()
+            if not line_bytes:
+                writer.close()
+                await writer.wait_closed()
+                return
+
+            req_line = line_bytes.decode("iso-8859-1").strip()
+            parts = req_line.split(" ", 2)
+            method = parts[0].upper() if len(parts) > 0 else "UNKNOWN"
+            path = parts[1] if len(parts) > 1 else "/"
+            proto = parts[2] if len(parts) > 2 else "HTTP/1.1"
+
+            # Parse headers
+            headers: dict[str, str] = {}
+            total_header_bytes = len(line_bytes)
+            while True:
+                header_line = await reader.readline()
+                total_header_bytes += len(header_line)
+                if not header_line or header_line in (b"\r\n", b"\n"):
+                    break
+                decoded_header = header_line.decode("iso-8859-1").strip()
+                if ":" in decoded_header:
+                    key, val = decoded_header.split(":", 1)
+                    headers[key.strip().lower()] = val.strip()
+
+            # Read body if specified
+            content_length = int(headers.get("content-length", 0))
+            body_bytes = b""
+            if content_length > 0:
+                body_bytes = await reader.read(min(content_length, 65536))
+
+            # Handle CONNECT proxy tunneling
+            if method == "CONNECT":
+                response = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+                writer.write(response)
+                await writer.drain()
+            else:
+                body_content = b'{"status":"ok","sink":"malvim","code":200}\n'
+                resp_headers = (
+                    f"HTTP/1.1 200 OK\r\n"
+                    f"Server: nginx/1.22.0\r\n"
+                    f"Content-Type: application/json\r\n"
+                    f"Content-Length: {len(body_content)}\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("ascii")
+                response = resp_headers + body_content
+                writer.write(response)
+                await writer.drain()
+
+            # Inspect request heuristics
+            user_agent = headers.get("user-agent", "")
+            is_suspicious_agent = any(a in user_agent.lower() for a in SUSPICIOUS_AGENTS)
+            is_suspicious_path = any(p in path.lower() for p in SUSPICIOUS_PATHS)
+            is_suspicious = is_suspicious_agent or is_suspicious_path
+
+            severity = "suspicious" if is_suspicious else "info"
+            tags = ["T1071.001", "c2-http"] if is_suspicious else ["http-traffic"]
+
+            rel_sec = round(time.time() - self.start_time, 3)
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            traffic_type = "https" if self.is_ssl else "http"
+
+            sink_entry = NetworkSinkEntry(
+                id=str(uuid.uuid4())[:8],
+                timestamp=now_iso,
+                relative_sec=rel_sec,
+                type=traffic_type,
+                request=f"{method} {path}",
+                response="200 OK",
+                bytes=total_header_bytes + len(body_bytes) + len(response),
+                status="sinked",
+            )
+
+            guest_event = GuestEvent(
+                session_id=self.session_id,
+                timestamp_ns=time.time_ns(),
+                relative_sec=rel_sec,
+                category="network",
+                action="http_request",
+                actor=ActorInfo(exe="http_client"),
+                target=EventTarget(
+                    type="socket",
+                    addr=client_ip,
+                    port=self.port,
+                    protocol="TCP",
+                    details={
+                        "method": method,
+                        "path": path,
+                        "protocol": proto,
+                        "user_agent": user_agent,
+                        "headers": headers,
+                        "body_preview": body_bytes[:100].decode("utf-8", errors="replace"),
+                    },
+                ),
+                tags=tags,
+                severity=severity,
+                source="fake_http",
+            )
+
+            self.captured_events.append(guest_event)
+            self.captured_sinks.append(sink_entry)
+
+            if self.on_event:
+                self.on_event(guest_event, sink_entry)
+
+        except Exception as err:
+            logger.warning("Error handling HTTP client connection from %s: %s", peer, err)
+        finally:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+    async def start(self) -> None:
+        """Start listening for HTTP/HTTPS connections."""
+        ssl_ctx = None
+        if self.is_ssl:
+            ssl_ctx = create_sink_ssl_context(self.ssl_cert_dir)
+            if not ssl_ctx:
+                logger.warning("Failed to create SSL context; falling back to unencrypted HTTP")
+
+        self.server = await asyncio.start_server(
+            self._handle_connection,
+            host=self.host,
+            port=self.port,
+            ssl=ssl_ctx,
+        )
+        logger.info(
+            "HttpSink listening on %s:%d (ssl=%s)", self.host, self.port, bool(ssl_ctx)
+        )
+
+    async def stop(self) -> None:
+        """Close server and stop listening."""
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+            self.server = None
+        logger.info("HttpSink stopped.")

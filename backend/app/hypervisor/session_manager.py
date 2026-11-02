@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import settings
-from ..telemetry.models import GuestEvent
+from ..telemetry.models import GuestEvent, NetworkSinkEntry
 from .models import SessionConfig, SessionState, SessionStatus
 from .overlay import cleanup_cow_overlay, create_cow_overlay
 from .virtio_reader import VirtioReader
@@ -54,6 +54,7 @@ class HypervisorSession:
         self.session_dir = root_sessions_dir / self.session_id
         self.overlay_path = self.session_dir / "overlay.qcow2"
         self.agent_socket_path = self.session_dir / "agent.sock"
+        self.pcap_path = self.session_dir / "capture.pcap"
 
         self.status = SessionStatus(
             session_id=self.session_id,
@@ -61,6 +62,7 @@ class HypervisorSession:
             session_dir=self.session_dir,
             overlay_path=self.overlay_path,
             agent_socket_path=self.agent_socket_path,
+            pcap_path=self.pcap_path,
             vnc_display=self.vnc_display,
             vnc_port=self.vnc_port,
             ws_port=self.ws_port,
@@ -71,6 +73,7 @@ class HypervisorSession:
         # Telemetry ingestion queues
         self.events_queue: asyncio.Queue[GuestEvent] = asyncio.Queue()
         self.events_history: list[GuestEvent] = []
+        self.network_sinks: list[NetworkSinkEntry] = []
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -115,7 +118,19 @@ class HypervisorSession:
                 f"virtserialport,chardev=agent_sock,name={settings.VIRTIO_PORT_NAME}",
             ])
 
-        args.extend(["-net", "none"])
+        if self.config.enable_network:
+            pcap_file = self.pcap_path.resolve()
+            args.extend([
+                "-netdev",
+                "user,id=net0,restrict=on,net=192.168.100.0/24,dhcpstart=192.168.100.15,dns=192.168.100.2",
+                "-device",
+                "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
+                "-object",
+                f"filter-dump,id=dump0,netdev=net0,file={pcap_file}",
+            ])
+        else:
+            args.extend(["-net", "none"])
+
         return args
 
     async def initialize(self) -> None:

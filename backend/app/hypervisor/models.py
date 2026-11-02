@@ -49,6 +49,7 @@ class SessionConfig:
     smp_cores: int = 2
     enable_kvm: bool = True
     enable_virtio: bool = True
+    enable_network: bool = True
     custom_base_image: Path | None = None
     custom_sessions_dir: Path | None = None
 
@@ -62,6 +63,7 @@ class SessionStatus:
     session_dir: Path = field(default_factory=Path)
     overlay_path: Path = field(default_factory=Path)
     agent_socket_path: Path = field(default_factory=Path)
+    pcap_path: Path = field(default_factory=Path)
     vnc_display: int = 0
     vnc_port: int = 0
     ws_port: int = 0

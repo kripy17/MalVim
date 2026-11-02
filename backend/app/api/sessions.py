@@ -8,11 +8,12 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..hypervisor.models import SessionConfig, SessionStatus
 from ..hypervisor.session_manager import HypervisorError, SessionManager
+from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -40,6 +41,7 @@ class CreateSessionRequest(BaseModel):
     smp_cores: int = Field(default=2, ge=1, le=8)
     enable_kvm: bool = True
     enable_virtio: bool = True
+    enable_network: bool = True
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -53,6 +55,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         smp_cores=req.smp_cores,
         enable_kvm=req.enable_kvm,
         enable_virtio=req.enable_virtio,
+        enable_network=req.enable_network,
     )
     try:
         session = await manager.create_session(config)
@@ -147,3 +150,41 @@ async def stream_session_events(session_id: str) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/{session_id}/pcap")
+async def download_session_pcap(session_id: str) -> FileResponse:
+    """Download full packet capture (PCAP) for the given analysis session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    pcap_path = session.pcap_path
+    if not pcap_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail=f"PCAP capture not found for session {session_id}",
+        )
+
+    return FileResponse(
+        path=str(pcap_path.resolve()),
+        media_type="application/vnd.tcpdump.pcap",
+        filename=f"session_{session_id}.pcap",
+    )
+
+
+@router.get("/{session_id}/network")
+async def get_session_network_sinks(session_id: str) -> list[dict[str, Any]]:
+    """Retrieve all network sink events (DNS, HTTP, TLS) captured for this session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    # If in-memory sinks empty and pcap file exists, extract sinks from pcap
+    if not session.network_sinks and session.pcap_path.exists():
+        summary = parse_pcap_file(session.pcap_path)
+        session.network_sinks.extend(summary.network_sinks)
+
+    return [s.to_dict() for s in session.network_sinks]

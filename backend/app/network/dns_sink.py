@@ -1,0 +1,257 @@
+"""MalVim Synthetic Wildcard DNS Sink.
+
+Asynchronous rootless UDP DNS sink responding to guest queries with simulated
+gateway IP (192.168.100.2) and emitting structured telemetry without external
+DNS libraries or root privileges.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+import struct
+import time
+import uuid
+from typing import Any, Callable
+
+from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
+
+logger = logging.getLogger("malvim.network.dns_sink")
+
+# Known dynamic DNS and onion indicators for automated ATT&CK tagging
+SUSPICIOUS_DOMAINS = (
+    ".onion",
+    ".duckdns.org",
+    ".ddns.net",
+    ".no-ip.biz",
+    ".no-ip.com",
+    ".hopto.org",
+    ".zapto.org",
+    ".ngrok.io",
+    ".ngrok-free.app",
+    ".localtunnel.me",
+    ".serveo.net",
+)
+
+
+def decode_dns_name(data: bytes, offset: int = 12) -> tuple[str, int]:
+    """Decode an RFC 1035 label-encoded domain name from raw wire format.
+
+    Returns (decoded_name, end_offset).
+    """
+    labels: list[str] = []
+    curr = offset
+    visited: set[int] = set()
+    initial_end: int | None = None
+
+    while curr < len(data):
+        if curr in visited:
+            break
+        visited.add(curr)
+
+        length = data[curr]
+        if length == 0:
+            curr += 1
+            if initial_end is None:
+                initial_end = curr
+            break
+
+        # Check for DNS pointer compression (0xC0 prefix)
+        if (length & 0xC0) == 0xC0:
+            if curr + 1 >= len(data):
+                break
+            if initial_end is None:
+                initial_end = curr + 2
+            pointer_offset = ((length & 0x3F) << 8) | data[curr + 1]
+            curr = pointer_offset
+            continue
+
+        curr += 1
+        if curr + length > len(data):
+            break
+
+        label_bytes = data[curr : curr + length]
+        try:
+            labels.append(label_bytes.decode("ascii", errors="replace"))
+        except Exception:
+            labels.append(label_bytes.hex())
+        curr += length
+
+    domain = ".".join(labels)
+    end = initial_end if initial_end is not None else curr
+    return domain, end
+
+
+def build_dns_response(
+    query_data: bytes,
+    sink_ipv4: str = "192.168.100.2",
+    sink_ipv6: str = "::1",
+) -> bytes:
+    """Build a compliant RFC 1035 DNS response answering with synthetic sink IP."""
+    if len(query_data) < 12:
+        return b""
+
+    query_id, flags, qdcount, _, _, _ = struct.unpack(">HHHHHH", query_data[:12])
+    domain, question_end = decode_dns_name(query_data, 12)
+
+    if question_end + 4 > len(query_data):
+        return b""
+
+    qtype, qclass = struct.unpack(">HH", query_data[question_end : question_end + 4])
+    question_section = query_data[12 : question_end + 4]
+
+    # Flags: Response (1), Opcode (0), Authoritative (1), Recursion Desired (1), Recursion Available (1)
+    resp_flags = 0x8180
+    ancount = 1
+    answer_payload = b""
+
+    if qtype in (1, 255):  # Type A or ANY -> return IPv4
+        # Pointer to question name (offset 12 = 0xc00c)
+        # Type A (1), Class IN (1), TTL (60s), RDLENGTH (4)
+        rdata = socket.inet_aton(sink_ipv4)
+        answer_payload = struct.pack(">HHHIH", 0xC00C, 1, 1, 60, len(rdata)) + rdata
+    elif qtype == 28:  # Type AAAA -> return IPv6
+        rdata = socket.inet_pton(socket.AF_INET6, sink_ipv6)
+        answer_payload = struct.pack(">HHHIH", 0xC00C, 28, 1, 60, len(rdata)) + rdata
+    elif qtype == 16:  # Type TXT
+        txt_str = b"malvim-sink"
+        rdata = bytes([len(txt_str)]) + txt_str
+        answer_payload = struct.pack(">HHHIH", 0xC00C, 16, 1, 60, len(rdata)) + rdata
+    else:
+        # Fallback to Type A answer anyway for malware sink continuity
+        rdata = socket.inet_aton(sink_ipv4)
+        answer_payload = struct.pack(">HHHIH", 0xC00C, 1, 1, 60, len(rdata)) + rdata
+
+    header = struct.pack(">HHHHHH", query_id, resp_flags, 1, ancount, 0, 0)
+    return header + question_section + answer_payload
+
+
+class DnsSinkProtocol(asyncio.DatagramProtocol):
+    """AsyncIO Datagram Protocol for receiving DNS queries and returning sink answers."""
+
+    def __init__(
+        self,
+        sink_ip: str = "192.168.100.2",
+        session_id: str = "",
+        on_event: Callable[[GuestEvent, NetworkSinkEntry], None] | None = None,
+    ) -> None:
+        self.sink_ip = sink_ip
+        self.session_id = session_id
+        self.on_event = on_event
+        self.transport: asyncio.DatagramTransport | None = None
+        self.start_time = time.time()
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport  # type: ignore[assignment]
+        logger.info("DNS Sink protocol bound on %s", self.transport)
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        if len(data) < 12:
+            return
+
+        try:
+            domain, question_end = decode_dns_name(data, 12)
+            qtype = 1
+            if question_end + 2 <= len(data):
+                qtype = struct.unpack(">H", data[question_end : question_end + 2])[0]
+
+            type_name = {1: "A", 28: "AAAA", 16: "TXT", 255: "ANY"}.get(qtype, f"TYPE_{qtype}")
+            response_packet = build_dns_response(data, sink_ipv4=self.sink_ip)
+
+            if self.transport and response_packet:
+                self.transport.sendto(response_packet, addr)
+
+            # Determine severity and MITRE tags
+            is_suspicious = any(domain.lower().endswith(s) for s in SUSPICIOUS_DOMAINS)
+            severity = "suspicious" if is_suspicious else "info"
+            tags = ["T1071.004", "c2-dynamic-dns"] if is_suspicious else ["dns-query"]
+
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            rel_sec = round(time.time() - self.start_time, 3)
+
+            sink_entry = NetworkSinkEntry(
+                id=str(uuid.uuid4())[:8],
+                timestamp=now_iso,
+                relative_sec=rel_sec,
+                type="dns",
+                request=f"{type_name} {domain}",
+                response=self.sink_ip,
+                bytes=len(data) + len(response_packet),
+                status="sinked",
+            )
+
+            guest_event = GuestEvent(
+                session_id=self.session_id,
+                timestamp_ns=time.time_ns(),
+                relative_sec=rel_sec,
+                category="network",
+                action="dns_query",
+                actor=ActorInfo(exe="dns_resolver"),
+                target=EventTarget(
+                    type="dns",
+                    domain=domain,
+                    query_type=type_name,
+                    addr=self.sink_ip,
+                    details={"client": addr[0], "client_port": addr[1]},
+                ),
+                tags=tags,
+                severity=severity,
+                source="fake_dns",
+            )
+
+            if self.on_event:
+                self.on_event(guest_event, sink_entry)
+
+        except Exception as err:
+            logger.warning("Error processing DNS datagram from %s: %s", addr, err)
+
+
+class DnsSink:
+    """Manager for the asynchronous DNS sink server."""
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 1053,
+        sink_ip: str = "192.168.100.2",
+        session_id: str = "",
+        on_event: Callable[[GuestEvent, NetworkSinkEntry], None] | None = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.sink_ip = sink_ip
+        self.session_id = session_id
+        self.on_event = on_event
+        self.transport: asyncio.DatagramTransport | None = None
+        self.protocol: DnsSinkProtocol | None = None
+        self.captured_events: list[GuestEvent] = []
+        self.captured_sinks: list[NetworkSinkEntry] = []
+
+    def _handle_event(self, event: GuestEvent, sink: NetworkSinkEntry) -> None:
+        self.captured_events.append(event)
+        self.captured_sinks.append(sink)
+        if self.on_event:
+            self.on_event(event, sink)
+
+    async def start(self) -> None:
+        """Start listening for UDP DNS queries."""
+        loop = asyncio.get_running_loop()
+        transport, protocol = await loop.create_datagram_endpoint(
+            lambda: DnsSinkProtocol(
+                sink_ip=self.sink_ip,
+                session_id=self.session_id,
+                on_event=self._handle_event,
+            ),
+            local_addr=(self.host, self.port),
+        )
+        self.transport = transport
+        self.protocol = protocol
+        logger.info("DnsSink listening on %s:%d (sink IP %s)", self.host, self.port, self.sink_ip)
+
+    async def stop(self) -> None:
+        """Stop listening and close transport."""
+        if self.transport and not self.transport.is_closing():
+            self.transport.close()
+            self.transport = None
+        logger.info("DnsSink stopped.")

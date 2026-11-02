@@ -41,7 +41,7 @@ Welcome, Agent. This document is the primary operating manual and state synchron
 | **Stage 1** | **Dual-Deck Analyst Cockpit** | **COMPLETED** | React 19 + Vite + Tailwind v4 + noVNC canvas + live causality DAG + event stream |
 | **Stage 2** | **QEMU/KVM Session Controller** | **COMPLETED** | COW overlay creation, QEMU KVM runner, VNC WebSocket binding, timeout guardian |
 | **Stage 3** | **In-Guest VirtIO Telemetry Tap** | **COMPLETED** | In-guest agent writing to `virtio-serial`, host UNIX domain socket reader, FastAPI SSE streamer |
-| **Stage 4** | **Safe Network Simulation** | Planned | Bridge isolation, wildcard DNS responder, dynamic SSL/HTTP sink, PCAP recorder |
+| **Stage 4** | **Safe Network Simulation** | **COMPLETED** | Air-gapped user-net isolation (`restrict=on`), synthetic DNS/HTTP sinks, pure-Python PCAP parser, pcap download API |
 | **Stage 5** | **Integrated Pipeline & Reports** | Planned | Salvaged RAT decoders, timeline correlation, ATT&CK mapping, report export |
 | **Stage 6** | **Windows Guest Adapter** | Planned | External CAPEv2 bridge model for Windows PE analysis |
 

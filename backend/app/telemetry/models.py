@@ -39,6 +39,38 @@ class ActorInfo:
 
 
 @dataclass
+class NetworkSinkEntry:
+    """Network transaction captured by synthetic sink or PCAP parser."""
+
+    id: str
+    timestamp: str
+    relative_sec: float = 0.0
+    type: str = "raw_tcp"  # dns, http, https, raw_tcp
+    request: str = ""
+    response: str = ""
+    pid: int = 0
+    bytes: int = 0
+    status: str = "intercepted"  # intercepted, sinked, blocked
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> NetworkSinkEntry:
+        return cls(
+            id=str(data.get("id", "")),
+            timestamp=str(data.get("timestamp", "")),
+            relative_sec=float(data.get("relative_sec", 0.0)),
+            type=str(data.get("type", "raw_tcp")),
+            request=str(data.get("request", "")),
+            response=str(data.get("response", "")),
+            pid=int(data.get("pid", 0)),
+            bytes=int(data.get("bytes", 0)),
+            status=str(data.get("status", "intercepted")),
+        )
+
+
+@dataclass
 class EventTarget:
     """Target object affected by the event (file, socket, process, dns, signature)."""
 
