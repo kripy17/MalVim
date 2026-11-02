@@ -103,6 +103,7 @@ class HypervisorSession:
         self.static_result: StaticAnalysisResult | None = None
         self.sample_name: str | None = None
         self.sample_bytes: bytes | None = None
+        self.process_strings: dict[int, list[str]] = {}
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -168,7 +169,7 @@ class HypervisorSession:
                 args.extend([
                     "-enable-kvm",
                     "-cpu",
-                    "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
+                    "host,kvm=off,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vendor_id=null",
                 ])
             else:
                 args.extend([
@@ -177,9 +178,16 @@ class HypervisorSession:
                 ])
         else:
             if self.config.enable_kvm and self.is_kvm_available:
-                args.extend(["-enable-kvm", "-cpu", "host"])
+                args.extend(["-enable-kvm", "-cpu", "host,kvm=off"])
             else:
                 args.extend(["-cpu", "qemu64"])
+
+        # Anti-Sandbox Cloaking: Dell OptiPlex / AMI BIOS flags to mask SeaBIOS/QEMU strings
+        args.extend([
+            "-smbios", 'type=0,vendor="American Megatrends Inc.",version="F.20",date="06/15/2022"',
+            "-smbios", 'type=1,manufacturer="Dell Inc.",product="OptiPlex 7090",version="1.0",serial="CN0G87654321"',
+            "-smbios", 'type=2,manufacturer="Dell Inc.",product="0XG59M"',
+        ])
 
         if self.config.enable_virtio:
             args.extend([
@@ -328,6 +336,7 @@ class HypervisorSession:
                     events_queue=self.events_queue,
                     events_history=self.events_history,
                     sample_payload=sample_payload,
+                    on_event=self._handle_guest_event,
                 )
                 self._reader_task = asyncio.create_task(
                     self._virtio_reader.run(),
@@ -368,6 +377,27 @@ class HypervisorSession:
         self.status.duration_sec += seconds
         logger.info("Extended session %s by +%ds (Remaining: %ds)", self.session_id, seconds, self.status.time_remaining_sec)
         return self.status.time_remaining_sec
+
+    def _handle_guest_event(self, event: GuestEvent) -> None:
+        """Handle incoming guest events, extracting strings and telemetry."""
+        if (event.action == "strings" or event.category == "process") and event.target and event.target.strings:
+            self.process_strings[event.actor.pid] = event.target.strings
+
+    async def kill_process(self, pid: int) -> bool:
+        """Send in-flight SIGKILL command to guest agent for target PID."""
+        if not self._virtio_reader:
+            return False
+        return await self._virtio_reader.send_command({"action": "kill", "pid": pid})
+
+    async def dump_process_strings(self, pid: int) -> bool:
+        """Send dump_strings command to guest agent for target PID."""
+        if not self._virtio_reader:
+            return False
+        return await self._virtio_reader.send_command({"action": "dump_strings", "pid": pid})
+
+    def get_process_strings(self, pid: int) -> list[str]:
+        """Retrieve cached memory strings for target PID."""
+        return self.process_strings.get(pid, [])
 
     def get_events(self) -> list[GuestEvent]:
         """Return history of all events captured so far."""

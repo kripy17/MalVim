@@ -72,7 +72,7 @@ class NetworkSinkEntry:
 
 @dataclass
 class EventTarget:
-    """Target object affected by the event (file, socket, process, dns, signature)."""
+    """Target object affected by the event (file, socket, process, dns, signature, memory)."""
 
     type: str = "system"
     path: str | None = None
@@ -83,10 +83,15 @@ class EventTarget:
     query_type: str | None = None
     rule: str | None = None
     description: str | None = None
+    strings: list[str] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EventTarget:
+        details = dict(data.get("details", {}))
+        strings = list(data.get("strings", details.get("strings", [])))
+        if strings and "strings" not in details:
+            details["strings"] = strings
         return cls(
             type=str(data.get("type", "system")),
             path=data.get("path"),
@@ -97,7 +102,8 @@ class EventTarget:
             query_type=data.get("query_type"),
             rule=data.get("rule"),
             description=data.get("description"),
-            details=dict(data.get("details", {})),
+            strings=strings,
+            details=details,
         )
 
 
@@ -138,13 +144,26 @@ class GuestEvent:
         target_data = data.get("target")
         target = EventTarget.from_dict(target_data) if isinstance(target_data, dict) else None
 
+        category = str(data.get("category", ""))
+        action = str(data.get("action", ""))
+        if not category and "type" in data:
+            type_val = str(data["type"])
+            if ":" in type_val:
+                category, action = type_val.split(":", 1)
+            else:
+                category = type_val
+        if not category:
+            category = "system"
+        if not action:
+            action = "unknown"
+
         return cls(
             session_id=str(data.get("session_id", default_session_id)),
             seq=int(data.get("seq", 0)),
             timestamp_ns=int(data.get("timestamp_ns", time.time_ns())),
             relative_sec=float(data.get("relative_sec", 0.0)),
-            category=str(data.get("category", "system")),
-            action=str(data.get("action", "unknown")),
+            category=category,
+            action=action,
             actor=actor,
             target=target,
             tags=list(data.get("tags", [])),

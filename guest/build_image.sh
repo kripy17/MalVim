@@ -211,6 +211,26 @@ while read -r line <&3; do
                 echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$SAMPLE_PID,\"ppid\":$$,\"exe\":\"/tmp/$SAMPLE_NAME\",\"cmdline\":\"./$SAMPLE_NAME\"},\"target\":{\"type\":\"process\",\"path\":\"/tmp/$SAMPLE_NAME\"},\"tags\":[\"sample_root\",\"execution:entry\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
             fi
             ;;
+        *'"action":'*'"kill"'*)
+            KILL_PID=$(echo "$line" | sed -n 's/.*"pid"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+            if [ -n "$KILL_PID" ]; then
+                kill -9 "$KILL_PID" 2>/dev/null || true
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"process:exit\",\"category\":\"process\",\"action\":\"exit\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$KILL_PID},\"target\":{\"type\":\"process\",\"details\":{\"status\":\"TERMINATED\"}},\"tags\":[\"process:killed\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            fi
+            ;;
+        *'"action":'*'"dump_strings"'*)
+            DUMP_PID=$(echo "$line" | sed -n 's/.*"pid"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+            if [ -n "$DUMP_PID" ]; then
+                STRINGS_JSON="[]"
+                if [ -r "/proc/$DUMP_PID/maps" ] && command -v strings >/dev/null 2>&1; then
+                    STRINGS_JSON=$(strings -n 4 "/proc/$DUMP_PID/maps" 2>/dev/null | head -n 50 | sed 's/"/\\"/g' | awk '{printf "%s\"%s\"", (NR==1?"":","), $0} END {print ""}')
+                    [ -n "$STRINGS_JSON" ] && STRINGS_JSON="[$STRINGS_JSON]" || STRINGS_JSON="[]"
+                fi
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"process:strings\",\"category\":\"process\",\"action\":\"strings\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$DUMP_PID},\"target\":{\"type\":\"memory\",\"strings\":$STRINGS_JSON},\"tags\":[\"memory:strings\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            fi
+            ;;
     esac
 done
 

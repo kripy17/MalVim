@@ -361,22 +361,201 @@ class InGuestAgent:
         except Exception as err:
             logger.error("Failed to detonate payload: %s", err)
 
+    def kill_process(self, pid: int) -> None:
+        """Execute SIGKILL on target PID and emit process:exit event."""
+        logger.info("Executing in-flight SIGKILL on PID %d", pid)
+        proc_info = get_proc_info(pid)
+        try:
+            os.kill(pid, signal.SIGKILL)
+            time.sleep(0.05)
+            self.channel.emit({
+                "type": "process:exit",
+                "category": "process",
+                "action": "exit",
+                "timestamp_ns": time.time_ns(),
+                "actor": {
+                    "pid": pid,
+                    "ppid": proc_info.get("ppid", 0),
+                    "exe": proc_info.get("exe", f"pid_{pid}"),
+                    "cmdline": proc_info.get("cmdline", ""),
+                },
+                "target": {
+                    "type": "process",
+                    "details": {"signal": "SIGKILL", "status": "TERMINATED", "killed_by": "analyst"},
+                },
+                "tags": ["process:killed", "analyst:action"],
+                "severity": "suspicious",
+                "source": "virtio_serial",
+            })
+            logger.info("Successfully terminated PID %d", pid)
+        except ProcessLookupError:
+            logger.warning("PID %d already terminated", pid)
+            self.channel.emit({
+                "type": "process:exit",
+                "category": "process",
+                "action": "exit",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": pid, "exe": proc_info.get("exe", f"pid_{pid}")},
+                "target": {"type": "process", "details": {"status": "TERMINATED"}},
+                "tags": ["process:killed"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+        except Exception as err:
+            logger.error("Error executing SIGKILL on PID %d: %s", pid, err)
+
+    def dump_strings(self, pid: int, min_len: int = 4, max_strings: int = 500) -> None:
+        """Read memory mapped segments from /proc/<pid>/maps & /proc/<pid>/mem, extract printable strings."""
+        logger.info("Extracting live memory strings for PID %d", pid)
+        proc_info = get_proc_info(pid)
+        extracted: list[str] = []
+        seen: set[str] = set()
+
+        maps_path = Path(f"/proc/{pid}/maps")
+        mem_path = Path(f"/proc/{pid}/mem")
+
+        if not maps_path.exists():
+            logger.warning("Process %d maps not found", pid)
+            self.channel.emit({
+                "type": "process:strings",
+                "category": "process",
+                "action": "strings",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": pid, "exe": proc_info.get("exe", f"pid_{pid}")},
+                "target": {"type": "memory", "strings": []},
+                "tags": ["memory:strings"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+            return
+
+        import re
+        ascii_re = re.compile(rb"[\x20-\x7e]{" + str(min_len).encode() + rb",}")
+        utf16_re = re.compile(rb"(?:[\x20-\x7e]\x00){" + str(min_len).encode() + rb",}")
+
+        try:
+            with open(maps_path, "r", encoding="utf-8", errors="replace") as maps_file:
+                maps_lines = maps_file.readlines()
+
+            with open(mem_path, "rb", buffering=0) as mem_file:
+                for line in maps_lines:
+                    if len(extracted) >= max_strings:
+                        break
+
+                    parts = line.strip().split()
+                    if len(parts) < 2:
+                        continue
+
+                    addr_range, perms = parts[0], parts[1]
+                    if not perms.startswith("r"):
+                        continue
+                    if len(parts) >= 6 and (parts[5].startswith(("[vvar]", "[vdso]", "/dev/"))):
+                        continue
+
+                    try:
+                        start_str, end_str = addr_range.split("-")
+                        start_addr = int(start_str, 16)
+                        end_addr = int(end_str, 16)
+                        seg_size = end_addr - start_addr
+
+                        read_size = min(seg_size, 512 * 1024)
+                        mem_file.seek(start_addr)
+                        chunk = mem_file.read(read_size)
+                        if not chunk:
+                            continue
+
+                        for m in ascii_re.finditer(chunk):
+                            val = m.group().decode("latin1", errors="replace").strip()
+                            if len(val) >= min_len and val not in seen:
+                                seen.add(val)
+                                extracted.append(val)
+                                if len(extracted) >= max_strings:
+                                    break
+
+                        if len(extracted) < max_strings:
+                            for m in utf16_re.finditer(chunk):
+                                try:
+                                    val = m.group().decode("utf-16le", errors="replace").strip()
+                                    if len(val) >= min_len and val not in seen:
+                                        seen.add(val)
+                                        extracted.append(val)
+                                        if len(extracted) >= max_strings:
+                                            break
+                                except Exception:
+                                    pass
+
+                    except (OSError, ValueError):
+                        continue
+
+        except PermissionError:
+            # Fallback for non-root test harness: extract strings from maps & cmdline
+            try:
+                for line in maps_lines:
+                    for m in ascii_re.finditer(line.encode()):
+                        val = m.group().decode("latin1", errors="replace").strip()
+                        if len(val) >= min_len and val not in seen and not val.startswith(addr_range):
+                            seen.add(val)
+                            extracted.append(val)
+                with open(f"/proc/{pid}/cmdline", "rb") as cf:
+                    for m in ascii_re.finditer(cf.read()):
+                        val = m.group().decode("latin1", errors="replace").strip()
+                        if len(val) >= min_len and val not in seen:
+                            seen.add(val)
+                            extracted.append(val)
+            except Exception:
+                pass
+        except Exception as err:
+            logger.warning("Error reading memory for PID %d: %s", pid, err)
+
+        logger.info("Extracted %d unique strings from PID %d", len(extracted), pid)
+        self.channel.emit({
+            "type": "process:strings",
+            "category": "process",
+            "action": "strings",
+            "timestamp_ns": time.time_ns(),
+            "actor": {
+                "pid": pid,
+                "ppid": proc_info.get("ppid", 0),
+                "exe": proc_info.get("exe", f"pid_{pid}"),
+                "cmdline": proc_info.get("cmdline", ""),
+            },
+            "target": {
+                "type": "memory",
+                "strings": extracted,
+                "details": {"count": len(extracted)},
+            },
+            "tags": ["memory:strings"],
+            "severity": "info",
+            "source": "virtio_serial",
+        })
+
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
         """Poll /proc for active processes and handle host commands."""
         known_pids: dict[int, dict[str, Any]] = {}
 
         while self.running:
             try:
-                # Check for incoming commands from host
-                cmd_line = self.channel.read_line(timeout=0.05)
-                if cmd_line:
+                # Check for incoming commands from host (drain any pending commands)
+                while True:
+                    cmd_line = self.channel.read_line(timeout=0.01)
+                    if not cmd_line:
+                        break
                     try:
                         cmd_data = json.loads(cmd_line)
-                        if cmd_data.get("action") == "detonate":
+                        action = cmd_data.get("action")
+                        if action == "detonate":
                             self.detonate_payload(
                                 cmd_data.get("name", "sample.elf"),
                                 cmd_data.get("content", ""),
                             )
+                        elif action == "kill":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 0:
+                                self.kill_process(pid)
+                        elif action == "dump_strings":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 0:
+                                self.dump_strings(pid)
                     except Exception as e:
                         logger.warning("Failed to parse host command: %s", e)
 

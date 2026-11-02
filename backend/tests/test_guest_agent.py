@@ -124,3 +124,89 @@ def test_agent_sample_push_protocol(temp_agent_env):
         dropped = Path("/tmp/test_dropped_payload.sh")
         if dropped.exists():
             dropped.unlink()
+
+
+def test_agent_kill_and_dump_strings_commands(temp_agent_env):
+    """Verify in-guest agent handles in-flight kill and memory string extraction commands."""
+    import os
+    tmpdir, sock_path = temp_agent_env
+
+    server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server_sock.bind(str(sock_path))
+    server_sock.listen(1)
+    server_sock.settimeout(5.0)
+
+    # Launch a dummy worker process that we will kill
+    victim = subprocess.Popen(["sleep", "30"])
+
+    agent_script = Path(__file__).resolve().parent.parent.parent / "guest" / "agent.py"
+    proc = subprocess.Popen(
+        [sys.executable, str(agent_script), "--socket", str(sock_path), "--no-detonate"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    try:
+        conn, _ = server_sock.accept()
+        conn.settimeout(4.0)
+
+        r_file = conn.makefile("r", encoding="utf-8")
+        w_file = conn.makefile("w", encoding="utf-8")
+
+        # Helper to read until expected event arrives
+        def get_event(matcher, max_tries=30):
+            for _ in range(max_tries):
+                l = r_file.readline().strip()
+                if not l:
+                    continue
+                try:
+                    event = json.loads(l)
+                    if matcher(event):
+                        return event
+                except Exception:
+                    pass
+            return None
+
+        # 1. Read handshake
+        handshake = get_event(lambda e: e.get("action") == "ready")
+        assert handshake is not None
+        assert handshake["action"] == "ready"
+
+        # 2. Test dump_strings command on current test process PID
+        w_file.write(json.dumps({"action": "dump_strings", "pid": os.getpid()}) + "\n")
+        w_file.flush()
+
+        dump_event = get_event(
+            lambda e: (e.get("action") == "strings" or e.get("type") == "process:strings")
+            and e.get("actor", {}).get("pid") == os.getpid()
+        )
+        assert dump_event is not None
+        assert "strings" in dump_event["target"]
+        assert isinstance(dump_event["target"]["strings"], list)
+
+        # 3. Test kill command on victim process
+        w_file.write(json.dumps({"action": "kill", "pid": victim.pid}) + "\n")
+        w_file.flush()
+
+        kill_event = get_event(
+            lambda e: e.get("action") == "exit" and e.get("actor", {}).get("pid") == victim.pid
+        )
+        assert kill_event is not None
+        assert kill_event["action"] == "exit"
+        assert kill_event["actor"]["pid"] == victim.pid
+        assert kill_event["target"]["details"]["status"] == "TERMINATED"
+
+        # Victim should now be dead
+        victim.wait(timeout=2.0)
+        assert victim.poll() is not None
+
+        conn.close()
+        proc.terminate()
+        proc.wait(timeout=3.0)
+
+    finally:
+        server_sock.close()
+        if proc.poll() is None:
+            proc.kill()
+        if victim.poll() is None:
+            victim.kill()

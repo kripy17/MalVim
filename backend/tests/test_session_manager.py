@@ -91,6 +91,14 @@ def test_build_qemu_args_composition(temp_env):
     assert session.status.serial_log_path == session.serial_log_path
     assert str(session.overlay_path.resolve()) in " ".join(args)
 
+    # Anti-sandbox cloaking verification
+    args_str = " ".join(args)
+    assert "-smbios" in args
+    assert "OptiPlex 7090" in args_str
+    assert "American Megatrends Inc." in args_str
+    assert "0XG59M" in args_str
+    assert "kvm=off" in args_str
+
 
 @pytest.mark.asyncio
 async def test_extend_time(temp_env):

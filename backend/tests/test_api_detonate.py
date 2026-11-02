@@ -143,6 +143,58 @@ def test_windows_qemu_args_composition(temp_detonate_env):
     assert "hv_spinlocks=0x1fff" in args_str
     assert "hv_vapic" in args_str
     assert "hv_time" in args_str
+    assert "hv_vendor_id=null" in args_str
+    assert "kvm=off" in args_str
+    assert "-smbios" in args
+    assert "OptiPlex 7090" in args_str
     assert "-kernel" not in args
     assert "-initrd" not in args
     assert "virtio-9p-pci" not in args_str
+
+
+@pytest.mark.asyncio
+async def test_process_kill_and_strings_endpoints(temp_detonate_env):
+    """Verify in-flight process kill and memory string extraction endpoints."""
+    tmpdir, base_img, manager = temp_detonate_env
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. 404 for non-existent session
+        res_404 = await client.post("/api/v1/sessions/sess_missing/processes/1234/kill")
+        assert res_404.status_code == 404
+
+        res_str_404 = await client.get("/api/v1/sessions/sess_missing/processes/1234/strings")
+        assert res_str_404.status_code == 404
+
+        # 2. Launch valid session
+        files = {"file": ("malware.sh", io.BytesIO(b"#!/bin/sh\nsleep 60"), "application/octet-stream")}
+        resp = await client.post("/api/v1/sessions/detonate", files=files, data={"os_profile": "linux_alpine"})
+        assert resp.status_code == 201
+        sess_id = resp.json()["session_id"]
+        session = manager.get_session(sess_id)
+        assert session is not None
+
+        # Pre-seed some extracted strings in the session
+        session.process_strings[1984] = ["http://malicious-c2.net/gate", "nc -e /bin/sh", "/tmp/.secret_key"]
+
+        # 3. GET /sessions/{id}/processes/{pid}/strings
+        res_strings = await client.get(f"/api/v1/sessions/{sess_id}/processes/1984/strings")
+        assert res_strings.status_code == 200
+        str_data = res_strings.json()
+        assert str_data["pid"] == 1984
+        assert str_data["count"] == 3
+        assert "http://malicious-c2.net/gate" in str_data["strings"]
+
+        # 4. POST /sessions/{id}/processes/{pid}/kill
+        # In test environment, virtio_reader isn't connected to a real VM, so delivered is False
+        res_kill = await client.post(f"/api/v1/sessions/{sess_id}/processes/1984/kill")
+        assert res_kill.status_code == 200
+        kill_data = res_kill.json()
+        assert kill_data["pid"] == 1984
+        assert kill_data["action"] == "killed"
+
+        # 5. Terminate and verify inactive session handling
+        await session.terminate()
+        res_kill_inactive = await client.post(f"/api/v1/sessions/{sess_id}/processes/1984/kill")
+        assert res_kill_inactive.status_code == 400
+        assert "is not active" in res_kill_inactive.json()["detail"]

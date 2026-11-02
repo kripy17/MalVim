@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   GitBranch,
   Terminal,
@@ -15,6 +15,10 @@ import {
   ArrowRight,
   ChevronRight,
   Filter,
+  XCircle,
+  Binary,
+  RefreshCw,
+  Search,
 } from 'lucide-react';
 import {
   ProcessNode,
@@ -30,6 +34,7 @@ interface ProcessTreeDagProps {
   events?: AnalysisEvent[];
   networkSinks?: NetworkSinkEntry[];
   connectionMode?: 'demo' | 'live_ws';
+  sessionId?: string;
 }
 
 interface FlattenedProcess {
@@ -82,15 +87,92 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   events = [],
   networkSinks = [],
   connectionMode = 'demo',
+  sessionId,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'mitre'>('info');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'mitre' | 'strings'>('info');
+
+  // In-flight process controls and memory strings state
+  const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
+  const [isKillingPid, setIsKillingPid] = useState(false);
+  const [stringsCache, setStringsCache] = useState<Record<number, string[]>>({});
+  const [isLoadingStrings, setIsLoadingStrings] = useState(false);
+  const [stringsSearch, setStringsSearch] = useState('');
+  const [copiedString, setCopiedString] = useState<string | null>(null);
 
   const flattenedList = useMemo(() => flattenProcessTree(tree), [tree]);
   const selectedNode = useMemo(
     () => (selectedPid !== null ? findNodeByPid(tree, selectedPid) : null),
     [tree, selectedPid]
   );
+
+  // Sync killed PIDs and dumped strings from incoming telemetry stream
+  useEffect(() => {
+    events.forEach((e) => {
+      if ((e.action === 'strings' || (e as any).type === 'process:strings') && e.target && (e.target as any).strings) {
+        const s = (e.target as any).strings;
+        if (Array.isArray(s) && s.length > 0) {
+          setStringsCache((prev) => ({
+            ...prev,
+            [e.actor.pid]: s,
+          }));
+        }
+      }
+      if (e.action === 'exit' && (e.target as any)?.details?.status === 'TERMINATED') {
+        setKilledPids((prev) => new Set(prev).add(e.actor.pid));
+      }
+    });
+  }, [events]);
+
+  const handleKillProcess = async (pid: number) => {
+    if (!sessionId || isKillingPid) return;
+    setIsKillingPid(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/processes/${pid}/kill`, {
+        method: 'POST',
+      });
+      if (resp.ok) {
+        setKilledPids((prev) => new Set(prev).add(pid));
+      }
+    } catch (err) {
+      console.error('Failed to kill process:', err);
+    } finally {
+      setIsKillingPid(false);
+    }
+  };
+
+  const fetchStrings = async (pid: number) => {
+    if (!sessionId) return;
+    setIsLoadingStrings(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/processes/${pid}/strings`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setStringsCache((prev) => ({
+          ...prev,
+          [pid]: data.strings || [],
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to fetch strings:', err);
+    } finally {
+      setIsLoadingStrings(false);
+    }
+  };
+
+  const copyStringToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedString(text);
+    setTimeout(() => setCopiedString(null), 2000);
+  };
+
+  const filteredStrings = useMemo(() => {
+    if (selectedPid === null) return [];
+    const strings = stringsCache[selectedPid] || [];
+    if (!stringsSearch.trim()) return strings;
+    const q = stringsSearch.toLowerCase();
+    return strings.filter((s) => s.toLowerCase().includes(q));
+  }, [stringsCache, selectedPid, stringsSearch]);
 
   // Filter PID-specific telemetry for the inspector drawer
   const processNetworkSinks = useMemo(
@@ -282,7 +364,13 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   +{node.startTimeSec.toFixed(2)}s
                 </span>
 
-                {getRiskBadge(node.risk)}
+                {killedPids.has(node.pid) || node.status === 'terminated' ? (
+                  <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
+                    <XCircle className="h-2.5 w-2.5 text-red-400" /> TERMINATED
+                  </span>
+                ) : (
+                  getRiskBadge(node.risk)
+                )}
 
                 <span className="text-[10px] font-mono text-faint px-1 rounded bg-surface border border-subtle/50">
                   {node.eventCount} ev
@@ -317,6 +405,28 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   PID {selectedNode.pid} {selectedNode.ppid ? `(PPID ${selectedNode.ppid})` : ''}
                 </span>
                 {getRiskBadge(selectedNode.risk)}
+
+                {/* In-Flight Process Control: Kill Process Action / Terminated Badge */}
+                {killedPids.has(selectedNode.pid) || selectedNode.status === 'terminated' ? (
+                  <span className="flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
+                    <XCircle className="h-2.5 w-2.5 text-red-400" /> TERMINATED
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleKillProcess(selectedNode.pid)}
+                    disabled={isKillingPid}
+                    className="flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-300 hover:text-red-100 border border-red-500/40 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Send in-flight SIGKILL over VirtIO channel"
+                  >
+                    {isKillingPid ? (
+                      <RefreshCw className="h-2.5 w-2.5 animate-spin text-red-400" />
+                    ) : (
+                      <XCircle className="h-2.5 w-2.5 text-red-400" />
+                    )}
+                    <span>{isKillingPid ? 'Killing...' : 'Kill Process'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -396,6 +506,25 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               <span>Files</span>
               <span className="text-[9px] px-1 rounded bg-black/30">
                 {processFileEvents.length}
+              </span>
+            </button>
+            <button
+              onClick={() => {
+                setActiveInspectorTab('strings');
+                if (selectedNode && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0)) {
+                  fetchStrings(selectedNode.pid);
+                }
+              }}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'strings'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              <Binary className="h-3 w-3" />
+              <span>Memory &amp; Strings</span>
+              <span className="text-[9px] px-1 rounded bg-black/30">
+                {stringsCache[selectedNode.pid]?.length || 0}
               </span>
             </button>
             <button
@@ -529,6 +658,111 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab: Memory & Strings */}
+            {activeInspectorTab === 'strings' && (
+              <div className="flex flex-col h-full space-y-2">
+                {/* Search & Action Bar */}
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-subtle">
+                  <div className="relative flex-1 max-w-sm">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-faint" />
+                    <input
+                      type="text"
+                      value={stringsSearch}
+                      onChange={(e) => setStringsSearch(e.target.value)}
+                      placeholder="Filter in-memory strings (e.g. http, .sh, C2, key)..."
+                      className="w-full bg-inset border border-subtle rounded-lg pl-8 pr-3 py-1 text-xs font-mono text-slate-200 placeholder:text-faint focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono text-faint">
+                      {filteredStrings.length} matches
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => selectedNode && fetchStrings(selectedNode.pid)}
+                      disabled={isLoadingStrings}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50"
+                      title="Trigger live string dump from guest memory maps"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${isLoadingStrings ? 'animate-spin' : ''}`} />
+                      <span>{isLoadingStrings ? 'Dumping...' : 'Dump Strings'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Strings List */}
+                {isLoadingStrings && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0) ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-6 text-faint">
+                    <RefreshCw className="h-6 w-6 animate-spin text-indigo-400 mb-2" />
+                    <span>Extracting printable ASCII / UTF-16 strings from /proc/{selectedNode.pid}/mem...</span>
+                  </div>
+                ) : filteredStrings.length === 0 ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-6 text-center text-faint">
+                    <Binary className="h-6 w-6 text-slate-600 mb-2" />
+                    <div className="text-slate-300 font-semibold mb-1">
+                      {stringsSearch ? 'No matching strings found' : 'No memory strings dumped yet'}
+                    </div>
+                    <div className="text-[11px] max-w-sm">
+                      {stringsSearch
+                        ? 'Try clearing search or dump memory again.'
+                        : `Click "[Dump Strings]" above to inspect in-memory strings for PID ${selectedNode.pid}.`}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-subtle/30 overflow-y-auto max-h-[170px] pr-1">
+                    {filteredStrings.map((str, idx) => {
+                      const isUrl = str.startsWith('http://') || str.startsWith('https://');
+                      const isPath = str.startsWith('/') || str.includes('\\');
+                      return (
+                        <div
+                          key={idx}
+                          className="py-1 px-2 flex items-center justify-between hover:bg-inset/80 rounded group transition-colors font-mono text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 mr-2">
+                            <span className="text-slate-600 select-none text-[10px] w-8 shrink-0 text-right">
+                              #{idx + 1}
+                            </span>
+                            <span
+                              className={`truncate select-all ${
+                                isUrl
+                                  ? 'text-cyan-400 font-semibold underline'
+                                  : isPath
+                                  ? 'text-amber-300'
+                                  : 'text-slate-200'
+                              }`}
+                              title={str}
+                            >
+                              {str}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => copyStringToClipboard(str)}
+                            className="opacity-0 group-hover:opacity-100 flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface hover:bg-elevated border border-subtle text-[10px] text-muted hover:text-white transition-all shrink-0"
+                            title="Copy String"
+                          >
+                            {copiedString === str ? (
+                              <>
+                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-2.5 w-2.5 text-indigo-400" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

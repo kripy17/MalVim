@@ -68,6 +68,7 @@ class VirtioReader:
         sample_payload: dict[str, Any] | None = None,
         max_connect_attempts: int = 25,
         retry_delay_sec: float = 0.4,
+        on_event: Any = None,
     ) -> None:
         self.session_id = session_id
         self.socket_path = socket_path
@@ -76,6 +77,7 @@ class VirtioReader:
         self.sample_payload = sample_payload
         self.max_connect_attempts = max_connect_attempts
         self.retry_delay_sec = retry_delay_sec
+        self.on_event = on_event
 
         self._seq = 0
         self._start_time_ns = time.time_ns()
@@ -88,6 +90,22 @@ class VirtioReader:
         self.events_received = 0
         self.bytes_read = 0
         self.malformed_lines_count = 0
+
+    async def send_command(self, payload: dict[str, Any]) -> bool:
+        """Write newline-delimited JSON command over VirtIO serial socket."""
+        if self._writer is None:
+            logger.warning("VirtIO socket not connected; cannot send command to %s", self.session_id)
+            return False
+        try:
+            import json
+            line = json.dumps(payload) + "\n"
+            self._writer.write(line.encode("utf-8"))
+            await self._writer.drain()
+            logger.info("Sent VirtIO command to %s: %s", self.session_id, payload.get("action"))
+            return True
+        except Exception as err:
+            logger.warning("Failed to send command to %s: %s", self.session_id, err)
+            return False
 
     async def connect(self) -> bool:
         """Attempt to connect to QEMU's UNIX domain socket with retry loop."""
@@ -172,6 +190,12 @@ class VirtioReader:
                 self.events_received += 1
                 self.events_history.append(event)
                 await self.events_queue.put(event)
+
+                if self.on_event:
+                    try:
+                        self.on_event(event)
+                    except Exception as cb_err:
+                        logger.warning("Error in on_event callback for session %s: %s", self.session_id, cb_err)
 
         except asyncio.CancelledError:
             logger.debug("VirtioReader task cancelled for session %s", self.session_id)

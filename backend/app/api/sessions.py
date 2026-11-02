@@ -313,6 +313,53 @@ async def get_session_process_tree(session_id: str) -> list[dict[str, Any]]:
     return [node.to_dict() for node in session.get_process_tree()]
 
 
+@router.post("/{session_id}/processes/{pid}/kill")
+async def kill_session_process(session_id: str, pid: int) -> dict[str, Any]:
+    """Send in-flight SIGKILL to guest process over VirtIO channel."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if not session.status.state.is_active:
+        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
+
+    success = await session.kill_process(pid)
+    return {
+        "status": "ok" if success else "queued",
+        "session_id": session_id,
+        "pid": pid,
+        "action": "killed",
+        "delivered": success,
+    }
+
+
+@router.get("/{session_id}/processes/{pid}/strings")
+async def get_session_process_strings(session_id: str, pid: int) -> dict[str, Any]:
+    """Retrieve in-memory extracted ASCII/UTF-16 strings for specific guest PID."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    strings = session.get_process_strings(pid)
+    # If not yet dumped and session is active, request on-demand dump from guest agent
+    if not strings and session.status.state.is_active:
+        await session.dump_process_strings(pid)
+        for _ in range(5):
+            await asyncio.sleep(0.1)
+            strings = session.get_process_strings(pid)
+            if strings:
+                break
+
+    return {
+        "session_id": session_id,
+        "pid": pid,
+        "strings": strings,
+        "count": len(strings),
+    }
+
+
 @router.get("/{session_id}/report")
 async def get_session_report(session_id: str) -> dict[str, Any]:
     """Retrieve complete forensic analysis JSON report bundle."""

@@ -141,6 +141,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             events={events}
             networkSinks={networkSinks}
             connectionMode={connectionMode}
+            sessionId={sessionId}
           />
         )}
         {activeTab === 'events' && (
