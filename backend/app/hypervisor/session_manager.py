@@ -373,6 +373,11 @@ class SessionManager:
         self._sessions_dir = sessions_dir or settings.SESSIONS_DIR
         self._lock = asyncio.Lock()
 
+    @property
+    def sessions_dir(self) -> Path:
+        """Base directory for all session data and overlays."""
+        return self._sessions_dir
+
     def _allocate_ports(self) -> tuple[int, int]:
         for offset in range(settings.MAX_CONCURRENT_SESSIONS):
             display = settings.VNC_DISPLAY_START + offset

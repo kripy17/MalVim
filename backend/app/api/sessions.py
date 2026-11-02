@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import time
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -11,10 +13,13 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..analysis.static_pipeline import analyze_sample
 from ..hypervisor.models import SessionConfig, SessionStatus
 from ..hypervisor.session_manager import HypervisorError, SessionManager
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent
+
+logger = logging.getLogger("malvim.api.sessions")
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -64,6 +69,71 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
             "status": "created",
             "session": session.status,
             "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+        }
+    except HypervisorError as err:
+        raise HTTPException(status_code=500, detail=str(err)) from err
+
+
+@router.post("/detonate", status_code=status.HTTP_201_CREATED)
+async def detonate_sample(
+    file: UploadFile = File(...),
+    timeout_sec: int = Form(120),
+    ram_mb: int = Form(2048),
+    smp_cores: int = Form(2),
+    enable_network: bool = Form(True),
+) -> dict[str, Any]:
+    """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
+    manager = get_manager()
+    session_id = f"sess_det_{int(time.time() * 1000):x}"
+    session_dir = manager.sessions_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+
+    filename = file.filename or "sample.bin"
+    sample_path = session_dir / filename
+    content = await file.read()
+    sample_path.write_bytes(content)
+
+    # 1. Pre-detonation static analysis
+    static_result = None
+    try:
+        static_result = analyze_sample(sample_path)
+    except Exception as err:
+        logger.warning("Pre-detonation static analysis failed for %s: %s", filename, err)
+
+    # 2. Configure and spawn session
+    config = SessionConfig(
+        session_id=session_id,
+        sample_path=sample_path,
+        timeout_sec=timeout_sec,
+        ram_mb=ram_mb,
+        smp_cores=smp_cores,
+        enable_network=enable_network,
+        custom_sessions_dir=manager.sessions_dir,
+    )
+
+    try:
+        session = await manager.create_session(config)
+        session.static_result = static_result
+        await session.spawn()
+        return {
+            "status": "detonating",
+            "session_id": session_id,
+            "session": session.status,
+            "sample_metadata": {
+                "name": static_result.name if static_result else filename,
+                "size_bytes": static_result.size_bytes if static_result else len(content),
+                "hashes": static_result.hashes if static_result else {},
+                "architecture": static_result.architecture if static_result else "Unknown",
+                "mime_type": static_result.mime_type if static_result else "application/octet-stream",
+            },
+            "static_findings": {
+                "initial_risk": static_result.initial_risk if static_result else "clean",
+                "matched_rules": static_result.matched_rules if static_result else [],
+                "extracted_configs": static_result.extracted_configs if static_result else [],
+                "tags": static_result.tags if static_result else [],
+            },
+            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "events_url": f"/api/v1/sessions/{session.session_id}/events",
         }
     except HypervisorError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err

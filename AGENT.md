@@ -43,7 +43,7 @@ Welcome, Agent. This document is the primary operating manual and state synchron
 | **Stage 3** | **In-Guest VirtIO Telemetry Tap** | **COMPLETED** | In-guest agent writing to `virtio-serial`, host UNIX domain socket reader, FastAPI SSE streamer |
 | **Stage 4** | **Safe Network Simulation** | **COMPLETED** | Air-gapped user-net isolation (`restrict=on`), synthetic DNS/HTTP sinks, pure-Python PCAP parser, pcap download API |
 | **Stage 5** | **Integrated Pipeline & Reports** | **COMPLETED** | Pre-detonation static pipeline + RAT decoders, causality correlator DAG, ATT&CK verdict, JSON/HTML reports |
-| **Stage 6** | **Windows Guest Adapter** | Planned | External CAPEv2 bridge model for Windows PE analysis |
+| **Stage 6** | **Windows Guest Adapter** | **COMPLETED** | Clean-room CAPEv2 REST client, sample upload detonation API, modal UI, unified dev runner |
 
 ---
 

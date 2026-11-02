@@ -13,8 +13,10 @@ import {
   FileCode,
   Radio,
   CheckCircle2,
+  Upload,
 } from 'lucide-react';
 import { SessionInfo } from '../../types/telemetry';
+import { SampleUploadModal } from './SampleUploadModal';
 
 interface TopBarProps {
   session: SessionInfo;
@@ -27,6 +29,7 @@ interface TopBarProps {
   wsConnected: boolean;
   activeTheme: string;
   onSelectTheme: (theme: string, palette?: string) => void;
+  onDetonateSuccess?: (detonationData: any) => void;
 }
 
 const THEME_OPTIONS = [
@@ -52,9 +55,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   wsConnected,
   activeTheme,
   onSelectTheme,
+  onDetonateSuccess,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
+  const [showDetonateModal, setShowDetonateModal] = useState(false);
 
   // Format time mm:ss
   const minutes = Math.floor(session.timeRemainingSec / 60);
@@ -149,6 +154,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right: Controls & Global Actions */}
       <div className="flex items-center gap-2">
+        {/* Detonate New Sample Button */}
+        <button
+          onClick={() => setShowDetonateModal(true)}
+          className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-indigo-400 hover:text-indigo-300 font-mono text-xs font-semibold transition-colors"
+          title="Upload and Detonate New Malware Sample"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Detonate</span>
+        </button>
+
         {/* Screenshot Button */}
         <button
           onClick={onScreenshot}
@@ -271,6 +286,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
       )}
+      {/* Sample Upload & Detonation Modal */}
+      <SampleUploadModal
+        isOpen={showDetonateModal}
+        onClose={() => setShowDetonateModal(false)}
+        onDetonateSuccess={(data) => {
+          if (onDetonateSuccess) {
+            onDetonateSuccess(data);
+          } else if (typeof window !== 'undefined') {
+            window.location.search = `?session=${data.session_id}`;
+          }
+        }}
+      />
     </header>
   );
 };

@@ -1,0 +1,24 @@
+{
+  "name": "malvim",
+  "version": "0.1.0",
+  "description": "MalVim: Offline-First Interactive Dynamic Malware Analysis Workbench",
+  "private": true,
+  "scripts": {
+    "dev": "./scripts/dev.sh",
+    "test": "pytest backend/tests",
+    "build": "npm --prefix frontend run build",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:build": "npm --prefix frontend run build"
+  },
+  "keywords": [
+    "malware-analysis",
+    "sandbox",
+    "qemu",
+    "kvm",
+    "novnc",
+    "virtio",
+    "att-ck"
+  ],
+  "author": "MalVim Contributors",
+  "license": "MIT"
+}

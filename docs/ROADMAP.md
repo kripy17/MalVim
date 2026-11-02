@@ -63,7 +63,14 @@ flowchart LR
 - [x] Expose REST endpoints: `/verdict`, `/process-tree`, `/report`, `/report.html`.
 - [x] Update frontend `useTelemetryFeed` hook to consume live SSE feed with demo fallback.
 
-## Stage 6: Windows Guest Adapter (Future Work)
-- [ ] Design CAPEv2 engine adapter:
-  - Forward Windows binaries to a dedicated external CAPEv2 instance if available.
-  - Map external CAPEv2 reports back into MalVim's native `GuestEvent` schema.
+## Stage 6: Windows Guest Adapter & Full Workbench Polish
+- [x] Design clean-room CAPEv2 engine adapter (`CapeV2Adapter`):
+  - Forward Windows binaries to external CAPEv2 instance or fallback to offline synthetic report.
+  - Map external CAPEv2 reports back into MalVim's native `GuestEvent`, `NetworkSinkEntry`, and `VerdictSummary` schemas.
+- [x] Sample Detonation API:
+  - `POST /api/v1/sessions/detonate` multipart upload with automatic pre-detonation static analysis and VM staging.
+- [x] Frontend Sample Detonation Modal:
+  - Drag-and-drop file upload zone in `SampleUploadModal.tsx` and "Detonate" action in `TopBar.tsx`.
+- [x] Unified Local Development Runner:
+  - `scripts/dev.sh` concurrent launcher for FastAPI + Vite with clean signal trapping.
+  - Root `package.json` scripts (`npm run dev`, `npm test`, `npm run build`).
