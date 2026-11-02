@@ -60,10 +60,14 @@ export const AnalystCockpit: React.FC = () => {
         activeTheme={activeTheme}
         onSelectTheme={handleSelectTheme}
         onDetonateSuccess={(data) => {
+          const port =
+            data.session?.ws_port ||
+            data.vnc_port ||
+            (data.vnc_url ? parseInt(data.vnc_url.split(':').pop() || '6080', 10) : undefined);
           switchSession(
             data.session_id,
             data.sample_metadata || data.sample,
-            data.session?.ws_port || data.vnc_port
+            port
           );
         }}
       />

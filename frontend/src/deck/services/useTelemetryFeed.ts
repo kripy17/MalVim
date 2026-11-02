@@ -167,9 +167,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
       sse.onerror = () => {
         setWsConnected(false);
-        triggerNotification('Live SSE disconnected. Falling back to Demo mode.');
-        setConnectionMode('demo');
-        sse.close();
+        // Do not force fallback to demo; allow EventSource to reconnect or await guest boot
       };
 
       // Also fetch network sinks
@@ -210,8 +208,6 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
       ws.onclose = () => {
         setWsConnected(false);
-        triggerNotification('Live WebSocket disconnected. Falling back to Demo mode.');
-        setConnectionMode('demo');
       };
 
       ws.onerror = () => {

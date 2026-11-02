@@ -32,6 +32,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
+  const retryTimeoutRef = useRef<number | null>(null);
 
   const [connectionStatus, setConnectionStatus] = useState<
     'disconnected' | 'connecting' | 'connected'
@@ -40,13 +41,23 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [screenshotSuccess, setScreenshotSuccess] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState<number>(0);
 
-  // Connect to real QEMU RFB VNC WebSocket
-  const connectRFB = useCallback(() => {
+  // Connect to real QEMU RFB VNC WebSocket with auto-retry while VM boots
+  const connectRFB = useCallback((isRetry = false) => {
     if (!containerRef.current) return;
     if (!vncUrl || !vncUrl.startsWith('ws')) {
       setConnectionStatus('disconnected');
       return;
+    }
+
+    if (!isRetry) {
+      setRetryAttempt(0);
+    }
+
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
     }
 
     // Clean up any existing RFB connection
@@ -78,13 +89,25 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       rfb.addEventListener('connect', () => {
         setConnectionStatus('connected');
         setErrorMessage(null);
+        setRetryAttempt(0);
       });
 
       rfb.addEventListener('disconnect', (e: any) => {
-        setConnectionStatus('disconnected');
-        if (e?.detail?.clean === false) {
-          setErrorMessage('VNC connection closed by hypervisor.');
-        }
+        rfbRef.current = null;
+        setRetryAttempt((prev) => {
+          if (prev < 6) {
+            setConnectionStatus('connecting');
+            retryTimeoutRef.current = window.setTimeout(() => {
+              connectRFB(true);
+            }, 1200);
+            return prev + 1;
+          }
+          setConnectionStatus('disconnected');
+          if (e?.detail?.clean === false) {
+            setErrorMessage('VNC connection closed by hypervisor.');
+          }
+          return prev;
+        });
       });
 
       rfb.addEventListener('securityfailure', () => {
@@ -107,6 +130,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     }
 
     return () => {
+      if (retryTimeoutRef.current) {
+        clearTimeout(retryTimeoutRef.current);
+      }
       if (rfbRef.current) {
         try {
           rfbRef.current.disconnect();
@@ -250,7 +276,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             </p>
             {vncUrl && (
               <button
-                onClick={connectRFB}
+                onClick={() => connectRFB()}
                 className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-medium transition-colors shadow-lg shadow-indigo-600/30"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -274,7 +300,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               [i] QEMU KVM initializing... Connecting to VNC {vncUrl}...
             </div>
             <div className="text-[11px] text-faint mt-1.5">
-              Establishing VirtIO RFB framebuffer pipe...
+              {retryAttempt > 0
+                ? `Awaiting framebuffer listener (attempt ${retryAttempt}/6)...`
+                : 'Establishing VirtIO RFB framebuffer pipe...'}
             </div>
           </div>
         )}
@@ -376,7 +404,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           </button>
 
           <button
-            onClick={connectRFB}
+            onClick={() => connectRFB()}
             className="p-1.5 rounded bg-inset hover:bg-elevated border border-subtle text-slate-400 hover:text-white transition-colors"
             title="Reconnect RFB Stream"
           >
