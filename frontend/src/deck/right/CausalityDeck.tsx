@@ -134,6 +134,8 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             tree={tree}
             selectedPid={selectedPid}
             onSelectPid={onSelectPid}
+            events={events}
+            networkSinks={networkSinks}
           />
         )}
         {activeTab === 'events' && (

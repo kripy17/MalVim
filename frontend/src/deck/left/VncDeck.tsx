@@ -3,17 +3,15 @@ import {
   Monitor,
   Maximize2,
   Minimize2,
-  Terminal,
-  MousePointer,
   Keyboard,
   Camera,
   PlusCircle,
-  Play,
-  Pause,
   Layers,
-  Sparkles,
-  AlertCircle,
+  RefreshCw,
   Wifi,
+  Terminal,
+  AlertCircle,
+  Check,
 } from 'lucide-react';
 import RFB from '@novnc/novnc';
 
@@ -33,53 +31,79 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   onScreenshotTriggered,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const simCanvasRef = useRef<HTMLCanvasElement>(null);
   const rfbRef = useRef<any>(null);
 
   const [connectionStatus, setConnectionStatus] = useState<
-    'disconnected' | 'connecting' | 'connected' | 'simulated'
-  >('simulated');
+    'disconnected' | 'connecting' | 'connected'
+  >('disconnected');
   const [scaleMode, setScaleMode] = useState<'fit' | 'native'>('fit');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [mouseCoords, setMouseCoords] = useState<{ x: number; y: number }>({ x: 640, y: 400 });
-  const [terminalLineCount, setTerminalLineCount] = useState(3);
-  const [interactiveDialogOpen, setInteractiveDialogOpen] = useState(false);
-  const [fakeInputText, setFakeInputText] = useState('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [screenshotSuccess, setScreenshotSuccess] = useState(false);
 
-  // Attempt real noVNC connection if user provides an active VNC endpoint
+  // Connect to real QEMU RFB VNC WebSocket
   const connectRFB = useCallback(() => {
     if (!containerRef.current) return;
+    if (!vncUrl || !vncUrl.startsWith('ws')) {
+      setConnectionStatus('disconnected');
+      return;
+    }
+
+    // Clean up any existing RFB connection
+    if (rfbRef.current) {
+      try {
+        rfbRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      rfbRef.current = null;
+    }
+
+    // Clear old container DOM nodes
+    containerRef.current.innerHTML = '';
 
     try {
       setConnectionStatus('connecting');
+      setErrorMessage(null);
+
       const rfb = new (RFB as any)(containerRef.current, vncUrl, {
         wsProtocols: ['binary'],
       });
 
       rfb.scaleViewport = scaleMode === 'fit';
       rfb.resizeSession = false;
+      rfb.clipViewport = false;
+      rfb.focusOnClick = true;
 
       rfb.addEventListener('connect', () => {
         setConnectionStatus('connected');
+        setErrorMessage(null);
       });
 
-      rfb.addEventListener('disconnect', () => {
-        setConnectionStatus('simulated');
+      rfb.addEventListener('disconnect', (e: any) => {
+        setConnectionStatus('disconnected');
+        if (e?.detail?.clean === false) {
+          setErrorMessage('VNC connection closed by hypervisor.');
+        }
+      });
+
+      rfb.addEventListener('securityfailure', () => {
+        setConnectionStatus('disconnected');
+        setErrorMessage('RFB security negotiation failed.');
       });
 
       rfbRef.current = rfb;
-    } catch {
-      setConnectionStatus('simulated');
+    } catch (err: any) {
+      setConnectionStatus('disconnected');
+      setErrorMessage(err?.message || 'Failed to initialize RFB client.');
     }
   }, [vncUrl, scaleMode]);
 
   useEffect(() => {
-    // Check if we want to try real VNC
-    if (vncUrl.startsWith('ws://') && !vncUrl.includes('6080')) {
+    if (vncUrl && vncUrl.startsWith('ws')) {
       connectRFB();
     } else {
-      setConnectionStatus('simulated');
+      setConnectionStatus('disconnected');
     }
 
     return () => {
@@ -89,6 +113,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         } catch {
           // ignore
         }
+        rfbRef.current = null;
       }
     };
   }, [vncUrl, connectRFB]);
@@ -103,326 +128,51 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     }
   };
 
-  // Keyboard shortcut injector
+  // Keyboard shortcut injectors into real RFB session
   const sendKeyCombo = (keysym: number, code: string) => {
     if (rfbRef.current && connectionStatus === 'connected') {
       rfbRef.current.sendKey(keysym, code);
-    } else {
-      // In simulator mode, append interactive feedback
-      setTerminalLineCount((c) => c + 1);
+    }
+  };
+
+  const sendCtrlC = () => {
+    if (rfbRef.current && connectionStatus === 'connected') {
+      // Key down Ctrl, key down C, key up C, key up Ctrl
+      rfbRef.current.sendKey(0xffe3, 'ControlLeft', true);
+      rfbRef.current.sendKey(0x0063, 'KeyC', true);
+      rfbRef.current.sendKey(0x0063, 'KeyC', false);
+      rfbRef.current.sendKey(0xffe3, 'ControlLeft', false);
     }
   };
 
   const handleCtrlAltDel = () => {
     if (rfbRef.current && connectionStatus === 'connected') {
       rfbRef.current.sendCtrlAltDel();
-    } else {
-      setTerminalLineCount((c) => c + 1);
     }
   };
 
-  // Handle Screenshot
+  // Capture real HTML5 Canvas screenshot
   const handleCaptureScreenshot = () => {
-    if (simCanvasRef.current) {
+    const canvas = containerRef.current?.querySelector('canvas');
+    if (canvas) {
       if (onScreenshotTriggered) {
-        onScreenshotTriggered(simCanvasRef.current);
+        onScreenshotTriggered(canvas);
       }
-      // Create download link
       const link = document.createElement('a');
-      link.download = `malvim_canvas_${Date.now()}.png`;
-      link.href = simCanvasRef.current.toDataURL('image/png');
+      link.download = `malvim_vnc_${Date.now()}.png`;
+      link.href = canvas.toDataURL('image/png');
       link.click();
+      setScreenshotSuccess(true);
+      setTimeout(() => setScreenshotSuccess(false), 2000);
     }
   };
 
-  // Canvas drawing loop for the simulated interactive Linux guest desktop
-  useEffect(() => {
-    if (connectionStatus !== 'simulated' && connectionStatus !== 'connecting') return;
-    const canvas = simCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let animId: number;
-
-    const renderDesktop = () => {
-      const width = canvas.width;
-      const height = canvas.height;
-
-      // 1. Desktop background - Dark sleek forensic gradient
-      const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-      bgGrad.addColorStop(0, '#0c0f17');
-      bgGrad.addColorStop(0.5, '#121824');
-      bgGrad.addColorStop(1, '#090c13');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Subtle cyber grid
-      ctx.strokeStyle = 'rgba(99, 102, 241, 0.04)';
-      ctx.lineWidth = 1;
-      for (let x = 0; x < width; x += 40) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-      for (let y = 0; y < height; y += 40) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-
-      // 2. Linux Top Panel (XFCE / GNOME style)
-      ctx.fillStyle = 'rgba(17, 24, 39, 0.95)';
-      ctx.fillRect(0, 0, width, 32);
-      ctx.strokeStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.moveTo(0, 32);
-      ctx.lineTo(width, 32);
-      ctx.stroke();
-
-      // Top bar items
-      ctx.fillStyle = '#6366f1';
-      ctx.fillRect(10, 6, 20, 20);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px "IBM Plex Sans", sans-serif';
-      ctx.fillText('Applications', 40, 20);
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.fillText('MalVim Guest [Isolated Linux 6.8]', 140, 20);
-
-      // Top right indicators
-      const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`Air-Gap: 192.168.100.10   |   CPU: 14%   |   ${timeStr}`, width - 360, 20);
-
-      // 3. Desktop Icons
-      const drawIcon = (x: number, y: number, name: string, isExe = false) => {
-        ctx.fillStyle = isExe ? 'rgba(239, 68, 68, 0.2)' : 'rgba(99, 102, 241, 0.15)';
-        ctx.strokeStyle = isExe ? 'rgba(239, 68, 68, 0.4)' : 'rgba(99, 102, 241, 0.3)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(x, y, 54, 54, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isExe ? '#f87171' : '#818cf8';
-        ctx.font = '10px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(name, x + 27, y + 68);
-        ctx.textAlign = 'start';
-      };
-
-      drawIcon(40, 60, 'sample.elf', true);
-      drawIcon(40, 160, 'notes.txt', false);
-      drawIcon(40, 260, 'wireshark.pcap', false);
-
-      // 4. Interactive Terminal Window (Simulating detonation)
-      const termX = 140;
-      const termY = 65;
-      const termW = width - 180;
-      const termH = height - 120;
-
-      // Window shadow
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetY = 8;
-
-      // Terminal body
-      ctx.fillStyle = '#06080e';
-      ctx.beginPath();
-      ctx.roundRect(termX, termY, termW, termH, 10);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-
-      // Terminal border
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Window title bar
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(termX, termY, termW, 30, [10, 10, 0, 0]);
-      ctx.fill();
-
-      // Window controls (Red/Yellow/Green dots)
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(termX + 16, termY + 15, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#eab308';
-      ctx.beginPath();
-      ctx.arc(termX + 32, termY + 15, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#10b981';
-      ctx.beginPath();
-      ctx.arc(termX + 48, termY + 15, 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Title text
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.fillText('malvim@isolated-vm: ~ (Interactive Detonation Shell)', termX + 66, termY + 19);
-
-      // Terminal contents
-      ctx.font = '12px "JetBrains Mono", "IBM Plex Mono", monospace';
-      const termLines = [
-        { text: 'malvim@isolated-vm:~$ ls -la /tmp/sample.elf', color: '#94a3b8' },
-        { text: '-rw-r--r-- 1 malvim malvim 142848 Nov 02 10:45 /tmp/sample.elf', color: '#64748b' },
-        { text: 'malvim@isolated-vm:~$ chmod +x /tmp/sample.elf', color: '#94a3b8' },
-        { text: 'malvim@isolated-vm:~$ ./sample.elf --daemon --stealth', color: '#38bdf8' },
-        { text: '[*] MalVim VirtIO In-Guest Sensor attached to /dev/virtio-ports/malvim.agent', color: '#10b981' },
-        { text: '[*] PID 1043 spawned. Reading /etc/os-release and host environment...', color: '#a5b4fc' },
-        { text: '[!] DNS Query: beacon.darkorbit.xyz -> 192.168.100.1 [AIR-GAP SINK]', color: '#f59e0b' },
-        { text: '[!] TLS Connect -> 192.168.100.1:443 (HTTP/1.1 GET /stage2.bin)', color: '#f59e0b' },
-        { text: '[+] Stage 2 payload received (38,912 bytes) -> /tmp/.xmr_daemon', color: '#ef4444' },
-        { text: '[!] Executing: /tmp/.xmr_daemon --algo rx/0 --url stratum+tcp://...', color: '#ef4444' },
-        { text: '[*] Analyst interaction enabled. Type or click below.', color: '#06b6d4' },
-      ];
-
-      const visibleLines = termLines.slice(0, Math.min(termLines.length, 4 + terminalLineCount));
-      let lineY = termY + 54;
-      visibleLines.forEach((line) => {
-        ctx.fillStyle = line.color;
-        ctx.fillText(line.text, termX + 16, lineY);
-        lineY += 20;
-      });
-
-      // Cursor prompt
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText('malvim@isolated-vm:~$ ', termX + 16, lineY);
-      const promptWidth = ctx.measureText('malvim@isolated-vm:~$ ').width;
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(fakeInputText, termX + 16 + promptWidth, lineY);
-
-      // Blinking cursor
-      if (Math.floor(Date.now() / 500) % 2 === 0) {
-        const textWidth = ctx.measureText(fakeInputText).width;
-        ctx.fillStyle = '#6366f1';
-        ctx.fillRect(termX + 16 + promptWidth + textWidth + 2, lineY - 12, 8, 15);
-      }
-
-      // 5. Interactive Simulated Dialog if triggered
-      if (interactiveDialogOpen) {
-        const dlgW = 340;
-        const dlgH = 160;
-        const dlgX = (width - dlgW) / 2;
-        const dlgY = (height - dlgH) / 2;
-
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-        ctx.shadowBlur = 30;
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.roundRect(dlgX, dlgY, dlgW, dlgH, 12);
-        ctx.fill();
-        ctx.shadowBlur = 0;
-
-        ctx.strokeStyle = '#3b82f6';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 13px "IBM Plex Sans", sans-serif';
-        ctx.fillText('Root Elevation Request (sudo)', dlgX + 20, dlgY + 32);
-
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px "IBM Plex Sans", sans-serif';
-        ctx.fillText('Application "/tmp/sample.elf" requires root privileges', dlgX + 20, dlgY + 56);
-        ctx.fillText('to configure persistent scheduled task.', dlgX + 20, dlgY + 72);
-
-        // Buttons
-        ctx.fillStyle = '#334155';
-        ctx.beginPath();
-        ctx.roundRect(dlgX + 140, dlgY + 110, 80, 32, 6);
-        ctx.fill();
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '11px "IBM Plex Sans", sans-serif';
-        ctx.fillText('Cancel', dlgX + 162, dlgY + 130);
-
-        ctx.fillStyle = '#2563eb';
-        ctx.beginPath();
-        ctx.roundRect(dlgX + 230, dlgY + 110, 90, 32, 6);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 11px "IBM Plex Sans", sans-serif';
-        ctx.fillText('Authorize', dlgX + 248, dlgY + 130);
-      }
-
-      // 6. Draw Virtual Analyst Cursor
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(mouseCoords.x, mouseCoords.y);
-      ctx.lineTo(mouseCoords.x, mouseCoords.y + 14);
-      ctx.lineTo(mouseCoords.x + 4, mouseCoords.y + 10);
-      ctx.lineTo(mouseCoords.x + 10, mouseCoords.y + 10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      animId = requestAnimationFrame(renderDesktop);
-    };
-
-    animId = requestAnimationFrame(renderDesktop);
-
-    return () => {
-      cancelAnimationFrame(animId);
-    };
-  }, [connectionStatus, mouseCoords, terminalLineCount, interactiveDialogOpen, fakeInputText]);
-
-  // Handle Canvas Mouse Move
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = simCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const x = Math.round((e.clientX - rect.left) * scaleX);
-    const y = Math.round((e.clientY - rect.top) * scaleY);
-    setMouseCoords({ x, y });
-  };
-
-  // Handle Canvas Click Interaction
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = simCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const x = (e.clientX - rect.left) * scaleX;
-    const y = (e.clientY - rect.top) * scaleY;
-
-    // Check if clicked dialog buttons
-    if (interactiveDialogOpen) {
-      const dlgW = 340;
-      const dlgH = 160;
-      const dlgX = (canvas.width - dlgW) / 2;
-      const dlgY = (canvas.height - dlgH) / 2;
-
-      // Authorize button: x: 230-320, y: 110-142
-      if (x >= dlgX + 230 && x <= dlgX + 320 && y >= dlgY + 110 && y <= dlgY + 142) {
-        setInteractiveDialogOpen(false);
-        setTerminalLineCount((c) => c + 3);
-        setFakeInputText('echo "authorized root token" > /etc/cron.d/auth');
-      } else if (x >= dlgX + 140 && x <= dlgX + 220 && y >= dlgY + 110 && y <= dlgY + 142) {
-        setInteractiveDialogOpen(false);
-      }
-      return;
+  const toggleScaleMode = () => {
+    const nextMode = scaleMode === 'fit' ? 'native' : 'fit';
+    setScaleMode(nextMode);
+    if (rfbRef.current) {
+      rfbRef.current.scaleViewport = nextMode === 'fit';
     }
-
-    // Check if clicked sample.elf icon (x: 40-94, y: 60-114)
-    if (x >= 40 && x <= 94 && y >= 60 && y <= 114) {
-      setInteractiveDialogOpen(true);
-      return;
-    }
-
-    // Otherwise simulate input
-    setTerminalLineCount((c) => c + 1);
   };
 
   return (
@@ -433,119 +183,168 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           <div className="p-1 rounded bg-indigo-500/10 text-indigo-400">
             <Monitor className="h-4 w-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-xs tracking-tight text-primary">
-                GUEST DESKTOP VIEWPORT
-              </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                HTML5 noVNC
-              </span>
-            </div>
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-xs tracking-tight text-primary">
+              GUEST DESKTOP VIEWPORT
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+              Real noVNC RFB
+            </span>
           </div>
         </div>
 
         {/* Viewport Meta & Status */}
         <div className="flex items-center gap-3 text-xs font-mono">
           <div className="flex items-center gap-1.5 text-faint">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span className="text-[11px] text-muted">RFB 60 FPS</span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                connectionStatus === 'connected'
+                  ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50'
+                  : connectionStatus === 'connecting'
+                  ? 'bg-amber-400 animate-pulse'
+                  : 'bg-slate-600'
+              }`}
+            />
+            <span className="text-[11px] text-muted">
+              {connectionStatus === 'connected'
+                ? 'RFB LIVE'
+                : connectionStatus === 'connecting'
+                ? 'CONNECTING'
+                : 'STANDBY'}
+            </span>
           </div>
-          <div className="hidden sm:flex items-center gap-1 text-[11px] text-faint">
-            <span>Latency:</span>
-            <span className="text-cyan-400 font-bold">&lt;14ms</span>
-          </div>
-          <div className="hidden md:flex items-center gap-1 text-[11px] text-faint">
-            <span>Res:</span>
-            <span className="text-slate-300">1280x800</span>
-          </div>
+          {connectionStatus === 'connected' && (
+            <div className="hidden sm:flex items-center gap-1 text-[11px] text-faint">
+              <span className="text-cyan-400 font-bold">{vncUrl.replace('ws://', '')}</span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Main Canvas Viewport Area */}
       <div
-        ref={containerRef}
-        className="relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-crosshair select-none"
+        className="relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-default select-none"
         onClick={() => {
-          if (rfbRef.current) {
+          if (rfbRef.current && connectionStatus === 'connected') {
             rfbRef.current.focus();
           }
         }}
       >
-        {/* Real noVNC mount container or Simulated Canvas */}
-        <canvas
-          ref={simCanvasRef}
-          width={1280}
-          height={800}
-          onMouseMove={handleMouseMove}
-          onClick={handleCanvasClick}
-          className="w-full h-full object-contain"
+        {/* Real noVNC mount container */}
+        <div
+          ref={containerRef}
+          className="w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:object-contain"
         />
 
-        {/* Interactive Floating Quick-Action Pill inside viewport */}
-        <div className="absolute top-3 right-3 flex items-center gap-2 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 shadow-xl z-20">
-          <button
-            onClick={() => setInteractiveDialogOpen(true)}
-            className="flex items-center gap-1.5 text-[11px] font-mono text-cyan-300 hover:text-cyan-100 transition-colors"
-            title="Trigger simulated interactive root prompt dialog"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-            <span>Trigger Root Dialog</span>
-          </button>
-          <span className="w-px h-3 bg-slate-700" />
-          <div className="text-[10px] font-mono text-slate-400">
-            X:{mouseCoords.x} Y:{mouseCoords.y}
+        {/* State: Disconnected / Standby */}
+        {connectionStatus === 'disconnected' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/95 text-center p-6 z-10 font-mono">
+            <div className="p-4 rounded-2xl bg-surface/80 border border-subtle mb-4 text-slate-500 shadow-2xl">
+              <Monitor className="h-10 w-10 text-indigo-400/70" />
+            </div>
+            <div className="text-sm font-semibold text-slate-200 mb-1.5">
+              Hypervisor Standby. Upload a sample to detonate.
+            </div>
+            <p className="text-xs text-muted max-w-md leading-relaxed mb-4">
+              Micro-VM guest is offline. Click <strong className="text-indigo-300">Detonate</strong> in the top navigation bar to upload an ELF/PE binary and spin up an isolated QEMU KVM instance with live RFB telemetry.
+            </p>
+            {vncUrl && (
+              <button
+                onClick={connectRFB}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-medium transition-colors shadow-lg shadow-indigo-600/30"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Connect to {vncUrl}</span>
+              </button>
+            )}
+            {errorMessage && (
+              <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-400/90 font-mono">
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
-        {/* Countdown Floating Pill Overlay */}
-        <div className="absolute bottom-3 left-3 bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 shadow-xl flex items-center gap-2.5 z-20">
-          <div className="flex items-center gap-1 text-cyan-400">
-            <Wifi className="h-3.5 w-3.5" />
-            <span>192.168.100.10</span>
+        {/* State: Connecting / Booting */}
+        {connectionStatus === 'connecting' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-center p-6 z-10 font-mono">
+            <div className="inline-block animate-spin rounded-full h-9 w-9 border-t-2 border-b-2 border-cyan-400 mb-4" />
+            <div className="text-xs text-cyan-300 font-mono font-semibold">
+              [i] QEMU KVM initializing... Connecting to VNC {vncUrl}...
+            </div>
+            <div className="text-[11px] text-faint mt-1.5">
+              Establishing VirtIO RFB framebuffer pipe...
+            </div>
           </div>
-          <span className="w-px h-3 bg-slate-800" />
-          <button
-            onClick={onExtendTime}
-            className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
-          >
-            <PlusCircle className="h-3 w-3" />
-            <span>+60s</span>
-          </button>
-        </div>
+        )}
+
+        {/* Overlays on active connection */}
+        {connectionStatus === 'connected' && (
+          <>
+            {/* Air-gap Badge */}
+            <div className="absolute bottom-3 left-3 bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 shadow-xl flex items-center gap-2.5 z-20">
+              <div className="flex items-center gap-1 text-cyan-400">
+                <Wifi className="h-3.5 w-3.5" />
+                <span>192.168.100.15 (Restricted)</span>
+              </div>
+              <span className="w-px h-3 bg-slate-800" />
+              <button
+                onClick={onExtendTime}
+                className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
+                title="Add 60 seconds to detonation timeout"
+              >
+                <PlusCircle className="h-3 w-3" />
+                <span>+60s</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Viewport Control Bar */}
       <div className="px-3 py-2 bg-surface/80 border-t border-subtle flex flex-wrap items-center justify-between gap-2 text-xs">
-        {/* Left: Input Trapping & Virtual Keys */}
+        {/* Left: Virtual Key Injectors */}
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-mono text-faint uppercase mr-1 flex items-center gap-1">
             <Keyboard className="h-3 w-3" /> Keys:
           </span>
           <button
             onClick={handleCtrlAltDel}
-            className="px-2 py-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
+            disabled={connectionStatus !== 'connected'}
+            className="px-2 py-1 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
             title="Inject Ctrl+Alt+Del into Guest Desktop"
           >
             Ctrl+Alt+Del
           </button>
           <button
-            onClick={() => sendKeyCombo(0xff1b, 'Escape')}
-            className="px-2 py-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
-            title="Inject Escape key"
-          >
-            Esc
-          </button>
-          <button
-            onClick={() => sendKeyCombo(0x0003, 'KeyC')}
-            className="px-2 py-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
+            onClick={sendCtrlC}
+            disabled={connectionStatus !== 'connected'}
+            className="px-2 py-1 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
             title="Inject Ctrl+C (Interrupt)"
           >
             Ctrl+C
           </button>
           <button
+            onClick={() => sendKeyCombo(0xff1b, 'Escape')}
+            disabled={connectionStatus !== 'connected'}
+            className="px-2 py-1 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
+            title="Inject Escape key"
+          >
+            Esc
+          </button>
+          <button
+            onClick={() => sendKeyCombo(0xff09, 'Tab')}
+            disabled={connectionStatus !== 'connected'}
+            className="px-2 py-1 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
+            title="Inject Tab key"
+          >
+            Tab
+          </button>
+          <button
             onClick={() => sendKeyCombo(0xffeb, 'MetaLeft')}
-            className="px-2 py-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
+            disabled={connectionStatus !== 'connected'}
+            className="px-2 py-1 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors"
             title="Inject Super / Windows key"
           >
             Super
@@ -555,19 +354,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         {/* Right: Viewport Display Controls */}
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => setIsPaused(!isPaused)}
-            className={`p-1.5 rounded border border-subtle transition-colors ${
-              isPaused
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                : 'bg-inset hover:bg-elevated text-slate-400 hover:text-white'
-            }`}
-            title={isPaused ? 'Resume Guest Hypervisor Execution' : 'Freeze / Pause Guest Execution'}
-          >
-            {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            onClick={() => setScaleMode(scaleMode === 'fit' ? 'native' : 'fit')}
+            onClick={toggleScaleMode}
             className="px-2 py-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white font-mono text-[11px] transition-colors flex items-center gap-1"
             title="Toggle Scale to Fit vs Native 1:1 Pixel Aspect"
           >
@@ -577,10 +364,23 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
           <button
             onClick={handleCaptureScreenshot}
-            className="p-1.5 rounded bg-inset hover:bg-elevated border border-subtle text-slate-400 hover:text-white transition-colors"
-            title="Capture Screenshot"
+            disabled={connectionStatus !== 'connected'}
+            className="p-1.5 rounded bg-inset hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none border border-subtle text-slate-400 hover:text-white transition-colors"
+            title="Capture Screenshot from Guest Canvas"
           >
-            <Camera className="h-3.5 w-3.5" />
+            {screenshotSuccess ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <Camera className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            onClick={connectRFB}
+            className="p-1.5 rounded bg-inset hover:bg-elevated border border-subtle text-slate-400 hover:text-white transition-colors"
+            title="Reconnect RFB Stream"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
 
           <button

@@ -103,13 +103,25 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Target Sample Chip */}
-        <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs">
+        <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs font-mono">
           <FileCode className="h-3.5 w-3.5 text-indigo-400" />
-          <span className="font-medium font-mono text-primary">{session.sample.name}</span>
-          <span className="text-[11px] text-faint font-mono">({(session.sample.sizeBytes / 1024).toFixed(1)} KB)</span>
-          <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle font-mono text-muted">
-            ELF64
+          <span className="font-semibold text-primary truncate max-w-[140px]" title={session.sample.name}>
+            {session.sample.name}
           </span>
+          <span className="text-[11px] text-faint">
+            ({(session.sample.sizeBytes / 1024).toFixed(1)} KB)
+          </span>
+          <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle text-cyan-400">
+            {session.sample.architecture || 'ELF64'}
+          </span>
+          {session.sample.sha256 && (
+            <span
+              className="text-[10px] text-faint px-1.5 py-0.5 rounded bg-surface/60 border border-subtle/50"
+              title={`SHA256: ${session.sample.sha256}`}
+            >
+              {session.sample.sha256.slice(0, 8)}...
+            </span>
+          )}
         </div>
       </div>
 

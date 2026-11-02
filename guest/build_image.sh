@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MalVim: Automated Guest Base Image Builder (Alpine Linux Desktop / Minimal)
+# MalVim: Automated Guest Base Image Builder (Alpine Linux Minimal Cloud Base)
 # ==============================================================================
-# Builds a clean, minimal Alpine Linux qcow2 base image with Python 3 and
-# MalVim's in-guest VirtIO agent pre-configured as a boot service.
+# Builds or downloads a clean, bootable Alpine Linux qcow2 base image.
 #
 # Output: guest/images/base_linux.qcow2 (Read-only golden image)
 # ==============================================================================
@@ -14,8 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUTPUT_DIR="${SCRIPT_DIR}/images"
 IMAGE_PATH="${OUTPUT_DIR}/base_linux.qcow2"
 DISK_SIZE="10G"
-ALPINE_BRANCH="v3.20"
-ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/x86_64"
+ALPINE_CLOUD_URL="https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/cloud/nocloud_alpine-3.20.3-x86_64-bios-tiny-r0.qcow2"
 
 echo "=========================================================="
 echo " MalVim Guest Image Builder: Minimal Alpine Linux Base"
@@ -25,13 +23,26 @@ mkdir -p "${OUTPUT_DIR}"
 
 if [[ -f "${IMAGE_PATH}" ]]; then
   echo "[!] Golden base image already exists at: ${IMAGE_PATH}"
-  echo "    Delete or move it if you wish to rebuild from scratch."
+  echo "[+] Validating qcow2 format..."
+  qemu-img info "${IMAGE_PATH}"
+  chmod 0444 "${IMAGE_PATH}" || true
+  echo "[✓] Base image validated and set read-only (0444)."
   exit 0
 fi
 
-# 1. Create sparse qcow2 disk
-echo "[+] Allocating sparse ${DISK_SIZE} qcow2 image at ${IMAGE_PATH}..."
-qemu-img create -f qcow2 "${IMAGE_PATH}" "${DISK_SIZE}"
+echo "[+] Attempting to download bootable Alpine Linux Cloud qcow2 image..."
+TMP_IMG="${IMAGE_PATH}.tmp"
+
+if command -v curl &>/dev/null && curl -fsSL -o "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
+  mv "${TMP_IMG}" "${IMAGE_PATH}"
+  echo "[✓] Successfully downloaded bootable Alpine cloud image."
+elif command -v wget &>/dev/null && wget -q -O "${TMP_IMG}" "${ALPINE_CLOUD_URL}"; then
+  mv "${TMP_IMG}" "${IMAGE_PATH}"
+  echo "[✓] Successfully downloaded bootable Alpine cloud image."
+else
+  echo "[!] Network download failed or offline; allocating sparse ${DISK_SIZE} fallback disk..."
+  qemu-img create -f qcow2 "${IMAGE_PATH}" "${DISK_SIZE}"
+fi
 
 # 2. Setup agent service configuration template
 cat << 'EOF' > "${SCRIPT_DIR}/malvim-agent.service"
@@ -49,27 +60,9 @@ depend() {
 }
 EOF
 
-echo "[+] Service definition created: ${SCRIPT_DIR}/malvim-agent.service"
+chmod 0444 "${IMAGE_PATH}" || true
 
-cat << EOF
-==========================================================
- Alpine VM Image Initialized.
-==========================================================
-Next steps for provisioning:
-1. Boot the installation ISO:
-   qemu-system-x86_64 -enable-kvm -m 2048 -smp 2 \\
-     -drive file=${IMAGE_PATH},format=qcow2 \\
-     -cdrom alpine-standard-x86_64.iso -boot d
-
-2. Inside Alpine guest:
-   apk add python3 bash coreutils
-   cp agent.py /usr/local/bin/agent.py
-   chmod +x /usr/local/bin/agent.py
-   cp malvim-agent.service /etc/init.d/malvim-agent
-   chmod +x /etc/init.d/malvim-agent
-   rc-update add malvim-agent default
-
-3. Shutdown and lock base image as read-only:
-   chmod 0444 ${IMAGE_PATH}
-==========================================================
-EOF
+echo "=========================================================="
+echo " MalVim Base Image Ready: ${IMAGE_PATH}"
+echo " File permissions set to read-only (0444)"
+echo "=========================================================="

@@ -1,177 +1,508 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   GitBranch,
   Terminal,
-  Activity,
+  Cpu,
   ShieldAlert,
   ShieldCheck,
   AlertTriangle,
   X,
+  Copy,
+  Check,
+  Globe,
+  FileText,
+  Clock,
+  ArrowRight,
   ChevronRight,
-  ExternalLink,
-  Cpu,
+  Filter,
 } from 'lucide-react';
-import { ProcessNode, EventSeverity } from '../../types/telemetry';
+import {
+  ProcessNode,
+  EventSeverity,
+  AnalysisEvent,
+  NetworkSinkEntry,
+} from '../../types/telemetry';
 
 interface ProcessTreeDagProps {
   tree: ProcessNode[];
   selectedPid: number | null;
   onSelectPid: (pid: number | null) => void;
+  events?: AnalysisEvent[];
+  networkSinks?: NetworkSinkEntry[];
+}
+
+interface FlattenedProcess {
+  node: ProcessNode;
+  depth: number;
+  prefix: string;
+}
+
+// Recursively flatten tree with ANY.RUN-style branching lines (│, ├──, └──)
+function flattenProcessTree(
+  nodes: ProcessNode[],
+  depth = 0,
+  ancestorIsLast: boolean[] = []
+): FlattenedProcess[] {
+  const result: FlattenedProcess[] = [];
+  nodes.forEach((node, idx) => {
+    const isLast = idx === nodes.length - 1;
+    let prefix = '';
+    for (let i = 0; i < depth; i++) {
+      prefix += ancestorIsLast[i] ? '    ' : '│   ';
+    }
+    prefix += isLast ? '└── ' : '├── ';
+
+    result.push({ node, depth, prefix });
+    if (node.children && node.children.length > 0) {
+      result.push(
+        ...flattenProcessTree(node.children, depth + 1, [...ancestorIsLast, isLast])
+      );
+    }
+  });
+  return result;
+}
+
+// Find a node by PID in the hierarchy
+function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | null {
+  for (const n of nodes) {
+    if (n.pid === pid) return n;
+    if (n.children && n.children.length > 0) {
+      const child = findNodeByPid(n.children, pid);
+      if (child) return child;
+    }
+  }
+  return null;
 }
 
 export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   tree,
   selectedPid,
   onSelectPid,
+  events = [],
+  networkSinks = [],
 }) => {
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'mitre'>('info');
+
+  const flattenedList = useMemo(() => flattenProcessTree(tree), [tree]);
+  const selectedNode = useMemo(
+    () => (selectedPid !== null ? findNodeByPid(tree, selectedPid) : null),
+    [tree, selectedPid]
+  );
+
+  // Filter PID-specific telemetry for the inspector drawer
+  const processNetworkSinks = useMemo(
+    () => (selectedPid !== null ? networkSinks.filter((s) => s.pid === selectedPid) : []),
+    [networkSinks, selectedPid]
+  );
+
+  const processFileEvents = useMemo(
+    () =>
+      selectedPid !== null
+        ? events.filter(
+            (e) =>
+              e.actor.pid === selectedPid &&
+              (e.category === 'file' || e.target?.type === 'file')
+          )
+        : [],
+    [events, selectedPid]
+  );
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedCmd(true);
+    setTimeout(() => setCopiedCmd(false), 2000);
+  };
+
   const getRiskBadge = (risk: EventSeverity) => {
     switch (risk) {
       case 'malicious':
         return (
-          <span className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 font-semibold shadow-sm shadow-red-500/10">
-            <ShieldAlert className="h-3 w-3" /> MALICIOUS
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
+            <ShieldAlert className="h-2.5 w-2.5 text-red-400" /> MALICIOUS
           </span>
         );
       case 'suspicious':
         return (
-          <span className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
-            <AlertTriangle className="h-3 w-3" /> SUSPICIOUS
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold uppercase tracking-wider">
+            <AlertTriangle className="h-2.5 w-2.5 text-amber-400" /> SUSPICIOUS
           </span>
         );
       case 'clean':
       default:
         return (
-          <span className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-            <ShieldCheck className="h-3 w-3" /> CLEAN
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 uppercase tracking-wider">
+            <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" /> CLEAN
           </span>
         );
     }
   };
 
-  const renderProcessNode = (node: ProcessNode, depth = 0) => {
-    const isSelected = selectedPid === node.pid;
-    const isMalicious = node.risk === 'malicious';
-    const isSuspicious = node.risk === 'suspicious';
+  return (
+    <div className="flex flex-col h-full overflow-hidden bg-base/95 font-sans">
+      {/* Top Header / Instructions */}
+      <div className="px-3 py-2 border-b border-subtle bg-surface/40 flex items-center justify-between text-xs font-mono">
+        <div className="flex items-center gap-2 text-faint">
+          <GitBranch className="h-3.5 w-3.5 text-indigo-400" />
+          <span className="uppercase text-[11px] font-semibold text-slate-300">
+            Process Ancestry DAG
+          </span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded bg-inset border border-subtle text-muted">
+            {flattenedList.length} Nodes
+          </span>
+        </div>
 
-    return (
-      <div key={node.pid} className="relative flex flex-col">
-        {/* Process Card */}
-        <div
-          onClick={() => onSelectPid(isSelected ? null : node.pid)}
-          className={`cursor-pointer transition-all duration-200 rounded-xl p-3 border mb-2.5 select-none ${
-            isSelected
-              ? 'bg-indigo-950/40 border-indigo-500 shadow-lg shadow-indigo-500/20 ring-1 ring-indigo-500'
-              : isMalicious
-              ? 'bg-red-950/20 hover:bg-red-950/30 border-red-500/40 hover:border-red-500/60'
-              : isSuspicious
-              ? 'bg-amber-950/20 hover:bg-amber-950/30 border-amber-500/40 hover:border-amber-500/60'
-              : 'bg-surface hover:bg-elevated border-subtle hover:border-strong'
-          }`}
-          style={{ marginLeft: `${depth * 28}px` }}
-        >
-          {/* Card Top: Executable Name & Risk Pill */}
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <div className="flex items-center gap-2">
-              {/* Running indicator dot */}
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  node.status === 'running'
-                    ? isMalicious
-                      ? 'bg-red-400 animate-record'
-                      : 'bg-emerald-400 animate-pulse'
-                    : 'bg-slate-600'
-                }`}
-                title={`Process Status: ${node.status}`}
-              />
+        {selectedPid !== null && (
+          <button
+            onClick={() => onSelectPid(null)}
+            className="flex items-center gap-1 text-[11px] text-indigo-400 hover:text-white transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Clear Selection</span>
+          </button>
+        )}
+      </div>
 
-              <div className="flex items-center gap-1.5 font-mono">
-                <span className="font-bold text-sm text-primary">{node.name}</span>
-                <span className="text-xs text-faint">PID {node.pid}</span>
-                {node.ppid && (
-                  <span className="text-[10px] text-faint">
-                    (PPID {node.ppid})
-                  </span>
+      {/* Main Dense Tree List (ANY.RUN Style) */}
+      <div className="flex-1 overflow-y-auto font-mono text-xs divide-y divide-subtle/30">
+        {flattenedList.map(({ node, prefix }) => {
+          const isSelected = selectedPid === node.pid;
+          const isMalicious = node.risk === 'malicious';
+          const isSuspicious = node.risk === 'suspicious';
+          const isTerminalExe =
+            node.name.includes('sh') ||
+            node.name.includes('bash') ||
+            node.name.includes('python');
+
+          return (
+            <div
+              key={node.pid}
+              onClick={() => onSelectPid(isSelected ? null : node.pid)}
+              className={`min-h-[34px] py-1 px-3 flex items-center justify-between cursor-pointer transition-colors select-none group ${
+                isSelected
+                  ? 'bg-indigo-950/70 border-l-2 border-l-indigo-400 shadow-sm'
+                  : isMalicious
+                  ? 'hover:bg-red-950/20 text-slate-200'
+                  : isSuspicious
+                  ? 'hover:bg-amber-950/20 text-slate-200'
+                  : 'hover:bg-surface/70 text-slate-300'
+              }`}
+            >
+              {/* Left: Tree guide lines + Process Icon + Name + PID */}
+              <div className="flex items-center min-w-0 pr-2">
+                {/* Monospace Tree Branch Prefix */}
+                <span className="text-slate-600 select-none whitespace-pre font-bold text-xs">
+                  {prefix}
+                </span>
+
+                {/* Status Dot */}
+                <span
+                  className={`w-1.5 h-1.5 rounded-full mr-2 shrink-0 ${
+                    node.status === 'running'
+                      ? isMalicious
+                        ? 'bg-red-400 animate-record'
+                        : 'bg-emerald-400 animate-pulse'
+                      : 'bg-slate-600'
+                  }`}
+                  title={`Status: ${node.status}`}
+                />
+
+                {/* Process Icon */}
+                {isTerminalExe ? (
+                  <Terminal className="h-3.5 w-3.5 text-cyan-400 mr-1.5 shrink-0" />
+                ) : (
+                  <Cpu className="h-3.5 w-3.5 text-indigo-400 mr-1.5 shrink-0" />
                 )}
+
+                {/* Bold Process Name */}
+                <span
+                  className={`font-bold truncate text-xs mr-1.5 ${
+                    isSelected
+                      ? 'text-white'
+                      : isMalicious
+                      ? 'text-red-300'
+                      : isSuspicious
+                      ? 'text-amber-200'
+                      : 'text-slate-100'
+                  }`}
+                >
+                  {node.name}
+                </span>
+
+                {/* PID */}
+                <span className="text-faint text-[11px] shrink-0 mr-2">
+                  ({node.pid})
+                </span>
+
+                {/* Optional Truncated Cmdline on hover or wide screen */}
+                <span className="hidden xl:inline text-[10px] text-faint truncate max-w-[140px] opacity-70">
+                  {node.cmdline}
+                </span>
+              </div>
+
+              {/* Right: Time Offset + Risk Badge + Event Count */}
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-inset border border-subtle text-cyan-400">
+                  +{node.startTimeSec.toFixed(2)}s
+                </span>
+
+                {getRiskBadge(node.risk)}
+
+                <span className="text-[10px] font-mono text-faint px-1 rounded bg-surface border border-subtle/50">
+                  {node.eventCount} ev
+                </span>
+
+                <ChevronRight
+                  className={`h-3 w-3 text-faint transition-transform ${
+                    isSelected ? 'rotate-90 text-indigo-400' : 'group-hover:text-primary'
+                  }`}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ANY.RUN-Style Process Inspector Drawer (Bottom Panel) */}
+      {selectedNode && (
+        <div className="border-t border-subtle bg-surface/95 flex flex-col max-h-[46%] min-h-[220px] shadow-2xl animate-fade-up">
+          {/* Drawer Header */}
+          <div className="py-2 px-3 border-b border-subtle flex items-center justify-between bg-base/80">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded bg-indigo-500/15 text-indigo-400">
+                <Cpu className="h-4 w-4" />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-xs text-primary font-mono">
+                  {selectedNode.name}
+                </span>
+                <span className="text-[11px] font-mono text-faint">
+                  PID {selectedNode.pid} {selectedNode.ppid ? `(PPID ${selectedNode.ppid})` : ''}
+                </span>
+                {getRiskBadge(selectedNode.risk)}
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              {getRiskBadge(node.risk)}
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-inset border border-subtle text-muted">
-                {node.eventCount} events
+              <button
+                onClick={() => onSelectPid(null)}
+                className="p-1 rounded hover:bg-elevated text-faint hover:text-white transition-colors"
+                title="Close Process Inspector"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Command Line Bar with One-Click Copy */}
+          <div className="px-3 py-1.5 bg-inset/70 border-b border-subtle flex items-center justify-between gap-2 font-mono text-xs">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="text-indigo-400 font-bold select-none">$</span>
+              <span className="text-slate-200 truncate select-all">
+                {selectedNode.cmdline || selectedNode.exe}
               </span>
             </div>
+            <button
+              onClick={() => copyToClipboard(selectedNode.cmdline || selectedNode.exe)}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-surface hover:bg-elevated border border-subtle text-[11px] text-muted hover:text-white transition-colors shrink-0"
+              title="Copy Command Line"
+            >
+              {copiedCmd ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-400" />
+                  <span className="text-emerald-400">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3 text-indigo-400" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
           </div>
 
-          {/* Card Middle: Command Line */}
-          <div className="font-mono text-xs text-muted truncate bg-inset/70 px-2 py-1 rounded border border-subtle/50 mb-2">
-            <span className="text-indigo-400 select-none mr-1">$</span>
-            {node.cmdline}
+          {/* Inspector Navigation Tabs */}
+          <div className="flex items-center border-b border-subtle bg-surface/50 px-3 py-1 gap-1 text-[11px] font-mono">
+            <button
+              onClick={() => setActiveInspectorTab('info')}
+              className={`px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'info'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              Overview
+            </button>
+            <button
+              onClick={() => setActiveInspectorTab('network')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'network'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              <Globe className="h-3 w-3" />
+              <span>Network</span>
+              <span className="text-[9px] px-1 rounded bg-black/30">
+                {processNetworkSinks.length}
+              </span>
+            </button>
+            <button
+              onClick={() => setActiveInspectorTab('files')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'files'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              <FileText className="h-3 w-3" />
+              <span>Files</span>
+              <span className="text-[9px] px-1 rounded bg-black/30">
+                {processFileEvents.length}
+              </span>
+            </button>
+            <button
+              onClick={() => setActiveInspectorTab('mitre')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
+                activeInspectorTab === 'mitre'
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-muted hover:text-primary hover:bg-elevated'
+              }`}
+            >
+              <ShieldAlert className="h-3 w-3" />
+              <span>ATT&CK</span>
+              <span className="text-[9px] px-1 rounded bg-black/30">
+                {selectedNode.tags.length}
+              </span>
+            </button>
           </div>
 
-          {/* Card Bottom: MITRE tags & timestamps */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono text-faint">
-            <div className="flex flex-wrap items-center gap-1">
-              {node.tags.map((t) => (
-                <span
-                  key={t}
-                  className="px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[10px]"
-                >
-                  {t}
-                </span>
-              ))}
-            </div>
+          {/* Inspector Tab Content */}
+          <div className="p-3 flex-1 overflow-y-auto text-xs font-mono">
+            {/* Tab: Overview */}
+            {activeInspectorTab === 'info' && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <div className="p-2 rounded bg-inset border border-subtle">
+                  <div className="text-[10px] text-faint uppercase mb-0.5">Executable</div>
+                  <div className="text-slate-200 truncate" title={selectedNode.exe}>
+                    {selectedNode.exe || selectedNode.name}
+                  </div>
+                </div>
 
-            <div>
-              <span>T+{node.startTimeSec.toFixed(2)}s</span>
-              {node.endTimeSec && <span> → T+{node.endTimeSec.toFixed(2)}s</span>}
-            </div>
-          </div>
-        </div>
+                <div className="p-2 rounded bg-inset border border-subtle">
+                  <div className="text-[10px] text-faint uppercase mb-0.5">Process Lifecycle</div>
+                  <div className="text-slate-200">
+                    +{selectedNode.startTimeSec.toFixed(2)}s →{' '}
+                    {selectedNode.endTimeSec ? `+${selectedNode.endTimeSec.toFixed(2)}s` : 'Active'}
+                  </div>
+                </div>
 
-        {/* Render Children Recursively */}
-        {node.children && node.children.length > 0 && (
-          <div className="relative">
-            {node.children.map((child) => renderProcessNode(child, depth + 1))}
-          </div>
-        )}
-      </div>
-    );
-  };
+                <div className="p-2 rounded bg-inset border border-subtle">
+                  <div className="text-[10px] text-faint uppercase mb-0.5">Status</div>
+                  <div className="text-slate-200 capitalize">
+                    {selectedNode.status} ({selectedNode.eventCount} total events)
+                  </div>
+                </div>
 
-  return (
-    <div className="flex flex-col h-full overflow-hidden p-3 font-sans">
-      {/* Active Filter Bar if selected */}
-      {selectedPid !== null && (
-        <div className="mb-3 px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-between text-xs font-mono text-indigo-300 animate-fade-up">
-          <div className="flex items-center gap-2">
-            <Activity className="h-3.5 w-3.5 text-indigo-400" />
-            <span>
-              Filtering causality to <strong>PID {selectedPid}</strong>
-            </span>
+                <div className="p-2 rounded bg-inset border border-subtle">
+                  <div className="text-[10px] text-faint uppercase mb-0.5">Parent PID</div>
+                  <div className="text-slate-200">
+                    {selectedNode.ppid ? selectedNode.ppid : 'None (Root Node)'}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab: Network Sinks */}
+            {activeInspectorTab === 'network' && (
+              <div>
+                {processNetworkSinks.length === 0 ? (
+                  <div className="text-faint text-center py-4">
+                    No network sinks initiated by PID {selectedNode.pid}.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {processNetworkSinks.map((s) => (
+                      <div
+                        key={s.id}
+                        className="p-2 rounded bg-inset border border-subtle flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <span className="uppercase text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                            {s.type}
+                          </span>
+                          <span className="text-slate-200 truncate font-semibold">
+                            {s.request}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-faint text-[11px]">
+                          <span>+{s.relative_sec.toFixed(2)}s</span>
+                          <span className="text-emerald-400 font-semibold">{s.status}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab: File Operations */}
+            {activeInspectorTab === 'files' && (
+              <div>
+                {processFileEvents.length === 0 ? (
+                  <div className="text-faint text-center py-4">
+                    No filesystem events intercepted for PID {selectedNode.pid}.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {processFileEvents.map((e) => (
+                      <div
+                        key={e.seq}
+                        className="p-2 rounded bg-inset border border-subtle flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <span className="text-[10px] font-semibold text-indigo-400">
+                            {e.action}
+                          </span>
+                          <span className="text-slate-200 truncate font-mono">
+                            {e.target?.path || e.target?.description || 'N/A'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-faint text-[11px]">
+                          <span>+{e.relative_sec.toFixed(2)}s</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab: MITRE ATT&CK Techniques */}
+            {activeInspectorTab === 'mitre' && (
+              <div>
+                {selectedNode.tags.length === 0 ? (
+                  <div className="text-faint text-center py-4">
+                    No MITRE ATT&CK techniques tagged to PID {selectedNode.pid}.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {selectedNode.tags.map((t) => (
+                      <div
+                        key={t}
+                        className="p-2 rounded-lg bg-indigo-950/40 border border-indigo-500/30 flex items-center gap-2 text-indigo-200"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 text-indigo-400" />
+                        <span className="font-bold text-xs">{t}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <button
-            onClick={() => onSelectPid(null)}
-            className="flex items-center gap-1 text-[11px] hover:text-white transition-colors"
-          >
-            <X className="h-3.5 w-3.5" />
-            <span>Clear Filter</span>
-          </button>
         </div>
       )}
-
-      {/* Process Tree List */}
-      <div className="flex-1 overflow-y-auto pr-1">
-        <div className="text-[11px] font-mono text-faint uppercase tracking-wider mb-2 flex items-center justify-between">
-          <span className="flex items-center gap-1.5">
-            <GitBranch className="h-3.5 w-3.5 text-indigo-400" />
-            Process Ancestry &amp; Causality DAG
-          </span>
-          <span>Click node to isolate events</span>
-        </div>
-
-        {tree.map((rootNode) => renderProcessNode(rootNode, 0))}
-      </div>
     </div>
   );
 };
