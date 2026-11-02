@@ -1,0 +1,37 @@
+# Environments & tooling
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Frontend
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Virtualization & disk images
+*.qcow2
+*.img
+*.iso
+*.vmdk
+*.raw
+
+# Network & PCAPs
+*.pcap
+*.pcapng
+*.log
+
+# Databases & local state
+*.db
+*.db-shm
+*.db-wal
+.env
+
+# Reference repositories (study only, never committed)
+refs
+refs/
