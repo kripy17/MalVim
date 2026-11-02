@@ -1,0 +1,276 @@
+import React, { useState } from 'react';
+import {
+  ShieldAlert,
+  Clock,
+  PlusCircle,
+  Camera,
+  PowerOff,
+  RotateCcw,
+  Cpu,
+  WifiOff,
+  Palette,
+  Terminal,
+  FileCode,
+  Radio,
+  CheckCircle2,
+} from 'lucide-react';
+import { SessionInfo } from '../../types/telemetry';
+
+interface TopBarProps {
+  session: SessionInfo;
+  onExtendTime: () => void;
+  onTerminate: () => void;
+  onScreenshot: () => void;
+  onRestart: () => void;
+  connectionMode: 'demo' | 'live_ws';
+  onToggleConnectionMode: (mode: 'demo' | 'live_ws') => void;
+  wsConnected: boolean;
+  activeTheme: string;
+  onSelectTheme: (theme: string, palette?: string) => void;
+}
+
+const THEME_OPTIONS = [
+  { id: 'dark-obsidian', name: 'Cyber Obsidian (Default)', theme: 'dark', palette: '' },
+  { id: 'matrix', name: 'Phosphor Matrix (CRT Green)', theme: 'matrix', palette: '' },
+  { id: 'cyberpunk', name: 'Cyberpunk Neon (Violet/Rose)', theme: 'cyberpunk', palette: '' },
+  { id: 'mission', name: 'Mission Control (Aerospace)', theme: 'mission', palette: '' },
+  { id: 'nordic', name: 'Nordic Polar (Frost)', theme: 'nordic', palette: '' },
+  { id: 'slate', name: 'Tactical Slate', theme: 'dark', palette: 'slate' },
+  { id: 'ocean', name: 'Deep Ocean Blue', theme: 'dark', palette: 'ocean' },
+  { id: 'emerald', name: 'Emerald Terminal', theme: 'dark', palette: 'emerald' },
+  { id: 'rose', name: 'Laser Rose', theme: 'dark', palette: 'rose' },
+];
+
+export const TopBar: React.FC<TopBarProps> = ({
+  session,
+  onExtendTime,
+  onTerminate,
+  onScreenshot,
+  onRestart,
+  connectionMode,
+  onToggleConnectionMode,
+  wsConnected,
+  activeTheme,
+  onSelectTheme,
+}) => {
+  const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
+
+  // Format time mm:ss
+  const minutes = Math.floor(session.timeRemainingSec / 60);
+  const seconds = session.timeRemainingSec % 60;
+  const timeFormatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+
+  const isLowTime = session.timeRemainingSec <= 30;
+  const isCriticalTime = session.timeRemainingSec <= 10;
+
+  return (
+    <header className="topbar px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 select-none">
+      {/* Brand & Session ID */}
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-cyan-500 p-0.5 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+            <div className="h-full w-full bg-surface rounded-[10px] flex items-center justify-center">
+              <ShieldAlert className="h-5 w-5 text-indigo-400" />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold tracking-tight text-base bg-gradient-to-r from-slate-100 via-indigo-200 to-cyan-300 bg-clip-text text-transparent">
+                MALVIM
+              </span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                v0.1
+              </span>
+            </div>
+            <div className="text-[10px] font-mono text-faint flex items-center gap-2">
+              <span>{session.id}</span>
+              <span className="inline-block w-1 h-1 rounded-full bg-slate-600" />
+              <span className="flex items-center gap-1 text-cyan-400">
+                <WifiOff className="h-2.5 w-2.5" /> AIR-GAP
+              </span>
+              <span className="inline-block w-1 h-1 rounded-full bg-slate-600" />
+              <span className="flex items-center gap-1 text-emerald-400">
+                <Cpu className="h-2.5 w-2.5" /> KVM /dev/kvm
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Target Sample Chip */}
+        <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs">
+          <FileCode className="h-3.5 w-3.5 text-indigo-400" />
+          <span className="font-medium font-mono text-primary">{session.sample.name}</span>
+          <span className="text-[11px] text-faint font-mono">({(session.sample.sizeBytes / 1024).toFixed(1)} KB)</span>
+          <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle font-mono text-muted">
+            ELF64
+          </span>
+        </div>
+      </div>
+
+      {/* Middle: Session Status & Countdown Timer */}
+      <div className="flex items-center gap-3">
+        {/* State Pill */}
+        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-mono">
+          <span className={`w-2 h-2 rounded-full ${
+            session.status === 'interacting' || session.status === 'running'
+              ? 'bg-emerald-400 animate-record'
+              : session.status === 'terminating'
+              ? 'bg-red-500 animate-pulse'
+              : 'bg-amber-400'
+          }`} />
+          <span className="capitalize text-slate-300 font-medium">
+            {session.status === 'interacting' ? 'Active Detonation' : session.status}
+          </span>
+        </div>
+
+        {/* Countdown Clock Display */}
+        <div className={`flex items-center gap-2 px-3.5 py-1 rounded-xl border transition-all duration-300 ${
+          isCriticalTime
+            ? 'bg-red-950/40 border-red-500/50 text-red-400 shadow-lg shadow-red-500/20 animate-pulse'
+            : isLowTime
+            ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
+            : 'bg-surface border-subtle text-primary'
+        }`}>
+          <Clock className={`h-4 w-4 ${isLowTime ? 'text-amber-400' : 'text-cyan-400'}`} />
+          <span className="font-mono text-base font-bold tracking-wider">{timeFormatted}</span>
+        </div>
+
+        {/* Quick +60s Button */}
+        <button
+          onClick={onExtendTime}
+          className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-mono text-xs font-semibold shadow-md shadow-indigo-600/25 transition-colors border border-indigo-400/30"
+          title="Extend analysis session countdown by 60 seconds"
+        >
+          <PlusCircle className="h-3.5 w-3.5" />
+          <span>+60s</span>
+        </button>
+      </div>
+
+      {/* Right: Controls & Global Actions */}
+      <div className="flex items-center gap-2">
+        {/* Screenshot Button */}
+        <button
+          onClick={onScreenshot}
+          className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+          title="Take Desktop Canvas Screenshot"
+        >
+          <Camera className="h-4 w-4" />
+        </button>
+
+        {/* Restart Demo Scenario */}
+        <button
+          onClick={onRestart}
+          className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+          title="Reset Simulation Scenario to T+0.0s"
+        >
+          <RotateCcw className="h-4 w-4" />
+        </button>
+
+        {/* Connection Mode Toggle */}
+        <div className="flex items-center rounded-lg bg-inset p-0.5 border border-subtle text-xs font-mono">
+          <button
+            onClick={() => onToggleConnectionMode('demo')}
+            className={`px-2 py-1 rounded-md transition-colors ${
+              connectionMode === 'demo'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-muted hover:text-primary'
+            }`}
+          >
+            Demo Stream
+          </button>
+          <button
+            onClick={() => onToggleConnectionMode('live_ws')}
+            className={`px-2 py-1 rounded-md flex items-center gap-1 transition-colors ${
+              connectionMode === 'live_ws'
+                ? 'bg-cyan-600 text-white shadow-sm'
+                : 'text-muted hover:text-primary'
+            }`}
+          >
+            <Radio className="h-3 w-3" />
+            <span>Live WS</span>
+            {wsConnected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />}
+          </button>
+        </div>
+
+        {/* Theme Palette Switcher */}
+        <div className="relative">
+          <button
+            onClick={() => setShowThemeMenu(!showThemeMenu)}
+            className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+            title="Switch Forensic Theme & Visual Palette"
+          >
+            <Palette className="h-4 w-4" />
+          </button>
+
+          {showThemeMenu && (
+            <div className="absolute right-0 mt-2 w-56 rounded-xl bg-overlay border border-strong shadow-2xl p-1.5 z-50 animate-palette-in">
+              <div className="px-2.5 py-1 text-[11px] font-mono text-faint uppercase tracking-wider">
+                Theme Lab Palettes
+              </div>
+              {THEME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => {
+                    onSelectTheme(opt.theme, opt.palette);
+                    setShowThemeMenu(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono text-left transition-colors ${
+                    activeTheme === opt.id
+                      ? 'bg-indigo-500/20 text-indigo-300 font-semibold'
+                      : 'text-muted hover:text-primary hover:bg-elevated'
+                  }`}
+                >
+                  <span>{opt.name}</span>
+                  {activeTheme === opt.id && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Terminate Session Button */}
+        <button
+          onClick={() => setShowConfirmTerminate(true)}
+          className="press flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 active:bg-red-500/30 text-red-400 border border-red-500/30 text-xs font-mono font-medium transition-colors"
+          title="Instantly terminate VM & discard COW overlay"
+        >
+          <PowerOff className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Terminate</span>
+        </button>
+      </div>
+
+      {/* Confirmation Modal for Terminate */}
+      {showConfirmTerminate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="panel max-w-md w-full p-6 animate-palette-in border-red-500/40">
+            <div className="flex items-center gap-3 text-red-400 mb-3">
+              <PowerOff className="h-6 w-6" />
+              <h3 className="text-base font-bold">Terminate Analysis Session?</h3>
+            </div>
+            <p className="text-xs text-muted mb-4 leading-relaxed font-sans">
+              This action will issue an immediate <code className="text-red-300 font-mono">SIGKILL</code> to the QEMU/KVM hypervisor, flush PCAP captures, and permanently discard the ephemeral <code className="text-red-300 font-mono">overlay.qcow2</code> copy-on-write snapshot.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowConfirmTerminate(false)}
+                className="px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-xs font-mono text-muted hover:text-primary"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setShowConfirmTerminate(false);
+                  onTerminate();
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 active:bg-red-700 text-white text-xs font-mono font-bold shadow-md shadow-red-600/30"
+              >
+                Confirm Teardown
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+};

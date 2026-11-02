@@ -1,0 +1,118 @@
+export type SessionStatus =
+  | 'queued'
+  | 'initializing'
+  | 'running'
+  | 'interacting'
+  | 'extending'
+  | 'terminating'
+  | 'completed';
+
+export type EventCategory = 'process' | 'network' | 'file' | 'security' | 'syscall';
+
+export type EventSeverity = 'clean' | 'info' | 'suspicious' | 'malicious';
+
+export interface TargetSample {
+  name: string;
+  sizeBytes: number;
+  sha256: string;
+  md5: string;
+  mimeType: string;
+  architecture: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  sample: TargetSample;
+  status: SessionStatus;
+  durationSec: number;
+  timeRemainingSec: number;
+  isAirGapped: boolean;
+  kvmAccelerated: boolean;
+  vncUrl: string;
+  eventsWsUrl: string;
+  startedAt: string;
+}
+
+export interface ActorInfo {
+  pid: number;
+  ppid?: number;
+  exe: string;
+  cmdline: string;
+}
+
+export interface EventTarget {
+  type: 'file' | 'socket' | 'dns' | 'process' | 'signature';
+  path?: string;
+  addr?: string;
+  port?: number;
+  protocol?: string;
+  domain?: string;
+  query_type?: string;
+  rule?: string;
+  description?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface AnalysisEvent {
+  seq: number;
+  timestamp_ns: number;
+  timestamp_iso: string;
+  relative_sec: number;
+  category: EventCategory;
+  action: string;
+  actor: ActorInfo;
+  target?: EventTarget;
+  tags: string[];
+  severity: EventSeverity;
+  source: 'traced' | 'virtio_serial' | 'fake_dns' | 'fake_http' | 'static_yara' | 'syscall_parser';
+}
+
+export interface ProcessNode {
+  pid: number;
+  ppid: number | null;
+  name: string;
+  exe: string;
+  cmdline: string;
+  startTimeSec: number;
+  endTimeSec: number | null;
+  status: 'running' | 'exited' | 'killed';
+  risk: EventSeverity;
+  tags: string[];
+  eventCount: number;
+  children: ProcessNode[];
+}
+
+export interface NetworkSinkEntry {
+  id: string;
+  timestamp: string;
+  relative_sec: number;
+  type: 'dns' | 'http' | 'https' | 'raw_tcp';
+  request: string;
+  response: string;
+  pid: number;
+  bytes: number;
+  status: 'intercepted' | 'sinked' | 'blocked';
+}
+
+export interface MitreTechnique {
+  id: string;
+  name: string;
+  tactic: string;
+  confidence: number;
+  count: number;
+}
+
+export interface VerdictSummary {
+  verdict: 'CLEAN' | 'SUSPICIOUS' | 'MALICIOUS';
+  confidence: number;
+  score: number;
+  detectedSignatures: string[];
+  mitreTechniques: MitreTechnique[];
+  extractedConfigs?: {
+    family: string;
+    c2Servers: string[];
+    mutex?: string;
+    encryptionKey?: string;
+    installPath?: string;
+  };
+}

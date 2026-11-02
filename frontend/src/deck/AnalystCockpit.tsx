@@ -1,0 +1,101 @@
+import React, { useState, useEffect } from 'react';
+import { TopBar } from './topbar/TopBar';
+import { VncDeck } from './left/VncDeck';
+import { CausalityDeck } from './right/CausalityDeck';
+import { useTelemetryFeed } from './services/useTelemetryFeed';
+import { AlertCircle, CheckCircle } from 'lucide-react';
+
+export const AnalystCockpit: React.FC = () => {
+  const {
+    session,
+    events,
+    filteredEvents,
+    networkSinks,
+    processTree,
+    selectedPid,
+    setSelectedPid,
+    selectedCategory,
+    setSelectedCategory,
+    searchQuery,
+    setSearchQuery,
+    connectionMode,
+    setConnectionMode,
+    wsConnected,
+    verdict,
+    showNotification,
+    extendTime,
+    terminateSession,
+    restartScenario,
+  } = useTelemetryFeed();
+
+  const [activeTheme, setActiveTheme] = useState('dark-obsidian');
+
+  // Handle Theme switching
+  const handleSelectTheme = (theme: string, palette?: string) => {
+    document.documentElement.setAttribute('data-theme', theme);
+    if (palette) {
+      document.documentElement.setAttribute('data-palette', palette);
+      localStorage.setItem('malvim-palette', palette);
+    } else {
+      document.documentElement.removeAttribute('data-palette');
+      localStorage.removeItem('malvim-palette');
+    }
+    localStorage.setItem('malvim-theme', theme);
+    setActiveTheme(palette ? palette : theme);
+  };
+
+  return (
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-base text-primary font-sans select-none">
+      {/* Top Navigation Chrome */}
+      <TopBar
+        session={session}
+        onExtendTime={extendTime}
+        onTerminate={terminateSession}
+        onScreenshot={() => {}}
+        onRestart={restartScenario}
+        connectionMode={connectionMode}
+        onToggleConnectionMode={setConnectionMode}
+        wsConnected={wsConnected}
+        activeTheme={activeTheme}
+        onSelectTheme={handleSelectTheme}
+      />
+
+      {/* Main Dual-Deck Operational Cockpit */}
+      <main className="flex-1 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0 overflow-hidden">
+        {/* Left Deck: In-Browser Interactive Desktop Viewport */}
+        <div className="lg:col-span-7 h-full min-h-0 flex flex-col">
+          <VncDeck
+            vncUrl={session.vncUrl}
+            isAirGapped={session.isAirGapped}
+            timeRemainingSec={session.timeRemainingSec}
+            onExtendTime={extendTime}
+          />
+        </div>
+
+        {/* Right Deck: Live Causality DAG & Behavioral Telemetry Stream */}
+        <div className="lg:col-span-5 h-full min-h-0 flex flex-col">
+          <CausalityDeck
+            tree={processTree}
+            events={filteredEvents}
+            networkSinks={networkSinks}
+            verdict={verdict}
+            selectedPid={selectedPid}
+            onSelectPid={setSelectedPid}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+          />
+        </div>
+      </main>
+
+      {/* Floating Status Notification Toast */}
+      {showNotification && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-overlay border border-strong text-xs font-mono text-primary shadow-2xl animate-outpost-toast-in">
+          <CheckCircle className="h-4 w-4 text-cyan-400" />
+          <span>{showNotification}</span>
+        </div>
+      )}
+    </div>
+  );
+};

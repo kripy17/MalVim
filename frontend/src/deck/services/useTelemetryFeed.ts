@@ -1,0 +1,262 @@
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  AnalysisEvent,
+  NetworkSinkEntry,
+  ProcessNode,
+  SessionInfo,
+  VerdictSummary,
+  EventCategory,
+} from '../../types/telemetry';
+import {
+  RAW_MOCK_EVENTS,
+  RAW_NETWORK_SINKS,
+  INITIAL_VERDICT,
+  FINAL_VERDICT,
+  buildProcessTree,
+} from './mockFeed';
+
+const INITIAL_SESSION: SessionInfo = {
+  id: 'sess_8f91a2bc',
+  sample: {
+    name: 'sample.elf',
+    sizeBytes: 142848,
+    sha256: '7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069',
+    md5: 'e2fc714c4727ee9395f324cd2e7f331f',
+    mimeType: 'application/x-pie-executable',
+    architecture: 'x86_64 Linux LSB',
+  },
+  status: 'interacting',
+  durationSec: 120,
+  timeRemainingSec: 120,
+  isAirGapped: true,
+  kvmAccelerated: true,
+  vncUrl: 'ws://127.0.0.1:6080',
+  eventsWsUrl: 'ws://127.0.0.1:8000/ws/events',
+  startedAt: new Date().toISOString(),
+};
+
+export function useTelemetryFeed() {
+  const [session, setSession] = useState<SessionInfo>(INITIAL_SESSION);
+  const [events, setEvents] = useState<AnalysisEvent[]>([]);
+  const [networkSinks, setNetworkSinks] = useState<NetworkSinkEntry[]>([]);
+  const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<EventCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLiveStreaming, setIsLiveStreaming] = useState(true);
+  const [connectionMode, setConnectionMode] = useState<'demo' | 'live_ws'>('demo');
+  const [wsConnected, setWsConnected] = useState(false);
+  const [showNotification, setShowNotification] = useState<string | null>(null);
+
+  const timerRef = useRef<number | null>(null);
+  const eventIndexRef = useRef(0);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  // Trigger transient toast/pill notification
+  const triggerNotification = useCallback((msg: string) => {
+    setShowNotification(msg);
+    setTimeout(() => {
+      setShowNotification((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }, []);
+
+  // Countdown timer effect
+  useEffect(() => {
+    if (session.status !== 'interacting' && session.status !== 'running') {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setSession((prev) => {
+        if (prev.timeRemainingSec <= 1) {
+          triggerNotification('Analysis countdown expired. Session terminating.');
+          return { ...prev, timeRemainingSec: 0, status: 'terminating' };
+        }
+        return { ...prev, timeRemainingSec: prev.timeRemainingSec - 1 };
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [session.status, triggerNotification]);
+
+  // Demo event streaming simulator
+  useEffect(() => {
+    if (connectionMode !== 'demo' || !isLiveStreaming) return;
+
+    // Reset initial events if empty
+    if (events.length === 0 && eventIndexRef.current === 0) {
+      setEvents(RAW_MOCK_EVENTS.slice(0, 3));
+      eventIndexRef.current = 3;
+    }
+
+    const streamInterval = window.setInterval(() => {
+      if (eventIndexRef.current < RAW_MOCK_EVENTS.length) {
+        const nextEvent = RAW_MOCK_EVENTS[eventIndexRef.current];
+        eventIndexRef.current += 1;
+        setEvents((prev) => [...prev, nextEvent]);
+
+        // Synchronize network sinks if relevant
+        const matchingSinks = RAW_NETWORK_SINKS.filter(
+          (s) => s.relative_sec <= nextEvent.relative_sec
+        );
+        setNetworkSinks(matchingSinks);
+      }
+    }, 1800);
+
+    return () => clearInterval(streamInterval);
+  }, [connectionMode, isLiveStreaming, events.length]);
+
+  // Real WebSocket connection handler
+  useEffect(() => {
+    if (connectionMode !== 'live_ws') {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      setWsConnected(false);
+      return;
+    }
+
+    try {
+      const ws = new WebSocket(session.eventsWsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setWsConnected(true);
+        triggerNotification('Connected to Live MalVim Telemetry Gateway');
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'analysis_event') {
+            setEvents((prev) => [...prev, data.event]);
+          } else if (data.type === 'session_state') {
+            setSession((prev) => ({ ...prev, ...data.session }));
+          }
+        } catch (e) {
+          console.error('Failed to parse WebSocket event:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+        triggerNotification('Live WebSocket disconnected. Falling back to Demo mode.');
+        setConnectionMode('demo');
+      };
+
+      ws.onerror = () => {
+        setWsConnected(false);
+      };
+
+      return () => {
+        ws.close();
+      };
+    } catch {
+      setWsConnected(false);
+    }
+  }, [connectionMode, session.eventsWsUrl, triggerNotification]);
+
+  // Extend countdown by 60 seconds
+  const extendTime = useCallback(() => {
+    setSession((prev) => {
+      const nextRemaining = prev.timeRemainingSec + 60;
+      const nextDuration = prev.durationSec + 60;
+      triggerNotification('+60s added to analysis session');
+      return {
+        ...prev,
+        timeRemainingSec: nextRemaining,
+        durationSec: nextDuration,
+        status: prev.status === 'terminating' ? 'interacting' : prev.status,
+      };
+    });
+  }, [triggerNotification]);
+
+  // Terminate session
+  const terminateSession = useCallback(() => {
+    setSession((prev) => ({
+      ...prev,
+      status: 'terminating',
+      timeRemainingSec: 0,
+    }));
+    triggerNotification('Session terminated. Unlinking COW overlay.');
+    setTimeout(() => {
+      setSession((prev) => ({ ...prev, status: 'completed' }));
+    }, 1500);
+  }, [triggerNotification]);
+
+  // Reset or restart simulation
+  const restartScenario = useCallback(() => {
+    eventIndexRef.current = 0;
+    setEvents([]);
+    setNetworkSinks([]);
+    setSelectedPid(null);
+    setSession((prev) => ({
+      ...prev,
+      status: 'interacting',
+      timeRemainingSec: 120,
+      durationSec: 120,
+    }));
+    triggerNotification('Simulation reset to T+0.0s');
+  }, [triggerNotification]);
+
+  // Computed process tree
+  const processTree = useMemo<ProcessNode[]>(() => {
+    return buildProcessTree(events);
+  }, [events]);
+
+  // Filtered event list
+  const filteredEvents = useMemo(() => {
+    return events.filter((ev) => {
+      if (selectedPid !== null && ev.actor.pid !== selectedPid) {
+        return false;
+      }
+      if (selectedCategory !== 'all' && ev.category !== selectedCategory) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchesAction = ev.action.toLowerCase().includes(q);
+        const matchesExe = ev.actor.exe.toLowerCase().includes(q);
+        const matchesCmd = ev.actor.cmdline.toLowerCase().includes(q);
+        const matchesTarget =
+          (ev.target?.path && ev.target.path.toLowerCase().includes(q)) ||
+          (ev.target?.domain && ev.target.domain.toLowerCase().includes(q)) ||
+          (ev.target?.addr && ev.target.addr.includes(q)) ||
+          (ev.target?.rule && ev.target.rule.toLowerCase().includes(q));
+        const matchesTag = ev.tags.some((t) => t.toLowerCase().includes(q));
+        return matchesAction || matchesExe || matchesCmd || matchesTarget || matchesTag;
+      }
+      return true;
+    });
+  }, [events, selectedPid, selectedCategory, searchQuery]);
+
+  // Verdict calculation
+  const verdict = useMemo<VerdictSummary>(() => {
+    if (events.length < 5) return INITIAL_VERDICT;
+    return FINAL_VERDICT;
+  }, [events.length]);
+
+  return {
+    session,
+    events,
+    filteredEvents,
+    networkSinks,
+    processTree,
+    selectedPid,
+    setSelectedPid,
+    selectedCategory,
+    setSelectedCategory,
+    searchQuery,
+    setSearchQuery,
+    isLiveStreaming,
+    setIsLiveStreaming,
+    connectionMode,
+    setConnectionMode,
+    wsConnected,
+    verdict,
+    showNotification,
+    extendTime,
+    terminateSession,
+    restartScenario,
+  };
+}
