@@ -110,6 +110,9 @@ class HypervisorSession:
         self.static_result: StaticAnalysisResult | None = None
         self.sample_name: str | None = None
         self.sample_bytes: bytes | None = None
+        self.target_url: str | None = None
+        self.client_mode: str | None = None
+        self.phishing_result: Any | None = None
         self.process_strings: dict[int, list[str]] = {}
         self.dropped_artifacts: dict[str, DroppedArtifact] = {}
         self._virtio_reader: VirtioReader | None = None
@@ -435,6 +438,20 @@ class HypervisorSession:
                     except Exception:
                         pass
 
+                # In-Flight Landing Page & Header Scanner for URL Detonation
+                if "landing.html" in path and content_b64:
+                    try:
+                        raw = base64.b64decode(content_b64)
+                        self.scan_web_landing(raw)
+                    except Exception as err:
+                        logger.debug("Failed scanning landing page: %s", err)
+                elif "http_headers.txt" in path and content_b64:
+                    try:
+                        headers_txt = base64.b64decode(content_b64).decode("utf-8", errors="replace")
+                        self.scan_web_landing(b"", headers_txt)
+                    except Exception as err:
+                        logger.debug("Failed scanning http headers: %s", err)
+
     async def kill_process(self, pid: int) -> bool:
         """Send in-flight SIGKILL command to guest agent for target PID."""
         if not self._virtio_reader:
@@ -552,6 +569,43 @@ class HypervisorSession:
         logger.info("Captured keyframe [%s] for session %s (T+%ss)", label, self.session_id, t_sec)
         return entry
 
+    def scan_web_landing(self, html_bytes: bytes, headers_str: str = "") -> None:
+        """Analyze landing page content and HTTP headers for phishing and redirects."""
+        from ..analysis.phishing import scan_landing_page
+        res = scan_landing_page(
+            html_content=html_bytes,
+            headers_text=headers_str,
+            target_url=self.target_url or "",
+        )
+        self.phishing_result = res
+        if res.redirect_chain:
+            for hop in res.redirect_chain:
+                hop_loc = hop.get("location")
+                if hop_loc:
+                    sig = f"http_redirect:{hop_loc}"
+                    if sig not in self._seen_sink_signatures:
+                        self._seen_sink_signatures.add(sig)
+                        sink = NetworkSinkEntry(
+                            id=f"hop_{hop.get('hop', 1)}",
+                            timestamp=time.strftime("%H:%M:%S", time.gmtime()),
+                            relative_sec=round(
+                                time.time()
+                                - (
+                                    self.status.started_at_epoch
+                                    or self.status.created_at_epoch
+                                    or time.time()
+                                ),
+                                2,
+                            ),
+                            type="http",
+                            request=hop_loc,
+                            response=f"HTTP {hop.get('status_code', 302)} Redirect",
+                            pid=1,
+                            bytes=len(hop_loc),
+                            status="sinked",
+                        )
+                        self.network_sinks.append(sink)
+
     def get_process_strings(self, pid: int) -> list[str]:
         """Retrieve cached memory strings for target PID."""
         return self.process_strings.get(pid, [])
@@ -566,6 +620,7 @@ class HypervisorSession:
             events=self.events_history,
             network_sinks=self.network_sinks,
             static_result=self.static_result,
+            phishing_result=self.phishing_result,
         )
 
     def get_process_tree(self) -> list[ProcessNodeData]:
@@ -600,6 +655,7 @@ class HypervisorSession:
             dropped_artifacts=[art.to_dict() for art in self.dropped_artifacts.values()],
             iocs=self.get_iocs().to_dict(),
             keyframes=self.keyframes,
+            phishing_result=self.phishing_result.to_dict() if self.phishing_result else None,
         )
 
     async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:

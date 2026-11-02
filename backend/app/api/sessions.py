@@ -164,6 +164,116 @@ async def detonate_sample(
         raise HTTPException(status_code=500, detail=str(err)) from err
 
 
+@router.post("/detonate_url", status_code=status.HTTP_201_CREATED)
+async def detonate_url_endpoint(
+    url: str = Form(...),
+    os_profile: str = Form("linux_alpine"),
+    timeout_sec: int = Form(120),
+    enable_network: bool = Form(True),
+    client_mode: str = Form("headless_curl"),
+    ram_mb: int = Form(2048),
+    smp_cores: int = Form(2),
+) -> dict[str, Any]:
+    """Detonate a suspicious URL or phishing portal inside disposable VM sandbox."""
+    clean_url = url.strip()
+    if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid URL scheme. Target URL must begin with http:// or https://",
+        )
+
+    manager = get_manager()
+    session_id = f"sess_url_{int(time.time() * 1000):x}"
+    session_dir = manager.sessions_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        profile_enum = OSProfile(os_profile.lower().strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid os_profile '{os_profile}'. Allowed: {[p.value for p in OSProfile]}",
+        )
+
+    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    if not target_img.exists():
+        raise HTTPException(
+            status_code=400,
+            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/",
+        )
+
+    import hashlib
+    from ..analysis.phishing import generate_url_launcher_script
+    from ..analysis.static_pipeline import StaticAnalysisResult
+
+    launcher_script = generate_url_launcher_script(clean_url, client_mode=client_mode)
+    launcher_content = launcher_script.encode("utf-8")
+    launcher_path = session_dir / "url_launcher.sh"
+    launcher_path.write_bytes(launcher_content)
+
+    url_hashes = {
+        "md5": hashlib.md5(clean_url.encode()).hexdigest(),
+        "sha1": hashlib.sha1(clean_url.encode()).hexdigest(),
+        "sha256": hashlib.sha256(clean_url.encode()).hexdigest(),
+    }
+
+    static_result = StaticAnalysisResult(
+        name=clean_url,
+        size_bytes=len(launcher_content),
+        mime_type="text/uri-list",
+        architecture="Web URL",
+        hashes=url_hashes,
+        initial_risk="suspicious",
+        tags=["url:target", "web:detonation", f"client:{client_mode}", "T1566.002"],
+    )
+
+    effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
+    config = SessionConfig(
+        session_id=session_id,
+        sample_path=launcher_path,
+        timeout_sec=timeout_sec,
+        ram_mb=effective_ram,
+        smp_cores=smp_cores,
+        enable_network=enable_network,
+        custom_sessions_dir=manager.sessions_dir,
+        os_profile=profile_enum,
+    )
+
+    try:
+        session = await manager.create_session(config)
+        session.target_url = clean_url
+        session.client_mode = client_mode
+        session.static_result = static_result
+        session.sample_name = "url_launcher.sh"
+        session.sample_bytes = launcher_content
+        await session.spawn()
+        return {
+            "status": "detonating",
+            "session_id": session_id,
+            "session": session.status,
+            "os_profile": profile_enum.value,
+            "target_url": clean_url,
+            "client_mode": client_mode,
+            "sample_metadata": {
+                "name": clean_url,
+                "size_bytes": len(launcher_content),
+                "hashes": url_hashes,
+                "architecture": "Web URL",
+                "mime_type": "text/uri-list",
+            },
+            "static_findings": {
+                "initial_risk": "suspicious",
+                "matched_rules": [],
+                "extracted_configs": [],
+                "tags": ["url:target", "web:detonation", f"client:{client_mode}", "T1566.002"],
+            },
+            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "events_url": f"/api/v1/sessions/{session.session_id}/events",
+        }
+    except HypervisorError as err:
+        raise HTTPException(status_code=500, detail=str(err)) from err
+
+
 @router.get("")
 async def list_sessions() -> list[SessionStatus]:
     """List all registered and active analysis sessions."""

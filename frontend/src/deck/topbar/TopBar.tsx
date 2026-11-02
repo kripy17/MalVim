@@ -15,6 +15,7 @@ import {
   Radio,
   CheckCircle2,
   Upload,
+  Globe,
 } from 'lucide-react';
 import { SessionInfo } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
@@ -189,26 +190,41 @@ export const TopBar: React.FC<TopBarProps> = ({
         {getOsBadge(session.osProfile)}
 
         {/* Target Sample Chip */}
-        <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs font-mono">
-          <FileCode className="h-3.5 w-3.5 text-indigo-400" />
-          <span className="font-semibold text-primary truncate max-w-[140px]" title={session.sample.name}>
-            {session.sample.name}
-          </span>
-          <span className="text-[11px] text-faint">
-            ({(session.sample.sizeBytes / 1024).toFixed(1)} KB)
-          </span>
-          <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle text-cyan-400">
-            {session.sample.architecture || 'ELF64'}
-          </span>
-          {session.sample.sha256 && (
-            <span
-              className="text-[10px] text-faint px-1.5 py-0.5 rounded bg-surface/60 border border-subtle/50"
-              title={`SHA256: ${session.sample.sha256}`}
-            >
-              {session.sample.sha256.slice(0, 8)}...
+        {session.sample.name.startsWith('http://') || session.sample.name.startsWith('https://') || session.sample.architecture === 'URL' || session.sample.architecture === 'Web URL' ? (
+          <div
+            className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-cyan-500/30 text-xs font-mono"
+            title={`Target URL: ${session.sample.name}`}
+          >
+            <Globe className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+            <span className="font-semibold text-cyan-300 truncate max-w-[200px]">
+              {session.sample.name}
             </span>
-          )}
-        </div>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
+              URL Detonation
+            </span>
+          </div>
+        ) : (
+          <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs font-mono">
+            <FileCode className="h-3.5 w-3.5 text-indigo-400" />
+            <span className="font-semibold text-primary truncate max-w-[140px]" title={session.sample.name}>
+              {session.sample.name}
+            </span>
+            <span className="text-[11px] text-faint">
+              ({(session.sample.sizeBytes / 1024).toFixed(1)} KB)
+            </span>
+            <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle text-cyan-400">
+              {session.sample.architecture || 'ELF64'}
+            </span>
+            {session.sample.sha256 && (
+              <span
+                className="text-[10px] text-faint px-1.5 py-0.5 rounded bg-surface/60 border border-subtle/50"
+                title={`SHA256: ${session.sample.sha256}`}
+              >
+                {session.sample.sha256.slice(0, 8)}...
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Middle: Session Status & Countdown Timer */}

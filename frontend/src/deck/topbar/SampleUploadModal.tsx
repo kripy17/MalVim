@@ -28,6 +28,9 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   onClose,
   onDetonateSuccess,
 }) => {
+  const [detonationMode, setDetonationMode] = useState<'file' | 'url'>('file');
+  const [targetUrl, setTargetUrl] = useState<string>('');
+  const [clientMode, setClientMode] = useState<'headless_curl' | 'browser'>('headless_curl');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [osProfile, setOsProfile] = useState<OSProfile>('linux_alpine');
   const [timeoutSec, setTimeoutSec] = useState<number>(120);
@@ -124,24 +127,42 @@ echo "[+] Exfiltration payload executed."
   };
 
   const handleSubmit = async () => {
-    if (!selectedFile) {
-      setErrorMessage('Please select a sample binary or script to detonate.');
-      return;
+    if (detonationMode === 'file') {
+      if (!selectedFile) {
+        setErrorMessage('Please select a sample binary or script to detonate.');
+        return;
+      }
+    } else {
+      if (!targetUrl.trim()) {
+        setErrorMessage('Please enter a target URL to detonate.');
+        return;
+      }
+      if (!targetUrl.trim().startsWith('http://') && !targetUrl.trim().startsWith('https://')) {
+        setErrorMessage('Target URL must begin with http:// or https://');
+        return;
+      }
     }
 
     setIsSubmitting(true);
     setErrorMessage(null);
 
     const formData = new FormData();
-    formData.append('file', selectedFile);
+    if (detonationMode === 'file') {
+      formData.append('file', selectedFile!);
+    } else {
+      formData.append('url', targetUrl.trim());
+      formData.append('client_mode', clientMode);
+    }
     formData.append('os_profile', osProfile);
     formData.append('timeout_sec', timeoutSec.toString());
     formData.append('enable_network', enableNetwork ? 'true' : 'false');
     formData.append('ram_mb', osProfile.startsWith('windows') ? '4096' : '2048');
     formData.append('smp_cores', '2');
 
+    const endpoint = detonationMode === 'file' ? '/api/v1/sessions/detonate' : '/api/v1/sessions/detonate_url';
+
     try {
-      const resp = await fetch('/api/v1/sessions/detonate', {
+      const resp = await fetch(endpoint, {
         method: 'POST',
         body: formData,
       });
@@ -155,7 +176,7 @@ echo "[+] Exfiltration payload executed."
       onDetonateSuccess(data);
       onClose();
     } catch (err: any) {
-      setErrorMessage(err.message || 'Failed to submit sample for detonation.');
+      setErrorMessage(err.message || 'Failed to submit for detonation.');
     } finally {
       setIsSubmitting(false);
     }
@@ -189,118 +210,277 @@ echo "[+] Exfiltration payload executed."
 
         {/* Modal Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
-          {/* File Dropzone */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={handleFileDrop}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 ${
-              dragOver
-                ? 'border-indigo-400 bg-indigo-500/15'
-                : selectedFile
-                ? 'border-emerald-500/60 bg-emerald-500/10'
-                : 'border-slate-700 hover:border-indigo-400 bg-slate-950/50 hover:bg-slate-950/80'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              onChange={handleFileSelect}
-            />
+          {/* Dual-Mode Selector Tabs */}
+          <div className="grid grid-cols-2 p-1 bg-slate-950 rounded-xl border border-slate-800 font-mono text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setDetonationMode('file');
+                setErrorMessage(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
+                detonationMode === 'file'
+                  ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+              }`}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>File Detonation</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDetonationMode('url');
+                setErrorMessage(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
+                detonationMode === 'url'
+                  ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>URL &amp; Phishing</span>
+            </button>
+          </div>
 
-            {selectedFile ? (
-              <div className="flex items-center justify-center gap-3 py-2">
-                <FileCode className="h-9 w-9 text-emerald-400 shrink-0" />
-                <div className="text-left font-mono min-w-0">
-                  <div className="font-semibold text-sm text-slate-100 truncate">{selectedFile.name}</div>
-                  <div className="text-xs text-emerald-400">
-                    {(selectedFile.size / 1024).toFixed(1)} KB • Ready for detonation
+          {detonationMode === 'file' ? (
+            <>
+              {/* File Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={handleFileDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 ${
+                  dragOver
+                    ? 'border-indigo-400 bg-indigo-500/15'
+                    : selectedFile
+                    ? 'border-emerald-500/60 bg-emerald-500/10'
+                    : 'border-slate-700 hover:border-indigo-400 bg-slate-950/50 hover:bg-slate-950/80'
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={handleFileSelect}
+                />
+
+                {selectedFile ? (
+                  <div className="flex items-center justify-center gap-3 py-2">
+                    <FileCode className="h-9 w-9 text-emerald-400 shrink-0" />
+                    <div className="text-left font-mono min-w-0">
+                      <div className="font-semibold text-sm text-slate-100 truncate">{selectedFile.name}</div>
+                      <div className="text-xs text-emerald-400">
+                        {(selectedFile.size / 1024).toFixed(1)} KB • Ready for detonation
+                      </div>
+                      <span className="text-[10px] text-slate-400 underline mt-1 inline-block">
+                        Click to select different file
+                      </span>
+                    </div>
                   </div>
-                  <span className="text-[10px] text-slate-400 underline mt-1 inline-block">
-                    Click to select different file
-                  </span>
+                ) : (
+                  <div className="space-y-2 py-2">
+                    <Upload className="h-8 w-8 text-indigo-400 mx-auto" />
+                    <div className="text-sm font-medium text-slate-200">
+                      Drop malware sample here or <span className="text-indigo-400 underline font-semibold">browse files</span>
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono">
+                      Supported: .elf, .exe, .sh, .bin, .py, .apk
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 1-Click Showcase Samples */}
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 uppercase font-bold mb-2">
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Or Choose 1-Click Showcase Sample</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectShowcase('miner')}
+                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                      selectedFile?.name === 'crypto_miner_sim.sh'
+                        ? 'bg-indigo-950/70 border-indigo-500 shadow-md shadow-indigo-500/20'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-indigo-400 mb-1">
+                      <Cpu className="h-3.5 w-3.5" />
+                      <span className="font-bold font-mono text-xs text-slate-200">Crypto Miner</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      XMRig simulator, pool DNS &amp; CPU loop
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => selectShowcase('stealer')}
+                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                      selectedFile?.name === 'credential_stealer.sh'
+                        ? 'bg-cyan-950/70 border-cyan-500 shadow-md shadow-cyan-500/20'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-cyan-400 mb-1">
+                      <Globe className="h-3.5 w-3.5" />
+                      <span className="font-bold font-mono text-xs text-slate-200">C2 Exfil</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      /etc/passwd harvest &amp; HTTP POST gate
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => selectShowcase('eicar')}
+                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                      selectedFile?.name === 'eicar.com'
+                        ? 'bg-red-950/70 border-red-500 shadow-md shadow-red-500/20'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-red-400 mb-1">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      <span className="font-bold font-mono text-xs text-slate-200">EICAR AV</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      Standard test string &amp; YARA trigger
+                    </div>
+                  </button>
                 </div>
               </div>
-            ) : (
-              <div className="space-y-2 py-2">
-                <Upload className="h-8 w-8 text-indigo-400 mx-auto" />
-                <div className="text-sm font-medium text-slate-200">
-                  Drop malware sample here or <span className="text-indigo-400 underline font-semibold">browse files</span>
-                </div>
-                <div className="text-xs text-slate-500 font-mono">
-                  Supported: .elf, .exe, .sh, .bin, .py, .apk
+            </>
+          ) : (
+            <div className="space-y-3">
+              {/* Target URL Input */}
+              <div>
+                <label className="block text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                  Target Suspicious URL
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-cyan-400">
+                    <Globe className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="url"
+                    value={targetUrl}
+                    onChange={(e) => {
+                      setTargetUrl(e.target.value);
+                      setErrorMessage(null);
+                    }}
+                    placeholder="http://192.168.100.2:8080/login.php"
+                    className="w-full bg-slate-950 border border-slate-700/80 rounded-xl pl-9 pr-3 py-2.5 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/50"
+                  />
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* 1-Click Showcase Samples */}
-          <div>
-            <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 uppercase font-bold mb-2">
-              <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Or Choose 1-Click Showcase Sample</span>
+              {/* 1-Click Phishing & Web Samples */}
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Preset Web Threat &amp; Phishing Links</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetUrl('http://192.168.100.2:8080/login.php');
+                      setOsProfile('linux_alpine');
+                      setErrorMessage(null);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                      targetUrl === 'http://192.168.100.2:8080/login.php'
+                        ? 'bg-cyan-950/70 border-cyan-500 shadow-md shadow-cyan-500/20'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-cyan-400 mb-0.5">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      <span className="font-bold font-mono text-xs text-slate-200">Fake Login Portal</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      Credential harvester with &lt;input type="password"&gt;
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetUrl('http://192.168.100.2:8080/gate.php');
+                      setOsProfile('linux_alpine');
+                      setErrorMessage(null);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                      targetUrl === 'http://192.168.100.2:8080/gate.php'
+                        ? 'bg-indigo-950/70 border-indigo-500 shadow-md shadow-indigo-500/20'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-indigo-400 mb-0.5">
+                      <Globe className="h-3.5 w-3.5" />
+                      <span className="font-bold font-mono text-xs text-slate-200">C2 Redirector Gate</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      Multi-hop HTTP 302 redirection to secondary server
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Client Mode Selector */}
+              <div>
+                <label className="block text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                  Automated Client Mode
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setClientMode('headless_curl')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      clientMode === 'headless_curl'
+                        ? 'bg-cyan-950/60 border-cyan-500/80 shadow-md shadow-cyan-500/10'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-cyan-400 mb-0.5">
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span className="font-mono text-xs font-bold text-slate-200">Headless cURL / Wget</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      Fast header tracing, redirect extraction &amp; payload capture
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setClientMode('browser')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      clientMode === 'browser'
+                        ? 'bg-indigo-950/60 border-indigo-500/80 shadow-md shadow-indigo-500/10'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-indigo-400 mb-0.5">
+                      <Globe className="h-3.5 w-3.5" />
+                      <span className="font-mono text-xs font-bold text-slate-200">Desktop Browser</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      Full graphical browser session inside guest VM
+                    </div>
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => selectShowcase('miner')}
-                className={`p-2.5 rounded-xl border text-left transition-all group ${
-                  selectedFile?.name === 'crypto_miner_sim.sh'
-                    ? 'bg-indigo-950/70 border-indigo-500 shadow-md shadow-indigo-500/20'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-indigo-400 mb-1">
-                  <Cpu className="h-3.5 w-3.5" />
-                  <span className="font-bold font-mono text-xs text-slate-200">Crypto Miner</span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                  XMRig simulator, pool DNS &amp; CPU loop
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectShowcase('stealer')}
-                className={`p-2.5 rounded-xl border text-left transition-all group ${
-                  selectedFile?.name === 'credential_stealer.sh'
-                    ? 'bg-cyan-950/70 border-cyan-500 shadow-md shadow-cyan-500/20'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-cyan-400 mb-1">
-                  <Globe className="h-3.5 w-3.5" />
-                  <span className="font-bold font-mono text-xs text-slate-200">C2 Exfil</span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                  /etc/passwd harvest &amp; HTTP POST gate
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectShowcase('eicar')}
-                className={`p-2.5 rounded-xl border text-left transition-all group ${
-                  selectedFile?.name === 'eicar.com'
-                    ? 'bg-red-950/70 border-red-500 shadow-md shadow-red-500/20'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-red-400 mb-1">
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  <span className="font-bold font-mono text-xs text-slate-200">EICAR AV</span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                  Standard test string &amp; YARA trigger
-                </div>
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* Target Environment Selector */}
           <div>
@@ -480,9 +660,9 @@ echo "[+] Exfiltration payload executed."
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || !selectedFile}
+            disabled={isSubmitting || (detonationMode === 'file' ? !selectedFile : !targetUrl.trim())}
             className={`flex items-center gap-2 px-5 py-2.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
-              isSubmitting || !selectedFile
+              isSubmitting || (detonationMode === 'file' ? !selectedFile : !targetUrl.trim())
                 ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
                 : 'bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white shadow-indigo-500/25 cursor-pointer active:scale-95'
             }`}
@@ -495,7 +675,7 @@ echo "[+] Exfiltration payload executed."
             ) : (
               <>
                 <Play className="h-3.5 w-3.5 fill-current" />
-                <span>Launch Detonation</span>
+                <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
               </>
             )}
           </button>

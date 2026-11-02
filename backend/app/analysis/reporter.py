@@ -287,6 +287,29 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         """)
     ioc_table = "".join(ioc_rows) or "<tr><td colspan='4' style='color: var(--text-muted);'>No network IOCs recorded.</td></tr>"
 
+    # Phishing & Web Threat Intelligence section
+    phish_data = report_data.get("phishing", {})
+    phish_section = ""
+    if phish_data and phish_data.get("is_phishing"):
+        t_url = html.escape(str(phish_data.get("target_url", "")))
+        f_url = html.escape(str(phish_data.get("final_url", "")))
+        p_title = html.escape(str(phish_data.get("page_title", "Unknown Title")))
+        tags_badges = " ".join(f'<span class="badge badge-malicious">{html.escape(t)}</span>' for t in phish_data.get("threat_tags", []))
+        indicators_items = "".join(f'<li>{html.escape(ind)}</li>' for ind in phish_data.get("indicators", [])) or "<li>Credential harvest input detected.</li>"
+
+        phish_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-malicious);">
+          <h2>🌐 Web Threat & Phishing Intelligence</h2>
+          <table>
+            <tr><th style="width: 200px;">Target URL</th><td class="mono"><strong>{t_url}</strong></td></tr>
+            <tr><th>Final Destination</th><td class="mono">{f_url}</td></tr>
+            <tr><th>Page Title</th><td>{p_title}</td></tr>
+            <tr><th>Threat Tags</th><td>{tags_badges}</td></tr>
+            <tr><th>Observed Indicators</th><td><ul style="padding-left: 20px;">{indicators_items}</ul></td></tr>
+          </table>
+        </div>
+        """
+
     # Keyframe Gallery section
     keyframes_data = report_data.get("keyframes", [])
     gallery_items = []
@@ -337,6 +360,7 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     </header>
 
     {cfg_section}
+    {phish_section}
 
     <div class="card">
       <h2>Target Sample Metadata</h2>
@@ -443,6 +467,7 @@ def generate_forensic_report(
     dropped_artifacts: list[dict[str, Any]] | None = None,
     iocs: dict[str, Any] | None = None,
     keyframes: list[dict[str, Any]] | None = None,
+    phishing_result: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Generate both JSON and standalone HTML reports and write to disk."""
     # 1. Process tree
@@ -453,7 +478,12 @@ def generate_forensic_report(
     timeline = build_unified_timeline(events, network_sinks=network_sinks)
 
     # 3. Verdict
-    verdict = calculate_verdict(events, network_sinks=network_sinks, static_result=static_result)
+    verdict = calculate_verdict(
+        events,
+        network_sinks=network_sinks,
+        static_result=static_result,
+        phishing_result=phishing_result,
+    )
 
     # 4. Target sample metadata
     if static_result:
@@ -487,6 +517,7 @@ def generate_forensic_report(
         "dropped_artifacts": dropped_artifacts or [],
         "iocs": iocs or {},
         "keyframes": keyframes or [],
+        "phishing": phishing_result or {},
         "events_count": len(events),
         "timeline": timeline,
     }

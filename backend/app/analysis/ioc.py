@@ -254,6 +254,23 @@ def extract_iocs_from_session(session: Any) -> IocBundle:
     seen_files: set[str] = set()
     seen_mitre: set[str] = set()
 
+    # 0. Initial target URL if URL Detonation session
+    target_url = getattr(session, "target_url", None)
+    if target_url and ("url", target_url) not in seen_net:
+        seen_net.add(("url", target_url))
+        bundle.network.append(NetworkIoc(type="url", value=target_url, protocol="HTTP", first_seen=0.0))
+        try:
+            parsed = urlparse(target_url)
+            host = parsed.hostname
+            if host:
+                is_ip = host.replace(".", "").isdigit()
+                ioc_t = "ipv4" if is_ip else "domain"
+                if (ioc_t, host) not in seen_net:
+                    seen_net.add((ioc_t, host))
+                    bundle.network.append(NetworkIoc(type=ioc_t, value=host, protocol="HTTP", first_seen=0.0))
+        except Exception:
+            pass
+
     # 1. Network IOCs from network sinks
     for sink in getattr(session, "network_sinks", []):
         t = getattr(sink, "type", "").lower()

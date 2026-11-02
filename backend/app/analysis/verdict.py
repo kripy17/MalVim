@@ -41,6 +41,10 @@ MITRE_TACTIC_MAP = {
     "T1041": ("Exfiltration Over C2 Channel", "Exfiltration", 25),
     "T1021": ("Remote Services", "Lateral Movement", 20),
     "T1005": ("Data from Local System", "Collection", 15),
+    "T1566": ("Phishing", "Initial Access", 25),
+    "T1566.002": ("Spearphishing Link", "Initial Access", 30),
+    "T1056": ("Input Capture", "Credential Access", 20),
+    "T1056.003": ("Web Portal Credential Harvester", "Credential Access", 30),
 }
 
 
@@ -77,6 +81,7 @@ def calculate_verdict(
     events: list[GuestEvent],
     network_sinks: list[NetworkSinkEntry] | None = None,
     static_result: StaticAnalysisResult | None = None,
+    phishing_result: Any | None = None,
 ) -> VerdictSummary:
     """Evaluate static and dynamic behaviors to compute score and verdict."""
     score = 0
@@ -147,6 +152,30 @@ def calculate_verdict(
         if lookup_id in MITRE_TACTIC_MAP:
             _, _, weight = MITRE_TACTIC_MAP[lookup_id]
             score += weight
+
+    # Process Phishing and Web Threat findings
+    if phishing_result:
+        is_phish = getattr(phishing_result, "is_phishing", None)
+        if is_phish is None and isinstance(phishing_result, dict):
+            is_phish = phishing_result.get("is_phishing", False)
+
+        if is_phish:
+            p_tags = getattr(phishing_result, "threat_tags", None) or (
+                phishing_result.get("threat_tags", []) if isinstance(phishing_result, dict) else []
+            )
+            for pt in p_tags:
+                detected_signatures.add(f"Web Threat: {pt}")
+
+            p_mitre = getattr(phishing_result, "mitre_techniques", None) or (
+                phishing_result.get("mitre_techniques", []) if isinstance(phishing_result, dict) else []
+            )
+            for pm in p_mitre:
+                technique_counts[pm] = technique_counts.get(pm, 0) + 1
+
+            p_score = getattr(phishing_result, "score", 75)
+            if isinstance(phishing_result, dict):
+                p_score = phishing_result.get("score", 75)
+            score = max(score, p_score)
 
     # Force minimum score of 75 if RAT config was successfully extracted
     if extracted_configs:
