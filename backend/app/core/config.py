@@ -1,0 +1,64 @@
+"""MalVim Core Configuration Module.
+
+Central configuration settings for MalVim hypervisor orchestrator,
+session timeouts, network simulation boundaries, and out-of-band telemetry.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Immutable MalVim platform settings."""
+
+    # Project directories
+    PROJECT_ROOT: Path = field(
+        default_factory=lambda: Path(__file__).resolve().parent.parent.parent.parent
+    )
+    SESSIONS_DIR: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("MALVIM_SESSIONS_DIR", "/tmp/malvim/sessions")
+        )
+    )
+    GUEST_IMAGE_DIR: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get(
+                "MALVIM_IMAGE_DIR",
+                str(Path(__file__).resolve().parent.parent.parent.parent / "guest" / "images"),
+            )
+        )
+    )
+    BASE_IMAGE_FILENAME: str = "base_linux.qcow2"
+
+    # Virtualization & QEMU CLI
+    QEMU_BIN: str = os.environ.get("MALVIM_QEMU_BIN", "qemu-system-x86_64")
+    QEMU_IMG_BIN: str = os.environ.get("MALVIM_QEMU_IMG_BIN", "qemu-img")
+    KVM_DEVICE_PATH: str = "/dev/kvm"
+    DEFAULT_RAM_MB: int = int(os.environ.get("MALVIM_RAM_MB", "2048"))
+    DEFAULT_SMP_CORES: int = int(os.environ.get("MALVIM_SMP_CORES", "2"))
+
+    # Session Timeouts (seconds)
+    DEFAULT_SESSION_TIMEOUT_SEC: int = 120
+    MAX_SESSION_TIMEOUT_SEC: int = 600
+    EXTEND_INCREMENT_SEC: int = 60
+    CLEANUP_GRACE_PERIOD_SEC: float = 3.0
+
+    # Port ranges for dynamic allocation
+    VNC_DISPLAY_START: int = 10  # RFB port 5910+
+    VNC_WS_PORT_START: int = 6080  # WebSocket port 6080+
+    MAX_CONCURRENT_SESSIONS: int = 16
+
+    # Telemetry VirtIO specification
+    VIRTIO_PORT_NAME: str = "malvim.agent"
+
+    @property
+    def base_image_path(self) -> Path:
+        return self.GUEST_IMAGE_DIR / self.BASE_IMAGE_FILENAME
+
+
+# Singleton instance
+settings = Settings()

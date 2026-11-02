@@ -1,0 +1,378 @@
+"""MalVim Hypervisor Session Controller (QEMU/KVM).
+
+Clean-room asynchronous process supervisor managing:
+1. Sub-2-second snapshot branching via ephemeral qcow2 COW overlays.
+2. QEMU process execution via asyncio with hardware KVM acceleration.
+3. Native WebSocket VNC binding for zero-middleware HTML5 desktop streaming.
+4. Out-of-band VirtIO serial chardev sockets for untampered telemetry tap.
+5. Defensive timeout guardian enforcing hard deadlines and +60s extensions.
+6. Zero-residue session teardown unlinking temporary disk overlays.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from ..core.config import settings
+from .models import SessionConfig, SessionState, SessionStatus
+from .overlay import cleanup_cow_overlay, create_cow_overlay
+
+logger = logging.getLogger("malvim.hypervisor.session_manager")
+
+
+class HypervisorError(Exception):
+    """Raised when hypervisor spawning or management fails."""
+
+
+class HypervisorSession:
+    """Manages the full lifecycle of a single disposable guest VM instance."""
+
+    def __init__(
+        self,
+        config: SessionConfig,
+        vnc_display: int,
+        ws_port: int,
+        base_sessions_dir: Path | None = None,
+    ) -> None:
+        self.config = config
+        self.session_id = config.session_id
+        self.vnc_display = vnc_display
+        self.vnc_port = 5900 + vnc_display
+        self.ws_port = ws_port
+
+        root_sessions_dir = config.custom_sessions_dir or base_sessions_dir or settings.SESSIONS_DIR
+        self.session_dir = root_sessions_dir / self.session_id
+        self.overlay_path = self.session_dir / "overlay.qcow2"
+        self.agent_socket_path = self.session_dir / "agent.sock"
+
+        self.status = SessionStatus(
+            session_id=self.session_id,
+            state=SessionState.QUEUED,
+            session_dir=self.session_dir,
+            overlay_path=self.overlay_path,
+            agent_socket_path=self.agent_socket_path,
+            vnc_display=self.vnc_display,
+            vnc_port=self.vnc_port,
+            ws_port=self.ws_port,
+            time_remaining_sec=config.timeout_sec,
+            duration_sec=config.timeout_sec,
+        )
+
+        self._process: asyncio.subprocess.Process | None = None
+        self._supervisor_task: asyncio.Task[None] | None = None
+        self._stop_event = asyncio.Event()
+
+    @property
+    def is_kvm_available(self) -> bool:
+        """Check if hardware KVM acceleration is available and readable."""
+        kvm = Path(settings.KVM_DEVICE_PATH)
+        return kvm.exists() and os.access(kvm, os.R_OK | os.W_OK)
+
+    def build_qemu_args(self) -> list[str]:
+        """Construct deterministic QEMU invocation flags."""
+        args = [
+            settings.QEMU_BIN,
+            "-m",
+            str(self.config.ram_mb),
+            "-smp",
+            str(self.config.smp_cores),
+            "-name",
+            f"malvim-{self.session_id}",
+            # Hardened copy-on-write overlay drive
+            "-drive",
+            f"file={self.overlay_path.resolve()},format=qcow2,if=virtio",
+            # Native VNC with integrated WebSocket endpoint
+            "-vnc",
+            f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
+        ]
+
+        # KVM hardware acceleration
+        if self.config.enable_kvm and self.is_kvm_available:
+            args.extend(["-enable-kvm", "-cpu", "host"])
+        else:
+            args.extend(["-cpu", "qemu64"])
+
+        # Out-of-band VirtIO serial telemetry port
+        if self.config.enable_virtio:
+            args.extend([
+                "-device",
+                "virtio-serial-pci,id=virtio-serial0",
+                "-chardev",
+                f"socket,id=agent_sock,path={self.agent_socket_path.resolve()},server=on,wait=off",
+                "-device",
+                f"virtserialport,chardev=agent_sock,name={settings.VIRTIO_PORT_NAME}",
+            ])
+
+        # Isolated guest network (Default isolated / bridge mode)
+        # In early stages before bridge setup, default to safe user network or none
+        args.extend(["-net", "none"])
+
+        return args
+
+    async def initialize(self) -> None:
+        """Prepare session filesystem and fast-branch COW overlay."""
+        self.status.state = SessionState.INITIALIZING
+        logger.info("Initializing session %s...", self.session_id)
+
+        self.session_dir.mkdir(parents=True, exist_ok=True)
+
+        base_image = self.config.custom_base_image or settings.base_image_path
+        if not base_image.exists():
+            err = f"Golden base image missing: {base_image}"
+            self.status.state = SessionState.FAILED
+            self.status.error_message = err
+            raise FileNotFoundError(err)
+
+        # Fast copy-on-write overlay creation
+        try:
+            _, creation_ms = create_cow_overlay(
+                base_image=base_image,
+                overlay_path=self.overlay_path,
+                qemu_img_bin=settings.QEMU_IMG_BIN,
+            )
+            self.status.overlay_creation_time_ms = creation_ms
+        except Exception as err:
+            self.status.state = SessionState.FAILED
+            self.status.error_message = str(err)
+            raise HypervisorError(f"Failed to create COW overlay: {err}") from err
+
+        logger.info(
+            "Session %s initialized (overlay created in %.2f ms)",
+            self.session_id,
+            self.status.overlay_creation_time_ms,
+        )
+
+    async def spawn(self) -> None:
+        """Execute QEMU process asynchronously and launch countdown guardian."""
+        if self.status.state != SessionState.INITIALIZING:
+            await self.initialize()
+
+        self.status.state = SessionState.SPAWNING
+        cmd = self.build_qemu_args()
+        logger.info("Spawning QEMU instance for session %s: %s", self.session_id, " ".join(cmd))
+
+        try:
+            self._process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            self.status.qemu_pid = self._process.pid
+            self.status.state = SessionState.INTERACTING
+            logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
+
+            # Start asynchronous timeout supervisor
+            self._stop_event.clear()
+            self._supervisor_task = asyncio.create_task(
+                self._supervise_loop(),
+                name=f"supervisor-{self.session_id}",
+            )
+
+        except Exception as err:
+            self.status.state = SessionState.FAILED
+            self.status.error_message = str(err)
+            await self.terminate(reason=f"Spawn failure: {err}")
+            raise HypervisorError(f"Failed to spawn QEMU for session {self.session_id}: {err}") from err
+
+    def extend_time(self, seconds: int = 60) -> int:
+        """Add time to the session countdown."""
+        if not self.status.state.is_active:
+            logger.warning("Cannot extend inactive session %s", self.session_id)
+            return self.status.time_remaining_sec
+
+        new_remaining = min(
+            self.status.time_remaining_sec + seconds,
+            settings.MAX_SESSION_TIMEOUT_SEC,
+        )
+        self.status.time_remaining_sec = new_remaining
+        self.status.duration_sec += seconds
+        logger.info(
+            "Extended session %s by +%ds (Remaining: %ds)",
+            self.session_id,
+            seconds,
+            self.status.time_remaining_sec,
+        )
+        return self.status.time_remaining_sec
+
+    async def terminate(self, reason: str = "requested") -> None:
+        """Teardown QEMU process cleanly and destroy ephemeral overlay."""
+        if self.status.state.is_terminal:
+            return
+
+        self.status.state = SessionState.TERMINATING
+        self._stop_event.set()
+        logger.info("Terminating session %s (reason: %s)", self.session_id, reason)
+
+        # 1. Cancel supervisor task
+        if self._supervisor_task and not self._supervisor_task.done():
+            self._supervisor_task.cancel()
+            try:
+                await self._supervisor_task
+            except asyncio.CancelledError:
+                pass
+
+        # 2. Terminate QEMU process
+        if self._process and self._process.returncode is None:
+            try:
+                self._process.terminate()
+                try:
+                    await asyncio.wait_for(
+                        self._process.wait(),
+                        timeout=settings.CLEANUP_GRACE_PERIOD_SEC,
+                    )
+                    logger.info("QEMU PID %d exited cleanly (SIGTERM)", self.status.qemu_pid)
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "QEMU PID %d did not exit after %.1fs. Sending SIGKILL.",
+                        self.status.qemu_pid,
+                        settings.CLEANUP_GRACE_PERIOD_SEC,
+                    )
+                    self._process.kill()
+                    await self._process.wait()
+            except ProcessLookupError:
+                pass
+
+        # 3. Destroy temporary copy-on-write overlay and socket artifacts
+        self.status.state = SessionState.POSTPROCESSING
+        try:
+            cleanup_cow_overlay(self.overlay_path, remove_parent_dir=True)
+        except Exception as err:
+            logger.error("Error during overlay cleanup for %s: %s", self.session_id, err)
+
+        self.status.terminated_at_epoch = time.time()
+        self.status.state = SessionState.COMPLETED
+        logger.info("Session %s teardown complete.", self.session_id)
+
+    async def _supervise_loop(self) -> None:
+        """Countdown guardian loop monitoring session expiry and crash states."""
+        try:
+            while not self._stop_event.is_set():
+                await asyncio.sleep(1.0)
+
+                # Check process liveliness
+                if self._process and self._process.returncode is not None:
+                    exit_code = self._process.returncode
+                    logger.warning(
+                        "QEMU process exited unexpectedly with code %d for session %s",
+                        exit_code,
+                        self.session_id,
+                    )
+                    self.status.error_message = f"Hypervisor crashed or exited with code {exit_code}"
+                    self.status.state = SessionState.FAILED
+                    break
+
+                # Decrement timer
+                self.status.time_remaining_sec -= 1
+                if self.status.time_remaining_sec <= 0:
+                    logger.info("Session %s expired (timeout reached)", self.session_id)
+                    await self.terminate(reason="timeout_expired")
+                    break
+
+        except asyncio.CancelledError:
+            pass
+
+
+class SessionManager:
+    """Thread-safe orchestrator managing active hypervisor sessions and port bindings."""
+
+    def __init__(self, sessions_dir: Path | None = None) -> None:
+        self._sessions: dict[str, HypervisorSession] = {}
+        self._allocated_displays: set[int] = set()
+        self._sessions_dir = sessions_dir or settings.SESSIONS_DIR
+        self._lock = asyncio.Lock()
+
+    def _allocate_ports(self) -> tuple[int, int]:
+        """Allocate next available VNC display and WebSocket port."""
+        for offset in range(settings.MAX_CONCURRENT_SESSIONS):
+            display = settings.VNC_DISPLAY_START + offset
+            if display not in self._allocated_displays:
+                self._allocated_displays.add(display)
+                ws_port = settings.VNC_WS_PORT_START + offset
+                return display, ws_port
+        raise HypervisorError(
+            f"Maximum concurrent sessions ({settings.MAX_CONCURRENT_SESSIONS}) reached."
+        )
+
+    def _release_ports(self, display: int) -> None:
+        self._allocated_displays.discard(display)
+
+    async def create_session(
+        self,
+        config: SessionConfig | None = None,
+    ) -> HypervisorSession:
+        """Provision, branch, and register a new analysis session."""
+        async with self._lock:
+            session_id = config.session_id if config else f"sess_{uuid.uuid4().hex[:8]}"
+            if not config:
+                config = SessionConfig(session_id=session_id)
+
+            if not config.custom_sessions_dir:
+                config.custom_sessions_dir = self._sessions_dir
+
+            display, ws_port = self._allocate_ports()
+            session = HypervisorSession(
+                config=config,
+                vnc_display=display,
+                ws_port=ws_port,
+                base_sessions_dir=self._sessions_dir,
+            )
+            self._sessions[session_id] = session
+
+        try:
+            await session.initialize()
+            return session
+        except Exception:
+            self._release_ports(display)
+            self._sessions.pop(session_id, None)
+            raise
+
+    async def start_session(self, session_id: str) -> SessionStatus:
+        """Boot the QEMU hypervisor for an initialized session."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+
+        await session.spawn()
+        return session.status
+
+    def get_session(self, session_id: str) -> HypervisorSession | None:
+        """Retrieve a session by ID."""
+        return self._sessions.get(session_id)
+
+    def list_sessions(self) -> list[SessionStatus]:
+        """Return status snapshots for all registered sessions."""
+        return [sess.status for sess in self._sessions.values()]
+
+    def extend_session(self, session_id: str, seconds: int = 60) -> int:
+        """Add time to an active session."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+        return session.extend_time(seconds)
+
+    async def terminate_session(self, session_id: str) -> SessionStatus:
+        """Terminate session and free its resources."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+
+        try:
+            await session.terminate()
+        finally:
+            self._release_ports(session.vnc_display)
+        return session.status
+
+    async def shutdown_all(self) -> None:
+        """Terminate all active sessions cleanly."""
+        active = [s for s in self._sessions.values() if s.status.state.is_active]
+        if active:
+            logger.info("Shutting down %d active hypervisor sessions...", len(active))
+            await asyncio.gather(*(s.terminate("server_shutdown") for s in active))
+            self._allocated_displays.clear()

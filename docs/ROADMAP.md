@@ -16,24 +16,24 @@ flowchart LR
 ---
 
 ## Stage 1: Dual-Deck Analyst Cockpit (UI & Protocol Scaffolding)
-- [ ] Initialize frontend with **React 19, Vite, and Tailwind CSS**.
-- [ ] Incorporate MalVim's dark forensic tokens (`frontend/src/theme/tokens.css`).
-- [ ] Implement `noVNC` Canvas component using standard RFB-over-WebSocket client.
-- [ ] Build side-by-side Dual Deck:
+- [x] Initialize frontend with **React 19, Vite, and Tailwind CSS**.
+- [x] Incorporate MalVim's dark forensic tokens (`frontend/src/theme/tokens.css`).
+- [x] Implement `noVNC` Canvas component using standard RFB-over-WebSocket client.
+- [x] Build side-by-side Dual Deck:
   - **Left Deck**: VNC viewport, session timer (`02:00`), `+60s` button, screenshot button, terminate button.
   - **Right Deck**: Live parent-child process tree (SVG / HTML5 DAG), live event timeline feed, ATT&CK badges.
-- [ ] Create mock WebSocket server to verify sub-50ms rendering and event feed reactivity.
+- [x] Create mock WebSocket server to verify sub-50ms rendering and event feed reactivity.
 
 ## Stage 2: Hypervisor Session Controller (QEMU/KVM)
-- [ ] Create `backend/app/hypervisor/session_manager.py`.
-- [ ] Implement instant snapshot branching:
+- [x] Create `backend/app/hypervisor/session_manager.py`.
+- [x] Implement instant snapshot branching:
   - Maintain base image `guest/images/base_linux.qcow2` as read-only.
   - Fast-create session overlay: `qemu-img create -f qcow2 -b base.qcow2 overlay.qcow2`.
-- [ ] Implement QEMU process execution using `asyncio.subprocess`:
+- [x] Implement QEMU process execution using `asyncio.subprocess`:
   - KVM hardware acceleration (`-enable-kvm -m 2G -smp 2`).
   - Native VNC with WebSocket enabled (`-vnc 127.0.0.1:{vnc_port},websocket={ws_port}`).
   - Virtual serial port configuration for the guest agent.
-- [ ] Implement session timeout guardian and cleanup routines (`terminate_session` unlinks overlay and terminates QEMU process cleanly).
+- [x] Implement session timeout guardian and cleanup routines (`terminate_session` unlinks overlay and terminates QEMU process cleanly).
 
 ## Stage 3: In-Guest Telemetry Tap (VirtIO Serial Engine)
 - [ ] Build minimal, reproducible Linux guest image (`guest/build_image.sh` using Alpine or minimal Debian Desktop).
