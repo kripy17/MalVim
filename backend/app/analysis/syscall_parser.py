@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger("outpost.strace_parser")
+logger = logging.getLogger("malvim.strace_parser")
 
 # Quota limits per docs/analysis-event-model.md Section 5.3
 MAX_FILE_EVENTS = 2500
@@ -174,10 +174,10 @@ class StraceParser:
         return s.rstrip(")").rstrip(",").strip('"').strip("'")
 
     def _relativize_path(self, path: str) -> str:
-        """Strip internal sandbox directories (/tmp/outpost_sandbox_.../) to maintain clean relative paths."""
+        """Strip internal sandbox directories (/tmp/malvim_sandbox_.../) to maintain clean relative paths."""
         if not path:
             return ""
-        m = re.match(r"^/tmp/outpost_sandbox_[^/]+/(.*)$", path)
+        m = re.match(r"^/tmp/(?:malvim|outpost)_sandbox_[^/]+/(.*)$", path)
         if m:
             return m.group(1)
         if self.sandbox_dir and path.startswith(self.sandbox_dir):
