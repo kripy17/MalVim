@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ..analysis.correlator import ProcessNodeData, build_process_tree
+from ..analysis.ioc import DroppedArtifact, IocBundle, extract_iocs_from_session, scan_dropped_artifact
 from ..analysis.reporter import generate_forensic_report
 from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
 from ..analysis.verdict import VerdictSummary, calculate_verdict
@@ -104,6 +105,7 @@ class HypervisorSession:
         self.sample_name: str | None = None
         self.sample_bytes: bytes | None = None
         self.process_strings: dict[int, list[str]] = {}
+        self.dropped_artifacts: dict[str, DroppedArtifact] = {}
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -263,6 +265,18 @@ class HypervisorSession:
             except Exception as err:
                 logger.warning("Pre-detonation static analysis failed for %s: %s", self.config.sample_path, err)
 
+        # Primary sample artifact scan
+        if self.sample_bytes:
+            try:
+                primary_art = scan_dropped_artifact(
+                    self.sample_name or "sample.elf",
+                    f"/tmp/{self.sample_name or 'sample.elf'}",
+                    self.sample_bytes,
+                )
+                self.dropped_artifacts[primary_art.path] = primary_art
+            except Exception as art_err:
+                logger.debug("Failed scanning primary artifact: %s", art_err)
+
     async def spawn(self) -> None:
         """Execute QEMU process asynchronously and start VirtIO reader + timer guardian."""
         if self.status.state != SessionState.INITIALIZING:
@@ -379,9 +393,38 @@ class HypervisorSession:
         return self.status.time_remaining_sec
 
     def _handle_guest_event(self, event: GuestEvent) -> None:
-        """Handle incoming guest events, extracting strings and telemetry."""
+        """Handle incoming guest events, extracting strings, dropped artifacts, and telemetry."""
         if (event.action == "strings" or event.category == "process") and event.target and event.target.strings:
             self.process_strings[event.actor.pid] = event.target.strings
+
+        # In-Flight Dropped Artifact Scanner
+        if event.category == "file" and event.action in ("write", "create", "chmod"):
+            path = event.target.path if event.target else ""
+            if path and any(loc in path for loc in ("/tmp/", "/dev/shm/", "/var/tmp/")):
+                details = event.target.details if event.target else {}
+                content_b64 = details.get("content_b64")
+                if content_b64:
+                    try:
+                        import base64
+                        raw = base64.b64decode(content_b64)
+                        art = scan_dropped_artifact(Path(path).name, path, raw)
+                        self.dropped_artifacts[path] = art
+                        if art.threat_verdict == "malicious":
+                            event.severity = "malicious"
+                        elif art.threat_verdict == "suspicious" and event.severity == "clean":
+                            event.severity = "suspicious"
+                        if art.yara_rules:
+                            for yr in art.yara_rules:
+                                if yr not in event.tags:
+                                    event.tags.append(yr)
+                    except Exception as scan_err:
+                        logger.debug("Failed scanning dropped artifact %s: %s", path, scan_err)
+                elif self.sample_bytes and (path.endswith(self.sample_name or "sample.elf") or len(self.dropped_artifacts) == 0):
+                    try:
+                        art = scan_dropped_artifact(Path(path).name, path, self.sample_bytes)
+                        self.dropped_artifacts[path] = art
+                    except Exception:
+                        pass
 
     async def kill_process(self, pid: int) -> bool:
         """Send in-flight SIGKILL command to guest agent for target PID."""
@@ -418,6 +461,10 @@ class HypervisorSession:
             network_sinks=self.network_sinks,
         )
 
+    def get_iocs(self) -> IocBundle:
+        """Aggregate and return real-time session IOC bundle."""
+        return extract_iocs_from_session(self)
+
     def generate_report(self) -> tuple[dict[str, Any], str]:
         """Generate full JSON and self-contained HTML forensic reports."""
         # Ensure any PCAP packets are dissected into network_sinks if not already present
@@ -436,6 +483,8 @@ class HypervisorSession:
             static_result=self.static_result,
             duration_sec=self.config.timeout_sec,
             output_dir=self.session_dir if self.session_dir.exists() else None,
+            dropped_artifacts=[art.to_dict() for art in self.dropped_artifacts.values()],
+            iocs=self.get_iocs().to_dict(),
         )
 
     async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:

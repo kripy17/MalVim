@@ -218,6 +218,42 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         </div>
         """
 
+    # Dropped Artifacts section
+    dropped = report_data.get("dropped_artifacts", [])
+    dropped_rows = []
+    for art in dropped:
+        p = html.escape(art.get("path", ""))
+        h = html.escape(art.get("sha256", ""))
+        sz = art.get("size_bytes", 0)
+        threat = art.get("threat_verdict", "clean")
+        yara_str = ", ".join(art.get("yara_rules", [])) or "None"
+        b_cls = f"badge-{threat.lower()}" if threat in ("clean", "suspicious", "malicious") else ""
+        dropped_rows.append(f"""
+        <tr>
+          <td class="mono">{p}</td>
+          <td class="mono" style="font-size: 11px;">{h}</td>
+          <td>{sz} B</td>
+          <td><span class="badge {b_cls}">{html.escape(threat.upper())}</span></td>
+          <td>{html.escape(yara_str)}</td>
+        </tr>
+        """)
+    dropped_table = "".join(dropped_rows) or "<tr><td colspan='5' style='color: var(--text-muted);'>No dropped artifacts recorded.</td></tr>"
+
+    # Indicators of Compromise section
+    iocs_data = report_data.get("iocs", {})
+    net_iocs = iocs_data.get("network", [])
+    ioc_rows = []
+    for net in net_iocs:
+        ioc_rows.append(f"""
+        <tr>
+          <td><span class="tag">{html.escape(str(net.get("type", "domain")).upper())}</span></td>
+          <td class="mono"><strong>{html.escape(str(net.get("value", "")))}</strong></td>
+          <td>{html.escape(str(net.get("protocol", "TCP")))}</td>
+          <td>+{float(net.get("first_seen", 0.0)):.2f}s</td>
+        </tr>
+        """)
+    ioc_table = "".join(ioc_rows) or "<tr><td colspan='4' style='color: var(--text-muted);'>No network IOCs recorded.</td></tr>"
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -249,6 +285,41 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         <tr><th>SHA256</th><td>{sha256}</td></tr>
         <tr><th>MD5</th><td>{md5}</td></tr>
         <tr><th>SHA1</th><td>{sha1}</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Dropped File Artifacts (In-Flight Static Scans)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Path</th>
+            <th>SHA-256</th>
+            <th>Size</th>
+            <th>Verdict</th>
+            <th>YARA Rules</th>
+          </tr>
+        </thead>
+        <tbody>
+          {dropped_table}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Network Indicators of Compromise (IOCs)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Type</th>
+            <th>Indicator Value</th>
+            <th>Protocol</th>
+            <th>First Seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ioc_table}
+        </tbody>
       </table>
     </div>
 
@@ -305,6 +376,8 @@ def generate_forensic_report(
     static_result: StaticAnalysisResult | None = None,
     duration_sec: int = 120,
     output_dir: Path | None = None,
+    dropped_artifacts: list[dict[str, Any]] | None = None,
+    iocs: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Generate both JSON and standalone HTML reports and write to disk."""
     # 1. Process tree
@@ -346,6 +419,8 @@ def generate_forensic_report(
         "verdict": verdict.to_dict(),
         "process_tree": process_tree_dicts,
         "network_sinks": [s.to_dict() for s in network_sinks],
+        "dropped_artifacts": dropped_artifacts or [],
+        "iocs": iocs or {},
         "events_count": len(events),
         "timeline": timeline,
     }

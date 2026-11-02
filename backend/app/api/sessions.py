@@ -360,6 +360,56 @@ async def get_session_process_strings(session_id: str, pid: int) -> dict[str, An
     }
 
 
+@router.get("/{session_id}/iocs")
+async def get_session_iocs(session_id: str) -> dict[str, Any]:
+    """Retrieve aggregated real-time IOC bundle for this session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return session.get_iocs().to_dict()
+
+
+@router.get("/{session_id}/iocs/export")
+async def export_session_iocs(session_id: str, format: str = "stix2") -> Response:
+    """Export session IOC bundle as STIX 2.1 JSON, CSV, or TXT."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    bundle = session.get_iocs()
+    fmt = format.lower().strip()
+
+    if fmt == "stix2":
+        content = json.dumps(bundle.to_stix2(), indent=2)
+        return Response(
+            content=content,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.stix2.json"'},
+        )
+    elif fmt == "csv":
+        content = bundle.to_csv()
+        return Response(
+            content=content,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.csv"'},
+        )
+    elif fmt == "txt":
+        content = bundle.to_txt()
+        return Response(
+            content=content,
+            media_type="text/plain",
+            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.txt"'},
+        )
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid format '{format}'. Supported formats: stix2, csv, txt",
+        )
+
+
 @router.get("/{session_id}/report")
 async def get_session_report(session_id: str) -> dict[str, Any]:
     """Retrieve complete forensic analysis JSON report bundle."""

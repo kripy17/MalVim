@@ -132,14 +132,22 @@ def scan_yara_rules(data: bytes, rules_dir: Path | None = None) -> list[dict[str
     return matches
 
 
-def analyze_sample(sample_path: Path | str, rules_dir: Path | None = None) -> StaticAnalysisResult:
-    """Execute complete static analysis pipeline on a target sample."""
-    path = Path(sample_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Sample not found: {path}")
+def analyze_sample(
+    sample_target: Path | str | bytes,
+    rules_dir: Path | None = None,
+    filename: str | None = None,
+) -> StaticAnalysisResult:
+    """Execute complete static analysis pipeline on a target sample path or raw bytes."""
+    if isinstance(sample_target, bytes):
+        data = sample_target
+        name = filename or "sample.bin"
+    else:
+        path = Path(sample_target)
+        if not path.exists():
+            raise FileNotFoundError(f"Sample not found: {path}")
+        data = path.read_bytes()
+        name = filename or path.name
 
-    data = path.read_bytes()
-    name = path.name
     size = len(data)
 
     hashes = {

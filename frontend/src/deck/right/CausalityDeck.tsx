@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   GitBranch,
   ListFilter,
@@ -6,6 +6,7 @@ import {
   ShieldAlert,
   Radio,
   Flame,
+  Fingerprint,
 } from 'lucide-react';
 import {
   AnalysisEvent,
@@ -18,6 +19,7 @@ import { ProcessTreeDag } from './ProcessTreeDag';
 import { EventTimeline } from './EventTimeline';
 import { NetworkSinksView } from './NetworkSinksView';
 import { AttackMatrixView } from './AttackMatrixView';
+import { IocView } from './IocView';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -34,7 +36,7 @@ interface CausalityDeckProps {
   sessionId?: string;
 }
 
-type TabType = 'dag' | 'events' | 'network' | 'attack';
+type TabType = 'dag' | 'events' | 'network' | 'iocs' | 'attack';
 
 export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   tree,
@@ -51,6 +53,14 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   sessionId,
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('dag');
+
+  const iocCount = useMemo(() => {
+    const netCount = networkSinks.length;
+    const fileCount = events.filter(
+      (e) => e.category === 'file' && (e.action === 'write' || e.action === 'create')
+    ).length;
+    return netCount + fileCount > 0 ? netCount + fileCount : 1;
+  }, [networkSinks, events]);
 
   return (
     <div className="panel flex flex-col h-full overflow-hidden bg-base/90 border border-subtle">
@@ -99,6 +109,21 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             <span>Network Sinks</span>
             <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
               {networkSinks.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('iocs')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+              activeTab === 'iocs'
+                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
+                : 'text-muted hover:text-primary hover:bg-elevated'
+            }`}
+          >
+            <Fingerprint className="h-3.5 w-3.5 text-cyan-400" />
+            <span>IOCs</span>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+              {iocCount}
             </span>
           </button>
 
@@ -157,6 +182,13 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         )}
         {activeTab === 'network' && (
           <NetworkSinksView sinks={networkSinks} sessionId={sessionId} />
+        )}
+        {activeTab === 'iocs' && (
+          <IocView
+            sessionId={sessionId}
+            events={events}
+            networkSinks={networkSinks}
+          />
         )}
         {activeTab === 'attack' && <AttackMatrixView verdict={verdict} />}
       </div>

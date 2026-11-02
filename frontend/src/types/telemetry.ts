@@ -123,3 +123,37 @@ export interface VerdictSummary {
     installPath?: string;
   };
 }
+
+export interface NetworkIoc {
+  type: 'domain' | 'ipv4' | 'url';
+  value: string;
+  protocol: string;
+  first_seen: number;
+}
+
+export interface FileIoc {
+  path: string;
+  sha256: string;
+  size: number;
+  yara_rules: string[];
+  threat: string;
+}
+
+export interface MitreTechniqueIoc {
+  id: string;
+  name: string;
+  tactic?: string;
+}
+
+export interface IocBundle {
+  session_id: string;
+  network: NetworkIoc[];
+  files: FileIoc[];
+  mitre_techniques: MitreTechniqueIoc[];
+  counts?: {
+    network: number;
+    files: number;
+    mitre: number;
+    total: number;
+  };
+}
