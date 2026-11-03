@@ -79,11 +79,14 @@ def test_cidata_iso_generation_and_cloud_init_content(tmp_path: Path):
     from make_cidata_iso import build_cidata_iso, DEFAULT_USER_DATA, DEFAULT_META_DATA
 
     # Verify cloud-init user-data contents
+    assert "bootcmd:" in DEFAULT_USER_DATA
     assert "/etc/systemd/system/getty@tty1.service.d/autologin.conf" in DEFAULT_USER_DATA
     assert "--autologin root" in DEFAULT_USER_DATA
     assert "malvim-agent.service" in DEFAULT_USER_DATA
     assert "systemctl enable --now malvim-agent.service" in DEFAULT_USER_DATA
     assert "/usr/local/bin/agent_launcher.sh" in DEFAULT_USER_DATA
+    assert "modprobe 9pnet_virtio 9p" in DEFAULT_USER_DATA
+    assert "systemctl restart getty@tty1.service" in DEFAULT_USER_DATA
 
     # Build ISO into tmp_path
     iso_out = tmp_path / "test_cidata.iso"

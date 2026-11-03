@@ -108,6 +108,10 @@ cat << 'EOF' > "${SEED_TMP}/user-data"
 #cloud-config
 preserve_hostname: false
 manage_etc_hosts: true
+bootcmd:
+  - mkdir -p /etc/systemd/system/getty@tty1.service.d
+  - printf "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear %%I 38400 linux\n" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
+  - systemctl daemon-reload
 users:
   - name: root
     lock_passwd: false
@@ -140,6 +144,7 @@ write_files:
     content: |
       #!/bin/sh
       set -e
+      modprobe 9pnet_virtio 9p 2>/dev/null || true
       mkdir -p /mnt/guest 2>/dev/null || true
       if ! mountpoint -q /mnt/guest 2>/dev/null; then
           mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
@@ -159,11 +164,14 @@ write_files:
       fi
       exit 1
 runcmd:
+  - modprobe 9pnet_virtio 9p || true
   - mkdir -p /mnt/guest
   - mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest || true
-  - chmod +x /usr/local/bin/agent_launcher.sh || true
   - systemctl daemon-reload
+  - systemctl restart getty@tty1.service || true
+  - chmod +x /usr/local/bin/agent_launcher.sh || true
   - systemctl enable --now malvim-agent.service
+  - systemctl restart malvim-agent.service || true
 EOF
 
 if command -v python3 &>/dev/null && [ -f "${SCRIPT_DIR}/make_cidata_iso.py" ]; then

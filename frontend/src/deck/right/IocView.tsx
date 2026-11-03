@@ -10,7 +10,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   AlertTriangle,
-  RefreshCw,
   ExternalLink,
   Layers,
 } from 'lucide-react';
@@ -34,9 +33,8 @@ export const IocView: React.FC<IocViewProps> = ({
   networkSinks = [],
 }) => {
   const [iocBundle, setIocBundle] = useState<IocBundle | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedHashes, setCopiedHashes] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'network' | 'files'>('all');
 
@@ -48,7 +46,6 @@ export const IocView: React.FC<IocViewProps> = ({
 
     let isMounted = true;
     const fetchIocs = async () => {
-      setIsLoading(true);
       try {
         const resp = await fetch(`/api/v1/sessions/${sessionId}/iocs`);
         if (resp.ok && isMounted) {
@@ -56,9 +53,7 @@ export const IocView: React.FC<IocViewProps> = ({
           setIocBundle(data);
         }
       } catch (err) {
-        console.error('Failed to fetch session IOCs:', err);
-      } finally {
-        if (isMounted) setIsLoading(false);
+        console.warn('Failed to fetch session IOCs:', err);
       }
     };
 
@@ -79,7 +74,7 @@ export const IocView: React.FC<IocViewProps> = ({
 
     networkSinks.forEach((s) => {
       if (s.type === 'dns') {
-        const domain = s.request.replace(/^(A|AAAA|CNAME|MX|TXT)\s+/, '').trim();
+        const domain = s.request.replace(/^(A|AAAA|CNAME|MX|TXT|PTR|NS|SOA)\s+/i, '').trim();
         if (domain && !seenNet.has(`domain:${domain}`)) {
           seenNet.add(`domain:${domain}`);
           net.push({ type: 'domain', value: domain, protocol: 'DNS', first_seen: s.relative_sec });
@@ -87,7 +82,12 @@ export const IocView: React.FC<IocViewProps> = ({
       } else if (s.type === 'http' || s.type === 'https') {
         if (s.request && !seenNet.has(`url:${s.request}`)) {
           seenNet.add(`url:${s.request}`);
-          net.push({ type: 'url', value: s.request, protocol: s.type.toUpperCase(), first_seen: s.relative_sec });
+          net.push({
+            type: 'url',
+            value: s.request,
+            protocol: s.type.toUpperCase(),
+            first_seen: s.relative_sec,
+          });
         }
       }
     });
@@ -95,27 +95,48 @@ export const IocView: React.FC<IocViewProps> = ({
     events.forEach((e) => {
       if (e.target?.domain && !seenNet.has(`domain:${e.target.domain}`)) {
         seenNet.add(`domain:${e.target.domain}`);
-        net.push({ type: 'domain', value: e.target.domain, protocol: 'DNS', first_seen: e.relative_sec });
+        net.push({
+          type: 'domain',
+          value: e.target.domain,
+          protocol: 'DNS',
+          first_seen: e.relative_sec,
+        });
       }
       if (e.target?.addr && !seenNet.has(`ipv4:${e.target.addr}`) && e.target.addr !== '127.0.0.1') {
         seenNet.add(`ipv4:${e.target.addr}`);
-        net.push({ type: 'ipv4', value: e.target.addr, protocol: e.target.protocol || 'TCP', first_seen: e.relative_sec });
+        net.push({
+          type: 'ipv4',
+          value: e.target.addr,
+          protocol: e.target.protocol || 'TCP',
+          first_seen: e.relative_sec,
+        });
       }
     });
 
     const files: FileIoc[] = [];
     const seenFiles = new Set<string>();
     events.forEach((e) => {
-      if (e.category === 'file' && (e.action === 'write' || e.action === 'create' || e.action === 'execve')) {
+      if (
+        e.category === 'file' &&
+        (e.action === 'write' || e.action === 'create' || e.action === 'execve')
+      ) {
         const p = e.target?.path || '';
         if (p && !seenFiles.has(p)) {
           seenFiles.add(p);
+          const details = (e.target?.details as Record<string, unknown>) || {};
           files.push({
             path: p,
-            sha256: String((e.target?.details as any)?.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
-            size: Number((e.target?.details as any)?.size) || 1024,
+            sha256: String(
+              details.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+            ),
+            size: Number(details.size) || 1024,
             yara_rules: e.tags.filter((t) => t.startsWith('YARA') || t.includes('Malware')),
-            threat: e.severity === 'malicious' ? 'malicious' : e.severity === 'suspicious' ? 'suspicious' : 'clean',
+            threat:
+              e.severity === 'malicious'
+                ? 'malicious'
+                : e.severity === 'suspicious'
+                ? 'suspicious'
+                : 'clean',
           });
         }
       }
@@ -129,10 +150,10 @@ export const IocView: React.FC<IocViewProps> = ({
     };
   }, [iocBundle, networkSinks, events, sessionId]);
 
-  const copyToClipboard = (text: string) => {
+  const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
-    setCopiedValue(text);
-    setTimeout(() => setCopiedValue(null), 2000);
+    setCopiedKey(id);
+    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleCopyHashes = () => {
@@ -152,7 +173,7 @@ export const IocView: React.FC<IocViewProps> = ({
     // Client-side fallback export
     let content = '';
     let mime = 'text/plain';
-    let filename = `malvim_iocs.${format === 'stix2' ? 'json' : 'csv'}`;
+    const filename = `openware_iocs.${format === 'stix2' ? 'json' : 'csv'}`;
 
     if (format === 'stix2') {
       mime = 'application/json';
@@ -176,7 +197,9 @@ export const IocView: React.FC<IocViewProps> = ({
     } else {
       mime = 'text/csv';
       const lines = ['type,value,protocol,first_seen'];
-      synthesizedBundle.network.forEach((n) => lines.push(`network,${n.value},${n.protocol},${n.first_seen}`));
+      synthesizedBundle.network.forEach((n) =>
+        lines.push(`network,${n.value},${n.protocol},${n.first_seen}`)
+      );
       synthesizedBundle.files.forEach((f) => lines.push(`file,${f.sha256},N/A,0`));
       content = lines.join('\n');
     }
@@ -197,7 +220,10 @@ export const IocView: React.FC<IocViewProps> = ({
     if (!searchQuery.trim()) return synthesizedBundle.network;
     const q = searchQuery.toLowerCase();
     return synthesizedBundle.network.filter(
-      (n) => n.value.toLowerCase().includes(q) || n.type.toLowerCase().includes(q) || n.protocol.toLowerCase().includes(q)
+      (n) =>
+        n.value.toLowerCase().includes(q) ||
+        n.type.toLowerCase().includes(q) ||
+        n.protocol.toLowerCase().includes(q)
     );
   }, [synthesizedBundle.network, searchQuery, filterType]);
 
@@ -206,182 +232,201 @@ export const IocView: React.FC<IocViewProps> = ({
     if (!searchQuery.trim()) return synthesizedBundle.files;
     const q = searchQuery.toLowerCase();
     return synthesizedBundle.files.filter(
-      (f) => f.path.toLowerCase().includes(q) || f.sha256.toLowerCase().includes(q) || f.threat.toLowerCase().includes(q)
+      (f) =>
+        f.path.toLowerCase().includes(q) ||
+        f.sha256.toLowerCase().includes(q) ||
+        f.threat.toLowerCase().includes(q)
     );
   }, [synthesizedBundle.files, searchQuery, filterType]);
 
   const totalIocsCount = synthesizedBundle.network.length + synthesizedBundle.files.length;
 
   return (
-    <div className="flex flex-col h-full overflow-hidden p-3 font-mono text-xs space-y-3">
-      {/* Top Header & Export Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-surface/70 border border-subtle">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400">
-            <Fingerprint className="h-4 w-4" />
+    <div className="flex flex-col h-full overflow-hidden bg-[#0a0f1d] font-mono text-xs select-none">
+      {/* High-Density Top Toolbar */}
+      <div className="h-9 px-2.5 border-b border-slate-800 bg-[#080C14] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          {/* Search Input */}
+          <div className="relative w-56 max-w-xs shrink-0">
+            <Search className="absolute left-2 top-2 h-3.5 w-3.5 text-slate-500" />
+            <input
+              type="text"
+              placeholder="Search IOCs, hashes, domains..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-7 pr-2 py-1 text-[11px] bg-slate-900 border border-slate-800 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+            />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-100 uppercase tracking-tight text-xs">
-                Real-Time IOC Aggregator
-              </span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-bold">
-                {totalIocsCount} Total
-              </span>
-            </div>
-            <div className="text-[10px] text-faint">
-              STIX 2.1 &amp; CSV SOC Export Readiness
-            </div>
+
+          {/* Filter Chips */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => setFilterType('all')}
+              className={`px-2 py-0.5 rounded text-[11px] transition-colors cursor-pointer ${
+                filterType === 'all'
+                  ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All ({totalIocsCount})
+            </button>
+            <button
+              onClick={() => setFilterType('network')}
+              className={`px-2 py-0.5 rounded text-[11px] transition-colors flex items-center gap-1 cursor-pointer ${
+                filterType === 'network'
+                  ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Globe className="h-3 w-3 text-cyan-400" />
+              <span>Network ({synthesizedBundle.network.length})</span>
+            </button>
+            <button
+              onClick={() => setFilterType('files')}
+              className={`px-2 py-0.5 rounded text-[11px] transition-colors flex items-center gap-1 cursor-pointer ${
+                filterType === 'files'
+                  ? 'bg-slate-800 text-indigo-300 font-semibold border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <FileCode className="h-3 w-3 text-indigo-400" />
+              <span>Files &amp; Hashes ({synthesizedBundle.files.length})</span>
+            </button>
           </div>
         </div>
 
-        {/* Action Export Buttons */}
-        <div className="flex items-center gap-1.5">
+        {/* Action Buttons: Copy Hashes, Export STIX 2.1, CSV */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
-            type="button"
-            onClick={() => handleExport('stix2')}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] transition-colors shadow-sm"
-            title="Download OASIS STIX 2.1 JSON Threat Bundle"
+            onClick={handleCopyHashes}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[11px] font-medium transition-colors cursor-pointer border border-slate-700"
+            title="Copy all unique SHA256 hashes newline-separated"
           >
-            <Download className="h-3 w-3" />
-            <span>Export STIX 2.1</span>
+            {copiedHashes ? (
+              <Check className="h-3 w-3 text-emerald-400" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            <span>{copiedHashes ? 'Copied' : 'Copy Hashes'}</span>
           </button>
 
           <button
-            type="button"
+            onClick={() => handleExport('stix2')}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-mono text-[11px] font-semibold transition-colors cursor-pointer shadow-sm"
+            title="Export STIX 2.1 Threat Intelligence JSON"
+          >
+            <Download className="h-3 w-3" />
+            <span>STIX 2.1</span>
+          </button>
+
+          <button
             onClick={() => handleExport('csv')}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-slate-200 hover:text-white text-[11px] transition-colors"
-            title="Download CSV for SIEM / Excel ingestion"
+            className="hidden sm:flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[11px] transition-colors cursor-pointer border border-slate-700"
+            title="Export CSV"
           >
             <Download className="h-3 w-3" />
             <span>CSV</span>
           </button>
-
-          <button
-            type="button"
-            onClick={handleCopyHashes}
-            disabled={synthesizedBundle.files.length === 0}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-slate-200 hover:text-white text-[11px] transition-colors disabled:opacity-50"
-            title="Copy all unique SHA-256 hashes to clipboard"
-          >
-            {copiedHashes ? (
-              <>
-                <Check className="h-3 w-3 text-emerald-400" />
-                <span className="text-emerald-400">Copied!</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3 w-3 text-cyan-400" />
-                <span>Copy Hashes</span>
-              </>
-            )}
-          </button>
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-faint" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search IOCs by domain, IP, hash, or path..."
-            className="w-full bg-inset border border-subtle rounded-lg pl-8 pr-3 py-1 text-xs font-mono text-slate-200 placeholder:text-faint focus:outline-none focus:border-indigo-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 bg-surface/50 border border-subtle p-0.5 rounded-lg text-[11px]">
-          <button
-            onClick={() => setFilterType('all')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              filterType === 'all' ? 'bg-indigo-600 text-white font-semibold' : 'text-faint hover:text-primary'
-            }`}
-          >
-            All ({totalIocsCount})
-          </button>
-          <button
-            onClick={() => setFilterType('network')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              filterType === 'network' ? 'bg-indigo-600 text-white font-semibold' : 'text-faint hover:text-primary'
-            }`}
-          >
-            Network ({synthesizedBundle.network.length})
-          </button>
-          <button
-            onClick={() => setFilterType('files')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              filterType === 'files' ? 'bg-indigo-600 text-white font-semibold' : 'text-faint hover:text-primary'
-            }`}
-          >
-            Files ({synthesizedBundle.files.length})
-          </button>
-        </div>
-      </div>
-
-      {/* Main IOC Content Panes */}
-      <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-        {/* Network Indicators Section */}
-        {filterType !== 'files' && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase">
-              <span className="flex items-center gap-1.5 text-cyan-400">
-                <Globe className="h-3.5 w-3.5" />
-                <span>Network IOCs ({filteredNetwork.length})</span>
-              </span>
-              <span className="text-[10px] text-faint font-normal lowercase">
-                DNS, HTTP C2 &amp; Direct Sockets
-              </span>
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-y-auto p-2 space-y-3">
+        {/* Section 1: File Hashes & Dropped Binaries */}
+        {(filterType === 'all' || filterType === 'files') && (
+          <div className="rounded border border-slate-800 bg-[#080C14] overflow-hidden">
+            {/* Section Header */}
+            <div className="h-7 px-2.5 bg-slate-900/60 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-300">
+              <div className="flex items-center gap-1.5">
+                <FileCode className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Dropped Binaries &amp; File Hashes ({filteredFiles.length})</span>
+              </div>
             </div>
 
-            {filteredNetwork.length === 0 ? (
-              <div className="p-4 rounded-xl bg-surface/40 border border-subtle text-center text-faint text-xs">
-                No network indicators captured yet.
-              </div>
+            {/* Table Header - 28px */}
+            <div className="h-7 bg-[#080C14] border-b border-slate-800/80 text-[10px] font-mono text-slate-400 uppercase tracking-wider font-semibold px-2 flex items-center shrink-0">
+              <div className="w-48 shrink-0">File Path / Name</div>
+              <div className="w-16 shrink-0 text-right pr-2">Size</div>
+              <div className="flex-1 min-w-0 pr-2">SHA-256 Hash</div>
+              <div className="w-20 shrink-0 text-center">Threat</div>
+              <div className="w-24 shrink-0 text-right pr-1">OSINT</div>
+            </div>
+
+            {/* Rows */}
+            {filteredFiles.length === 0 ? (
+              <div className="p-3 text-center text-slate-500 text-xs">No matching file IOCs found</div>
             ) : (
-              <div className="rounded-xl border border-subtle overflow-hidden divide-y divide-subtle/40 bg-surface/30">
-                {filteredNetwork.map((net, idx) => (
+              <div>
+                {filteredFiles.map((f, idx) => (
                   <div
                     key={idx}
-                    className="p-2 flex items-center justify-between hover:bg-surface/70 transition-colors group"
+                    className="h-7 px-2 border-b border-slate-800/30 flex items-center font-mono text-xs even:bg-slate-900/25 hover:bg-slate-800/50 transition-colors"
                   >
-                    <div className="flex items-center gap-2 min-w-0 mr-2">
+                    {/* Path */}
+                    <div className="w-48 shrink-0 truncate text-slate-200 font-medium select-all" title={f.path}>
+                      {f.path}
+                    </div>
+
+                    {/* Size */}
+                    <div className="w-16 shrink-0 text-right pr-2 text-slate-400 text-[10px]">
+                      {(f.size / 1024).toFixed(1)}K
+                    </div>
+
+                    {/* SHA256 with copy */}
+                    <div className="flex-1 min-w-0 pr-2 flex items-center gap-1.5 overflow-hidden">
+                      <span className="text-slate-300 truncate font-mono text-[11px] select-all">
+                        {f.sha256}
+                      </span>
+                      <button
+                        onClick={() => handleCopy(f.sha256, `sha-${idx}`)}
+                        className="text-slate-500 hover:text-slate-200 p-0.5"
+                        title="Copy SHA256"
+                      >
+                        {copiedKey === `sha-${idx}` ? (
+                          <Check className="h-2.5 w-2.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-2.5 w-2.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Threat */}
+                    <div className="w-20 shrink-0 text-center">
                       <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${
-                          net.type === 'domain'
-                            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                            : net.type === 'ipv4'
-                            ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                            : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                          f.threat === 'malicious'
+                            ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                            : f.threat === 'suspicious'
+                            ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                            : 'bg-slate-800 text-slate-400'
                         }`}
                       >
-                        {net.type}
-                      </span>
-                      <span className="text-slate-100 font-semibold truncate select-all" title={net.value}>
-                        {net.value}
+                        {f.threat}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] text-faint px-1.5 py-0.5 rounded bg-inset border border-subtle">
-                        {net.protocol}
-                      </span>
-                      <span className="text-[10px] text-cyan-400 font-mono">
-                        +{net.first_seen.toFixed(2)}s
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(net.value)}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-elevated text-faint hover:text-white transition-all"
-                        title="Copy Indicator Value"
+                    {/* OSINT Links */}
+                    <div className="w-24 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                      <a
+                        href={`https://www.virustotal.com/gui/file/${f.sha256}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline"
+                        title="Search hash on VirusTotal"
                       >
-                        {copiedValue === net.value ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-indigo-400" />
-                        )}
-                      </button>
+                        <span>VT</span>
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                      <a
+                        href={`https://malware-bazaar.abuse.ch/sample/${f.sha256}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5 hover:underline"
+                        title="Search hash on MalwareBazaar"
+                      >
+                        <span>MB</span>
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
                     </div>
                   </div>
                 ))}
@@ -390,84 +435,119 @@ export const IocView: React.FC<IocViewProps> = ({
           </div>
         )}
 
-        {/* Dropped Files & Artifacts Section */}
-        {filterType !== 'network' && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase">
-              <span className="flex items-center gap-1.5 text-indigo-400">
-                <FileCode className="h-3.5 w-3.5" />
-                <span>Dropped Artifacts &amp; File Hashes ({filteredFiles.length})</span>
-              </span>
-              <span className="text-[10px] text-faint font-normal lowercase">
-                In-Flight Static Scans &amp; YARA Matches
-              </span>
+        {/* Section 2: Network Indicators (IP, Domain, URL) */}
+        {(filterType === 'all' || filterType === 'network') && (
+          <div className="rounded border border-slate-800 bg-[#080C14] overflow-hidden">
+            {/* Section Header */}
+            <div className="h-7 px-2.5 bg-slate-900/60 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-300">
+              <div className="flex items-center gap-1.5">
+                <Globe className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Network Infrastructure &amp; C2 Indicators ({filteredNetwork.length})</span>
+              </div>
             </div>
 
-            {filteredFiles.length === 0 ? (
-              <div className="p-4 rounded-xl bg-surface/40 border border-subtle text-center text-faint text-xs">
-                No dropped files or static artifacts detected.
-              </div>
+            {/* Table Header - 28px */}
+            <div className="h-7 bg-[#080C14] border-b border-slate-800/80 text-[10px] font-mono text-slate-400 uppercase tracking-wider font-semibold px-2 flex items-center shrink-0">
+              <div className="w-16 shrink-0">Type</div>
+              <div className="flex-1 min-w-0 pr-2">Indicator Value</div>
+              <div className="w-16 shrink-0 text-center">Proto</div>
+              <div className="w-16 shrink-0 text-right pr-2">First Seen</div>
+              <div className="w-32 shrink-0 text-right pr-1">OSINT Lookup</div>
+            </div>
+
+            {/* Rows */}
+            {filteredNetwork.length === 0 ? (
+              <div className="p-3 text-center text-slate-500 text-xs">No matching network IOCs found</div>
             ) : (
-              <div className="rounded-xl border border-subtle overflow-hidden divide-y divide-subtle/40 bg-surface/30">
-                {filteredFiles.map((file, idx) => (
+              <div>
+                {filteredNetwork.map((n, idx) => (
                   <div
                     key={idx}
-                    className="p-2.5 flex items-center justify-between hover:bg-surface/70 transition-colors group gap-2"
+                    className="h-7 px-2 border-b border-slate-800/30 flex items-center font-mono text-xs even:bg-slate-900/25 hover:bg-slate-800/50 transition-colors"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-bold text-slate-100 truncate text-xs" title={file.path}>
-                          {file.path}
+                    {/* Type */}
+                    <div className="w-16 shrink-0">
+                      {n.type === 'ipv4' ? (
+                        <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                          IPv4
                         </span>
-                        <span
-                          className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${
-                            file.threat === 'malicious'
-                              ? 'bg-red-500/20 text-red-300 border border-red-500/40'
-                              : file.threat === 'suspicious'
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          }`}
-                        >
-                          {file.threat}
+                      ) : n.type === 'domain' ? (
+                        <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                          DOMAIN
                         </span>
-                        <span className="text-[10px] text-faint">
-                          ({(file.size / 1024).toFixed(1)} KB)
+                      ) : (
+                        <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                          URL
                         </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 text-[10px] font-mono text-faint truncate select-all">
-                        <span className="text-indigo-400">SHA256:</span>
-                        <span className="text-slate-300 truncate" title={file.sha256}>
-                          {file.sha256}
-                        </span>
-                      </div>
-
-                      {file.yara_rules && file.yara_rules.length > 0 && (
-                        <div className="flex items-center gap-1 mt-1 flex-wrap">
-                          {file.yara_rules.map((rule, rIdx) => (
-                            <span
-                              key={rIdx}
-                              className="text-[9px] px-1 py-0.2 rounded bg-red-950/40 text-red-400 border border-red-500/30"
-                            >
-                              {rule}
-                            </span>
-                          ))}
-                        </div>
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(file.sha256)}
-                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded hover:bg-elevated text-faint hover:text-white transition-all shrink-0"
-                      title="Copy SHA-256"
-                    >
-                      {copiedValue === file.sha256 ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    {/* Indicator Value with copy */}
+                    <div className="flex-1 min-w-0 pr-2 flex items-center gap-1.5 overflow-hidden">
+                      <span className="font-medium text-slate-200 truncate select-all" title={n.value}>
+                        {n.value}
+                      </span>
+                      <button
+                        onClick={() => handleCopy(n.value, `net-${idx}`)}
+                        className="text-slate-500 hover:text-slate-200 p-0.5"
+                        title="Copy indicator"
+                      >
+                        {copiedKey === `net-${idx}` ? (
+                          <Check className="h-2.5 w-2.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-2.5 w-2.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Protocol */}
+                    <div className="w-16 shrink-0 text-center text-slate-400 text-[10px]">
+                      {n.protocol}
+                    </div>
+
+                    {/* First Seen */}
+                    <div className="w-16 shrink-0 text-right pr-2 text-cyan-400 text-[10px] font-medium">
+                      +{n.first_seen.toFixed(2)}s
+                    </div>
+
+                    {/* OSINT Links */}
+                    <div className="w-32 shrink-0 flex items-center justify-end gap-2 text-[10px]">
+                      {n.type === 'ipv4' ? (
+                        <>
+                          <a
+                            href={`https://www.shodan.io/host/${n.value}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline"
+                            title="Inspect IP on Shodan"
+                          >
+                            <span>Shodan</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                          <a
+                            href={`https://www.abuseipdb.com/check/${n.value}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5 hover:underline"
+                            title="Check reputation on AbuseIPDB"
+                          >
+                            <span>AbuseIPDB</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        </>
                       ) : (
-                        <Copy className="h-3.5 w-3.5 text-indigo-400" />
+                        <a
+                          href={`https://urlhaus.abuse.ch/browse.php?search=${encodeURIComponent(n.value)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline"
+                          title="Search on URLhaus"
+                        >
+                          <span>URLhaus</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
                       )}
-                    </button>
+                    </div>
                   </div>
                 ))}
               </div>

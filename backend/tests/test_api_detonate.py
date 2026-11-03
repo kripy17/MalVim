@@ -8,8 +8,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from app.api.sessions import set_manager
-from app.hypervisor.models import SessionState
+from app.api.sessions import OS_BASE_IMAGES, set_manager
+from app.hypervisor.models import OSProfile, SessionState
 from app.hypervisor.overlay import enforce_base_image_readonly
 from app.hypervisor.session_manager import SessionManager
 from app.main import app
@@ -87,9 +87,10 @@ async def test_detonate_sample_upload_lifecycle(temp_detonate_env):
 
 
 @pytest.mark.asyncio
-async def test_detonate_multi_os_selection(temp_detonate_env):
+async def test_detonate_multi_os_selection(temp_detonate_env, monkeypatch):
     """Verify os_profile validation and missing OS image error handling."""
     tmpdir, base_img, manager = temp_detonate_env
+    monkeypatch.setitem(OS_BASE_IMAGES, OSProfile.WINDOWS_10, tmpdir / "missing_win10.qcow2")
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:

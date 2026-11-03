@@ -9,6 +9,7 @@
 set -e
 
 # Mount 9p shared folder from host hypervisor if not already mounted
+modprobe 9pnet_virtio 9p 2>/dev/null || true
 mkdir -p /mnt/guest 2>/dev/null || true
 if ! mountpoint -q /mnt/guest 2>/dev/null; then
     mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true

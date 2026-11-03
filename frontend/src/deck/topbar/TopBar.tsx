@@ -166,7 +166,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="font-bold tracking-tight text-xs font-mono text-slate-100">
-              MALVIM
+              OPENWARE
             </span>
             <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
               v0.1-pro
