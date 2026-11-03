@@ -712,7 +712,13 @@ async def inject_session_file(
 
     content = await file.read()
     filename = file.filename or "injected.bin"
-    target = dest_path or f"/tmp/{filename}"
+    if not dest_path:
+        if session.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+            target = f"C:\\Users\\malvim\\AppData\\Local\\Temp\\{filename}"
+        else:
+            target = f"/tmp/{filename}"
+    else:
+        target = dest_path
     success = await session.inject_file(filename=filename, content=content, dest_path=target)
     return {
         "status": "ok" if success else "failed",

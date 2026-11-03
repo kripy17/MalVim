@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="MalVim Dynamic Malware Analysis Workbench API",
+    title="OpenWare Dynamic Malware Analysis Workbench API",
     version="0.1.0",
     description="Interactive offline-first malware analysis workbench API.",
     lifespan=lifespan,
@@ -50,4 +50,4 @@ app.include_router(system_router, prefix="/api/v1")
 
 @app.get("/health")
 async def health_check():
-    return {"status": "ok", "service": "malvim-api"}
+    return {"status": "ok", "service": "openware-api"}

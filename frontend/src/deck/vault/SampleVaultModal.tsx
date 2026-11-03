@@ -176,7 +176,7 @@ export const SampleVaultModal: React.FC<SampleVaultModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-slate-100 tracking-tight">
-                  MalVim Threat Vault
+                  OpenWare Threat Vault
                 </h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
                   SQLite Persistent Archive

@@ -67,6 +67,18 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
     else setInternalTab(t);
   };
 
+  const totalDagNodes = useMemo(() => {
+    let count = 0;
+    const walk = (nodes: ProcessNode[]) => {
+      nodes.forEach((n) => {
+        count++;
+        if (n.children && n.children.length > 0) walk(n.children);
+      });
+    };
+    walk(tree);
+    return count;
+  }, [tree]);
+
   const iocCount = useMemo(() => {
     const netCount = networkSinks.length;
     const fileCount = events.filter(
@@ -103,7 +115,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             <span>Process DAG</span>
             <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">1</kbd>
             <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
-              {tree.length > 0 ? (tree[0].children ? tree[0].children.length + 2 : 1) : 0}
+              {totalDagNodes}
             </span>
           </button>
 

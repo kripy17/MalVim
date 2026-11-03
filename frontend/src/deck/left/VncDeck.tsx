@@ -35,6 +35,7 @@ interface VncDeckProps {
     data_url?: string;
   }>;
   onReturnToLive?: () => void;
+  osProfile?: string;
 }
 
 export const VncDeck: React.FC<VncDeckProps> = ({
@@ -48,6 +49,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   timeTravelTime = null,
   keyframes = [],
   onReturnToLive,
+  osProfile,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
@@ -77,11 +79,15 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
   const injectFile = async (file: File) => {
     setIsInjecting(true);
+    const isWindows = osProfile && osProfile.toLowerCase().includes('win');
+    const defaultDest = isWindows
+      ? `C:\\Users\\malvim\\AppData\\Local\\Temp\\${file.name}`
+      : `/tmp/${file.name}`;
     try {
       if (sessionId && connectionMode === 'live_ws') {
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('dest_path', `/tmp/${file.name}`);
+        formData.append('dest_path', defaultDest);
         const res = await fetch(`/api/v1/sessions/${sessionId}/inject_file`, {
           method: 'POST',
           body: formData,
@@ -90,7 +96,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           throw new Error(`Upload failed HTTP ${res.status}`);
         }
       }
-      setToastMessage(`File injected to /tmp/${file.name}`);
+      setToastMessage(`File injected to ${defaultDest}`);
       setTimeout(() => setToastMessage(null), 3500);
     } catch (err: any) {
       setToastMessage(`Failed injecting ${file.name}`);

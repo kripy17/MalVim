@@ -290,6 +290,7 @@ export const AnalystCockpit: React.FC = () => {
             timeTravelTime={timeTravelTime}
             keyframes={keyframes}
             onReturnToLive={() => setTimeTravelTime(null)}
+            osProfile={session.osProfile}
           />
         </div>
 

@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.analysis.reporter import generate_forensic_report
 from app.api.sessions import get_manager
-from app.hypervisor.models import SessionConfig, SessionState, SessionStatus
+from app.hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus
 from app.hypervisor.session_manager import HypervisorSession
 from app.main import app
 
@@ -199,3 +199,37 @@ async def test_keyframe_capture_and_endpoints(tmp_path):
 
     finally:
         manager._sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_cross_os_file_injection_default_paths(tmp_path):
+    """Verify session.inject_file selects C:\\Users\\malvim\\AppData\\Local\\Temp for Windows and /tmp for Linux."""
+    # 1. Linux session
+    cfg_linux = SessionConfig(
+        session_id="sess_inj_linux",
+        custom_sessions_dir=tmp_path / "sessions_linux",
+        os_profile=OSProfile.LINUX_UBUNTU,
+    )
+    sess_linux = HypervisorSession(config=cfg_linux, vnc_display=21, ws_port=6091)
+    sess_linux._virtio_reader = MagicMock()
+    sess_linux._virtio_reader.send_command = AsyncMock(return_value=True)
+
+    await sess_linux.inject_file(filename="helper.sh", content=b"echo 1")
+    sess_linux._virtio_reader.send_command.assert_awaited_once()
+    cmd_linux = sess_linux._virtio_reader.send_command.call_args[0][0]
+    assert cmd_linux["path"] == "/tmp/helper.sh"
+
+    # 2. Windows session
+    cfg_win = SessionConfig(
+        session_id="sess_inj_win",
+        custom_sessions_dir=tmp_path / "sessions_win",
+        os_profile=OSProfile.WINDOWS_10,
+    )
+    sess_win = HypervisorSession(config=cfg_win, vnc_display=22, ws_port=6092)
+    sess_win._virtio_reader = MagicMock()
+    sess_win._virtio_reader.send_command = AsyncMock(return_value=True)
+
+    await sess_win.inject_file(filename="tool.exe", content=b"MZ\x90")
+    sess_win._virtio_reader.send_command.assert_awaited_once()
+    cmd_win = sess_win._virtio_reader.send_command.call_args[0][0]
+    assert cmd_win["path"] == "C:\\Users\\malvim\\AppData\\Local\\Temp\\tool.exe"

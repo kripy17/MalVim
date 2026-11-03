@@ -622,7 +622,10 @@ class HypervisorSession:
         chmod: str = "0755",
     ) -> bool:
         """Inject auxiliary file payload to guest filesystem over VirtIO serial socket."""
-        target_path = dest_path or f"/tmp/{filename}"
+        if self.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+            target_path = dest_path or f"C:\\Users\\malvim\\AppData\\Local\\Temp\\{filename}"
+        else:
+            target_path = dest_path or f"/tmp/{filename}"
         content_b64 = base64.b64encode(content).decode("ascii")
         if not self._virtio_reader:
             return False
