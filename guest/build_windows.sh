@@ -153,7 +153,23 @@ for tool in genisoimage mkisofs xorrisofs; do
   fi
 done
 
-if [[ -n "${ISO_TOOL}" ]]; then
+PYTHON_BIN=""
+if [[ -f "${SCRIPT_DIR}/../.venv/bin/python3" ]]; then
+  PYTHON_BIN="${SCRIPT_DIR}/../.venv/bin/python3"
+elif command -v python3 &>/dev/null; then
+  PYTHON_BIN="python3"
+fi
+
+if [[ -n "${PYTHON_BIN}" && -f "${SCRIPT_DIR}/make_unattend_iso.py" ]]; then
+  echo "[+] Building unattended OEMDRV ISO with ${PYTHON_BIN}..."
+  "${PYTHON_BIN}" "${SCRIPT_DIR}/make_unattend_iso.py" "${UNATTEND_ISO}" "${PROVISION_DIR}" 2>/dev/null || true
+  if [[ -f "${UNATTEND_ISO}" ]]; then
+    echo "[✓] Built unattended installation media at ${UNATTEND_ISO}"
+    UNATTEND_DRIVE_ARGS=("-drive" "file=${UNATTEND_ISO},media=cdrom")
+  fi
+fi
+
+if [[ ${#UNATTEND_DRIVE_ARGS[@]} -eq 0 && -n "${ISO_TOOL}" ]]; then
   echo "[+] Building unattended ISO using ${ISO_TOOL} (OEMDRV)..."
   "${ISO_TOOL}" -J -r -V "OEMDRV" -o "${UNATTEND_ISO}" "${PROVISION_DIR}" 2>/dev/null || true
   if [[ -f "${UNATTEND_ISO}" ]]; then
@@ -163,8 +179,8 @@ if [[ -n "${ISO_TOOL}" ]]; then
 fi
 
 if [[ ${#UNATTEND_DRIVE_ARGS[@]} -eq 0 ]]; then
-  echo "[*] Using QEMU virtual VFAT drive for unattended setup media..."
-  UNATTEND_DRIVE_ARGS=("-drive" "file=fat:ro:${PROVISION_DIR},format=raw")
+  echo "[*] Using QEMU virtual VFAT CD-ROM drive for unattended setup media..."
+  UNATTEND_DRIVE_ARGS=("-drive" "file=fat:ro:${PROVISION_DIR},media=cdrom,readonly=on")
 fi
 
 # 6. Check Windows installation ISO
