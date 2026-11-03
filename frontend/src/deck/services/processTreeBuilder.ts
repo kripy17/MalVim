@@ -120,8 +120,11 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
     }
 
     if (ev.action === 'exit' || ev.action === 'killed') {
-      node.status = 'exited';
+      node.status = 'terminated';
       node.endTimeSec = ev.relative_sec;
+      if (node.endTimeSec !== null && node.endTimeSec !== undefined) {
+        node.durationSec = Math.max(0, node.endTimeSec - node.startTimeSec);
+      }
     }
   }
 
@@ -141,8 +144,19 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
 
   const roots: ProcessNode[] = [];
   nodeMap.forEach((node) => {
-    if (node.ppid && nodeMap.has(node.ppid) && node.ppid !== node.pid) {
-      const parent = nodeMap.get(node.ppid)!;
+    // Unconditionally retain any process tagged with sample_root, execution:entry,
+    // payload:dropped, or having node.eventCount > 0 in the roots array even if terminated.
+    const isDetonationRoot =
+      node.tags.some(
+        (t) => t === 'sample_root' || t === 'execution:entry' || t === 'payload:dropped'
+      ) || node.eventCount > 0;
+
+    const isSampleEntry = node.tags.some((t) => t === 'sample_root' || t === 'execution:entry');
+
+    const parent = node.ppid ? nodeMap.get(node.ppid) : null;
+    const parentIsDetonation = parent ? hasDetonationActivity(parent) : false;
+
+    if (!isSampleEntry && parent && parent.pid !== node.pid && (!isDetonationRoot || parentIsDetonation)) {
       if (!parent.children.some((c) => c.pid === node.pid)) {
         parent.children.push(node);
       }

@@ -202,6 +202,10 @@ class VirtioReader:
                     start_time_ns=self._start_time_ns,
                 )
 
+                now_ns = time.time_ns()
+                elapsed_sec = max(0.0, (now_ns - self._start_time_ns) / 1_000_000_000.0)
+                event.relative_sec = round(elapsed_sec, 2)
+
                 # Push sample whenever the guest agent signals it is ready and listening
                 if event.action in ("ready", "handshake", "status") and not self._payload_acknowledged and self.sample_payload:
                     await self.send_sample_payload()

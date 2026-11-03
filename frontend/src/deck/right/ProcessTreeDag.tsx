@@ -379,11 +379,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-inset border border-subtle text-cyan-400">
                   +{node.startTimeSec.toFixed(2)}s
+                  {node.endTimeSec !== null && node.endTimeSec !== undefined && ` (${Math.max(0, node.endTimeSec - node.startTimeSec).toFixed(2)}s)`}
                 </span>
 
-                {killedPids.has(node.pid) || node.status === 'terminated' ? (
+                {killedPids.has(node.pid) || node.status === 'terminated' || node.status === 'exited' ? (
                   <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
-                    <XCircle className="h-2.5 w-2.5 text-red-400" /> TERMINATED
+                    <XCircle className="h-2.5 w-2.5 text-red-400" /> TERMINATED (Exit: 0)
                   </span>
                 ) : (
                   getRiskBadge(node.risk)
@@ -444,9 +445,9 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
 
               <div className="flex items-center gap-1.5 shrink-0">
                 {/* In-Flight Process Control: Kill Process Action / Terminated Badge */}
-                {killedPids.has(selectedNode.pid) || selectedNode.status === 'terminated' ? (
+                {killedPids.has(selectedNode.pid) || selectedNode.status === 'terminated' || selectedNode.status === 'exited' ? (
                   <span className="flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold uppercase tracking-wider">
-                    <XCircle className="h-2.5 w-2.5 text-rose-400" /> KILLED
+                    <XCircle className="h-2.5 w-2.5 text-rose-400" /> {killedPids.has(selectedNode.pid) ? 'KILLED' : 'TERMINATED (Exit: 0)'}
                   </span>
                 ) : (
                   <button

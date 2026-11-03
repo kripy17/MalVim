@@ -285,16 +285,16 @@ class InGuestAgent:
             # 1. Identify shell scripts and Python files
             cmd = [str(self.sample_path)]
             if self.sample_path.suffix in (".sh", ".bash"):
-                cmd = ["/bin/bash", str(self.sample_path)]
+                wrapped = f"/bin/bash '{self.sample_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
+                cmd = ["/bin/bash", "-c", wrapped]
             elif self.sample_path.suffix == ".py":
-                cmd = [sys.executable, str(self.sample_path)]
+                wrapped = f"{sys.executable} '{self.sample_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
+                cmd = ["/bin/bash", "-c", wrapped]
 
             # 2. Stream output directly to visible screen (ANY.RUN style)
             tty_out = None
             try:
                 tty_out = open("/dev/tty1", "w")
-                tty_out.write(f"\n>>> [OPENWARE] Executing: {self.sample_path.name} <<<\n\n")
-                tty_out.flush()
             except Exception:
                 pass
 
@@ -307,6 +307,17 @@ class InGuestAgent:
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated sample PID: %d", proc.pid)
+
+            if tty_out:
+                try:
+                    tty_out.write(
+                        "\n\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING SAMPLE: {self.sample_path.name} (PID: {proc.pid}) <<<\033[0m\n"
+                        "\033[1;36m===================================================================\033[0m\n\n"
+                    )
+                    tty_out.flush()
+                except Exception:
+                    pass
 
             self.channel.emit({
                 "category": "process",
@@ -359,16 +370,16 @@ class InGuestAgent:
             # 1. Identify shell scripts and Python files
             cmd = [str(target_path)]
             if target_path.suffix in (".sh", ".bash"):
-                cmd = ["/bin/bash", str(target_path)]
+                wrapped = f"/bin/bash '{target_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
+                cmd = ["/bin/bash", "-c", wrapped]
             elif target_path.suffix == ".py":
-                cmd = [sys.executable, str(target_path)]
+                wrapped = f"{sys.executable} '{target_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
+                cmd = ["/bin/bash", "-c", wrapped]
 
             # 2. Stream output directly to visible screen (ANY.RUN style)
             tty_out = None
             try:
                 tty_out = open("/dev/tty1", "w")
-                tty_out.write(f"\n>>> [OPENWARE] Executing: {name} <<<\n\n")
-                tty_out.flush()
             except Exception:
                 pass
 
@@ -380,6 +391,17 @@ class InGuestAgent:
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated pushed sample PID: %d", proc.pid)
+
+            if tty_out:
+                try:
+                    tty_out.write(
+                        "\n\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING SAMPLE: {name} (PID: {proc.pid}) <<<\033[0m\n"
+                        "\033[1;36m===================================================================\033[0m\n\n"
+                    )
+                    tty_out.flush()
+                except Exception:
+                    pass
 
             self.channel.emit({
                 "category": "process",

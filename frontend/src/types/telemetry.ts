@@ -92,6 +92,7 @@ export interface ProcessNode {
   cmdline: string;
   startTimeSec: number;
   endTimeSec: number | null;
+  durationSec?: number | null;
   status: 'running' | 'exited' | 'killed' | 'terminated';
   risk: EventSeverity;
   tags: string[];
