@@ -18,6 +18,7 @@ import {
   Globe,
   Database,
   AlertOctagon,
+  Binary,
 } from 'lucide-react';
 import { SessionInfo } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
@@ -40,6 +41,7 @@ interface TopBarProps {
   onCloseDetonateModal?: () => void;
   onOpenFinishModal?: () => void;
   onOpenVaultModal?: () => void;
+  onOpenCyberChef?: () => void;
 }
 
 const THEME_OPTIONS = [
@@ -72,6 +74,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloseDetonateModal,
   onOpenFinishModal,
   onOpenVaultModal,
+  onOpenCyberChef,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
@@ -297,6 +300,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Database className="h-3.5 w-3.5" />
             <span className="hidden xl:inline">Threat Vault</span>
+          </button>
+        )}
+
+        {/* CyberChef Analyst Decoder Workbench Button */}
+        {onOpenCyberChef && (
+          <button
+            onClick={onOpenCyberChef}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-purple-500/15 hover:bg-purple-500/25 active:bg-purple-500/35 border border-purple-500/40 text-purple-300 text-xs font-mono font-medium transition-colors cursor-pointer"
+            title="Open CyberChef Decoder Workbench (Ctrl+Shift+C)"
+          >
+            <Binary className="h-3.5 w-3.5 text-purple-400" />
+            <span className="hidden xl:inline">CYBERCHEF</span>
           </button>
         )}
 

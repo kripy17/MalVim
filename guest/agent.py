@@ -930,6 +930,41 @@ class InGuestAgent:
                                 continue
 
                             cmd_lower = (info.get("cmdline") or "").lower()
+
+                            # Check for Sleep-Bomb Timing Evasion (>30s)
+                            sleep_duration = 0
+                            cmd_raw = info.get("cmdline") or ""
+                            comm_raw = info.get("comm") or ""
+                            m_sleep = re.search(r"\bsleep\s+([0-9]+)", cmd_raw, re.IGNORECASE)
+                            if m_sleep:
+                                sleep_duration = int(m_sleep.group(1))
+                            elif comm_raw == "sleep" or "sleep" in comm_raw.lower():
+                                parts = cmd_raw.split()
+                                if len(parts) >= 2 and parts[1].isdigit():
+                                    sleep_duration = int(parts[1])
+
+                            if sleep_duration > 30:
+                                self.channel.emit({
+                                    "type": "alert:sleep_bomb",
+                                    "category": "alert",
+                                    "action": "sleep_bomb_detected",
+                                    "timestamp_ns": time.time_ns(),
+                                    "actor": {
+                                        "pid": pid,
+                                        "ppid": info["ppid"],
+                                        "exe": info["exe"],
+                                        "cmdline": info["cmdline"],
+                                    },
+                                    "target": {
+                                        "type": "process",
+                                        "details": {"duration_sec": sleep_duration, "pid": pid},
+                                    },
+                                    "tags": ["T1497.003", "time-based-evasion", "defense-evasion"],
+                                    "severity": "suspicious",
+                                    "source": "virtio_serial",
+                                })
+                                self.fast_forward(seconds=sleep_duration)
+
                             is_recovery_inhibit = any(pat in cmd_lower for pat in RECOVERY_INHIBIT_PATTERNS)
                             if is_recovery_inhibit:
                                 self.channel.emit({

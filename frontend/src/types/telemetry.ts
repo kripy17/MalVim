@@ -156,6 +156,29 @@ export interface MitreTechnique {
   sources?: string[];
 }
 
+export interface EvasionProbe {
+  probe_type: string;
+  description: string;
+  mitre_id: string;
+  mitigation: string;
+  status: string;
+}
+
+export interface EvasionCloakingFeature {
+  name: string;
+  status: string;
+  category: string;
+}
+
+export interface EvasionScorecard {
+  resistance_score: number;
+  resistance_status: string;
+  probes_detected_count: number;
+  mitigations_active_count: number;
+  detected_probes: EvasionProbe[];
+  cloaking_features: EvasionCloakingFeature[];
+}
+
 export interface VerdictSummary {
   verdict: 'CLEAN' | 'SUSPICIOUS' | 'MALICIOUS';
   confidence: number;
@@ -170,6 +193,7 @@ export interface VerdictSummary {
     installPath?: string;
   };
   capa?: CapaAnalysisResult;
+  evasionScorecard?: EvasionScorecard;
 }
 
 export interface NetworkIoc {

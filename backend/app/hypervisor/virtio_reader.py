@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,69 @@ def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
                 event.severity = "malicious"
         except Exception as deobf_err:
             logger.debug("Script deobfuscation error for pid %s: %s", event.actor.pid, deobf_err)
+
+    # Rule 10: Precision Sleep-Bomb Detection (T1497.003)
+    sleep_duration: int | None = None
+    if event.action == "sleep_bomb_detected":
+        if event.target and event.target.details and "duration_sec" in event.target.details:
+            try:
+                sleep_duration = int(event.target.details["duration_sec"])
+            except (ValueError, TypeError):
+                sleep_duration = 60
+        else:
+            sleep_duration = 60
+    elif event.actor.cmdline:
+        cmd_raw = event.actor.cmdline.strip()
+        m_sleep = re.search(r"\bsleep\s+([0-9]+)", cmd_raw, re.IGNORECASE)
+        m_timeout = re.search(r"\btimeout(?:\.exe)?\s+(?:/t\s+)?([0-9]+)", cmd_raw, re.IGNORECASE)
+        m_ps_sleep = re.search(r"\bStart-Sleep\s+(?:-(?:s|Seconds)\s+)?([0-9]+)", cmd_raw, re.IGNORECASE)
+        m_ping = re.search(r"\bping(?:\.exe)?\s+(?:-[nw]\s+)?([0-9]+)\s+127\.0\.0\.1", cmd_raw, re.IGNORECASE)
+        m_win_sleep = re.search(r"\bSleep\s*\(\s*([0-9]+)\s*\)", cmd_raw)
+        m_win_wait = re.search(r"\bWaitForSingleObject\s*\([^,]+,\s*([0-9]+)\s*\)", cmd_raw)
+
+        if m_sleep:
+            sleep_duration = int(m_sleep.group(1))
+        elif m_timeout:
+            sleep_duration = int(m_timeout.group(1))
+        elif m_ps_sleep:
+            sleep_duration = int(m_ps_sleep.group(1))
+        elif m_ping:
+            sleep_duration = int(m_ping.group(1))
+        elif m_win_sleep:
+            sleep_duration = int(m_win_sleep.group(1)) // 1000
+        elif m_win_wait:
+            sleep_duration = int(m_win_wait.group(1)) // 1000
+
+    if sleep_duration and sleep_duration > 30:
+        event.category = "alert"
+        event.action = "sleep_bomb_detected"
+        if event.severity != "malicious":
+            event.severity = "suspicious"
+        if not event.target:
+            event.target = EventTarget(type="process")
+        if not event.target.details:
+            event.target.details = {}
+        event.target.details["duration_sec"] = sleep_duration
+        for tag in ("T1497.003", "time-based-evasion", "defense-evasion"):
+            if tag not in event.tags:
+                event.tags.append(tag)
+
+    # Rule 11: Sandbox & Debugger Anti-Analysis Probes (T1497.001 / T1622)
+    cmd_lower = (event.actor.cmdline or "").lower()
+    reg_path_lower = (event.target.path if event.target and event.target.path else "").lower()
+    if any(k in reg_path_lower for k in ("vmware", "virtualbox", "vbox", "qemu", "red hat", "virtio", "xen", "system\\bios")):
+        for tag in ("T1497.001", "T1497", "defense-evasion", "anti-analysis"):
+            if tag not in event.tags:
+                event.tags.append(tag)
+        if event.severity == "clean":
+            event.severity = "suspicious"
+
+    if any(k in cmd_lower for k in ("ptrace_traceme", "isdebuggerpresent", "checkremotedebuggerpresent", "processdebugport")):
+        for tag in ("T1622", "anti-analysis", "defense-evasion"):
+            if tag not in event.tags:
+                event.tags.append(tag)
+        if event.severity == "clean":
+            event.severity = "suspicious"
 
     return event
 

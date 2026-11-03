@@ -69,6 +69,7 @@ class PreflightTriageReport:
     capa_findings: dict[str, Any] | None
     strings_summary: dict[str, Any]
     duration_ms: float
+    obfuscated_strings: list[dict[str, Any]] = field(default_factory=list)
     static_result: StaticAnalysisResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -177,6 +178,11 @@ class PreflightTriageEngine:
         if len(strings_intel["suspicious_keywords"]) >= 3 and initial_risk == "clean":
             initial_risk = "suspicious"
 
+        obfuscated_strings = getattr(static_result, "obfuscated_strings", [])
+        strings_intel["obfuscated_strings"] = obfuscated_strings
+        if obfuscated_strings and "obfuscated-strings" not in tags:
+            tags.append("obfuscated-strings")
+
         capa_dict = static_result.capa_results.to_dict() if static_result.capa_results else None
         duration_ms = round((time.perf_counter() - t0) * 1000, 2)
 
@@ -193,5 +199,6 @@ class PreflightTriageEngine:
             capa_findings=capa_dict,
             strings_summary=strings_intel,
             duration_ms=duration_ms,
+            obfuscated_strings=obfuscated_strings,
             static_result=static_result,
         )

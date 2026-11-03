@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import os
+import random
 import re
 import signal
 import socket
@@ -125,6 +126,23 @@ class HypervisorSession:
         self.secondary_payloads: dict[str, DroppedArtifact] = {}
         self.preflight_report: dict[str, Any] | None = None
         self.process_memory_maps: dict[int, list[dict[str, Any]]] = {}
+
+        # Legitimate Hardware Fingerprints (Phase 9 Anti-Evasion Hardening)
+        mac_prefix = random.choice(["00:1B:21", "00:E0:4C", "00:10:18"])
+        r1, r2, r3 = random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)
+        self.mac_address = f"{mac_prefix}:{r1:02X}:{r2:02X}:{r3:02X}"
+
+        model_choice = random.choice([
+            ("Samsung SSD 980 PRO 1TB", "S5GXNF0T"),
+            ("WDC WD10EZEX-08WN4A0", "WD-WCC6Y"),
+        ])
+        self.drive_model = model_choice[0]
+        self.drive_serial = f"{model_choice[1]}{random.randint(100000, 999999)}"
+
+        self.vm_uuid = str(uuid.uuid4())
+        self.asset_tag = f"Asset-{random.randint(100000, 999999)}"
+        self.smbios_serial = f"CN0G{random.randint(10000000, 99999999)}"
+
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -149,7 +167,9 @@ class HypervisorSession:
             "-name",
             f"malvim-{self.session_id}",
             "-drive",
-            f"file={self.overlay_path.resolve()},format=qcow2,if=virtio",
+            f"file={self.overlay_path.resolve()},format=qcow2,if=none,id=hd0",
+            "-device",
+            f"virtio-blk-pci,drive=hd0,serial={self.drive_serial}",
             "-vga",
             "std",
             "-vnc",
@@ -223,11 +243,18 @@ class HypervisorSession:
             else:
                 args.extend(["-cpu", "qemu64"])
 
-        # Anti-Sandbox Cloaking: Dell OptiPlex / AMI BIOS flags to mask SeaBIOS/QEMU strings
+        # Anti-Sandbox Cloaking: Randomized Dell OptiPlex / AMI BIOS flags & chassis asset tag
         args.extend([
-            "-smbios", 'type=0,vendor="American Megatrends Inc.",version="F.20",date="06/15/2022"',
-            "-smbios", 'type=1,manufacturer="Dell Inc.",product="OptiPlex 7090",version="1.0",serial="CN0G87654321"',
-            "-smbios", 'type=2,manufacturer="Dell Inc.",product="0XG59M"',
+            "-uuid",
+            self.vm_uuid,
+            "-smbios",
+            'type=0,vendor="American Megatrends Inc.",version="F.20",date="06/15/2022"',
+            "-smbios",
+            f'type=1,manufacturer="Dell Inc.",product="OptiPlex 7090",version="1.0",serial="{self.smbios_serial}",uuid={self.vm_uuid}',
+            "-smbios",
+            'type=2,manufacturer="Dell Inc.",product="0XG59M"',
+            "-smbios",
+            f'type=3,manufacturer="Dell Inc.",serial="{self.smbios_serial}",asset="{self.asset_tag}"',
         ])
 
         if self.config.enable_virtio:
@@ -251,7 +278,7 @@ class HypervisorSession:
                 "-netdev",
                 f"user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}",
                 "-device",
-                "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
+                f"virtio-net-pci,netdev=net0,mac={self.mac_address}",
                 "-object",
                 f"filter-dump,id=dump0,netdev=net0,file={pcap_file}",
             ])
@@ -515,6 +542,17 @@ class HypervisorSession:
                         self.scan_web_landing(b"", headers_txt)
                     except Exception as err:
                         logger.debug("Failed scanning http headers: %s", err)
+
+        # Precision Sleep-Bomb Acceleration (T1497.003)
+        if event.action == "sleep_bomb_detected" or "T1497.003" in event.tags:
+            dur = 60
+            if event.target and event.target.details and "duration_sec" in event.target.details:
+                try:
+                    dur = int(event.target.details["duration_sec"])
+                except (ValueError, TypeError):
+                    dur = 60
+            logger.info("Auto-accelerating detected sleep-bomb (%ds) for session %s", dur, self.session_id)
+            asyncio.create_task(self.fast_forward(seconds=dur))
 
     async def kill_process(self, pid: int) -> bool:
         """Send in-flight SIGKILL command to guest agent for target PID."""

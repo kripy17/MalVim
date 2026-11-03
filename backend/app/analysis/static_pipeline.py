@@ -44,6 +44,7 @@ class StaticAnalysisResult:
     initial_risk: str = "clean"  # clean, suspicious, malicious
     tags: list[str] = field(default_factory=list)
     capa_results: CapaAnalysisResult | None = None
+    obfuscated_strings: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -202,6 +203,16 @@ def analyze_sample(
         if any(ns in cap.namespace for ns in ("impact/ransomware", "execution/injection", "credential-access")):
             initial_risk = "malicious"
 
+    # 5. Extract obfuscated strings (FLOSS stack strings & XOR loops)
+    obfuscated_strings = []
+    try:
+        from .floss_engine import FlossStringExtractor
+        obfuscated_strings = FlossStringExtractor.extract_all(data)
+        if obfuscated_strings:
+            tags.append("obfuscated-strings")
+    except Exception as exc:
+        logger.debug("FLOSS string extraction error: %s", exc)
+
     return StaticAnalysisResult(
         name=name,
         size_bytes=size,
@@ -213,4 +224,5 @@ def analyze_sample(
         initial_risk=initial_risk,
         tags=list(set(tags)),
         capa_results=capa_results,
+        obfuscated_strings=obfuscated_strings,
     )

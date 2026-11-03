@@ -4,6 +4,7 @@ import { VncDeck } from './left/VncDeck';
 import { CausalityDeck, CausalityTabType } from './right/CausalityDeck';
 import { DetonationFinishModal } from './topbar/DetonationFinishModal';
 import { SampleVaultModal } from './vault/SampleVaultModal';
+import { CyberChefDrawer } from './drawers/CyberChefDrawer';
 import { PlaybackScrubber } from './playback/PlaybackScrubber';
 import { useTelemetryFeed } from './services/useTelemetryFeed';
 import { AlertCircle, CheckCircle } from 'lucide-react';
@@ -43,6 +44,7 @@ export const AnalystCockpit: React.FC = () => {
   const [activeTheme, setActiveTheme] = useState('dark-obsidian');
   const [showDetonateModal, setShowDetonateModal] = useState(false);
   const [showVaultModal, setShowVaultModal] = useState(false);
+  const [showCyberChef, setShowCyberChef] = useState(false);
   const [activeCausalityTab, setActiveCausalityTab] = useState<CausalityTabType>('dag');
 
   // Draggable Splitter State (30% to 70% bounds, persisted to localStorage)
@@ -143,6 +145,13 @@ export const AnalystCockpit: React.FC = () => {
         return;
       }
 
+      // CyberChef Drawer: Ctrl+Shift+C or Cmd+Shift+C
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
+        e.preventDefault();
+        setShowCyberChef((prev) => !prev);
+        return;
+      }
+
       // Detonation modal: Ctrl+U or Ctrl+K or Cmd+U or Cmd+K
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'u' || e.key === 'k')) {
         e.preventDefault();
@@ -159,6 +168,10 @@ export const AnalystCockpit: React.FC = () => {
 
       // Escape: dismiss modals or clear selected PID
       if (e.key === 'Escape') {
+        if (showCyberChef) {
+          setShowCyberChef(false);
+          return;
+        }
         if (showDetonateModal) {
           setShowDetonateModal(false);
           return;
@@ -197,7 +210,7 @@ export const AnalystCockpit: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showDetonateModal, showVaultModal, isFinishModalOpen, selectedPid]);
+  }, [showDetonateModal, showVaultModal, showCyberChef, isFinishModalOpen, selectedPid]);
 
   // Handle Theme switching
   const handleSelectTheme = (theme: string, palette?: string) => {
@@ -231,6 +244,7 @@ export const AnalystCockpit: React.FC = () => {
         onCloseDetonateModal={() => setShowDetonateModal(false)}
         onOpenFinishModal={() => setIsFinishModalOpen(true)}
         onOpenVaultModal={() => setShowVaultModal(true)}
+        onOpenCyberChef={() => setShowCyberChef(true)}
         onDetonateSuccess={(data) => {
           const port =
             data.session?.ws_port ||
@@ -374,6 +388,14 @@ export const AnalystCockpit: React.FC = () => {
           rehydrateSession(bundle);
           setShowVaultModal(false);
         }}
+      />
+
+      {/* Embedded CyberChef Forensic Decoder Drawer */}
+      <CyberChefDrawer
+        isOpen={showCyberChef}
+        onClose={() => setShowCyberChef(false)}
+        sessionId={session.id}
+        selectedPid={selectedPid}
       />
     </div>
   );

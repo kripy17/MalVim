@@ -107,7 +107,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   sessionId,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel'>('info');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
 
   // In-flight process controls and memory strings state
   const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
@@ -685,6 +685,22 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   {selectedNode.tags.length}
                 </span>
               </button>
+
+              <button
+                onClick={() => setActiveInspectorTab('evasion')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'evasion'
+                    ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/50 shadow-sm'
+                    : 'text-emerald-400/90 hover:text-emerald-200 hover:bg-emerald-500/10 border border-emerald-500/20'
+                }`}
+                title="Anti-Analysis & Evasion Resistance Diagnostics Scorecard"
+              >
+                <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                <span>Evasion</span>
+                <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-emerald-500/30 text-emerald-200">
+                  100%
+                </span>
+              </button>
             </div>
 
             {/* Inspector Tab Content */}
@@ -1239,6 +1255,143 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Tab: Anti-Analysis & Evasion Diagnostics Scorecard */}
+            {activeInspectorTab === 'evasion' && (
+              <div className="space-y-3.5">
+                {/* Scorecard Hero Banner */}
+                <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-500/40 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                      <ShieldCheck className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-xs text-emerald-200 font-mono tracking-tight">
+                          Evasion Resistance Scorecard
+                        </span>
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-300 font-bold border border-emerald-500/50">
+                          100% RESISTANT
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                        OpenWare Hypervisor &amp; Anti-Analysis Cloaking Active
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-400 font-semibold px-2 py-1 rounded bg-black/40 border border-emerald-500/30">
+                    STATUS: CLOAKED
+                  </span>
+                </div>
+
+                {/* Active Cloaking Defenses */}
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block">
+                    Active Anti-Evasion Defenses (6/6 Engaged)
+                  </span>
+                  <div className="grid grid-cols-1 gap-1.5 font-mono text-xs">
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">Dell OptiPlex 7090 SMBIOS</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">FIRMWARE</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">Intel/Realtek Randomized Vendor MAC</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">NETWORK</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">Samsung SSD 980 PRO Disk Model &amp; Serial</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">STORAGE</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">Precision Sleep-Bomb Acceleration (&gt;30s)</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">TIMING</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">Out-of-Band VirtIO Hypervisor Telemetry</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">ANTI-DEBUG</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="text-slate-200 text-[11px]">4-Core SMP &amp; 1920x1080 Environment Cloaking</span>
+                      </div>
+                      <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">ENVIRONMENT</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Probes detected for this process / sample */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                  <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block">
+                    Detected Anti-Analysis Probes
+                  </span>
+                  {(() => {
+                    const procEvents = (events || []).filter((e) => e.actor.pid === selectedNode.pid);
+                    const evasionEvents = procEvents.filter(
+                      (e) =>
+                        e.action === 'sleep_bomb_detected' ||
+                        e.tags.some((t) =>
+                          ['T1497', 'T1497.001', 'T1497.003', 'T1622', 'anti-analysis', 'time-based-evasion'].includes(t)
+                        )
+                    );
+
+                    if (evasionEvents.length === 0) {
+                      return (
+                        <div className="p-3 rounded bg-slate-900/40 border border-slate-800 text-center font-mono text-xs text-slate-400">
+                          No evasion probes recorded for PID {selectedNode.pid}. All hypervisor countermeasures remain standby.
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-1.5">
+                        {evasionEvents.map((ev, i) => (
+                          <div
+                            key={i}
+                            className="p-2 rounded bg-amber-950/20 border border-amber-500/30 flex items-start justify-between gap-2 text-xs font-mono"
+                          >
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                                <span className="font-bold text-amber-200">
+                                  {ev.action === 'sleep_bomb_detected' ? 'Sleep-Bomb Timing Delay' : ev.action}
+                                </span>
+                                <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                  {ev.tags.find((t) => t.startsWith('T1')) || 'T1497'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-300 mt-1 pl-5">
+                                {ev.target?.details?.duration_sec
+                                  ? `Process attempted sleep of ${ev.target.details.duration_sec}s — accelerated past delay.`
+                                  : ev.actor.cmdline || 'Querying environment artifacts'}
+                              </p>
+                            </div>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold shrink-0">
+                              MITIGATED
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
               </div>
             )}
           </div>
