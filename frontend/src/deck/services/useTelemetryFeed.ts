@@ -406,6 +406,40 @@ export function useTelemetryFeed(initialSessionId?: string) {
     }, 1200);
   }, [currentSessionId, triggerNotification]);
 
+  // Emergency Panic Kill (<10ms SIGKILL)
+  const panicSession = useCallback(() => {
+    setSession((prev) => ({
+      ...prev,
+      status: 'terminating',
+      timeRemainingSec: 0,
+    }));
+    triggerNotification('EMERGENCY PANIC KILL: VM forcefully terminated.');
+
+    if (currentSessionId !== 'standby') {
+      fetch(`/api/v1/sessions/${currentSessionId}/panic`, { method: 'POST' }).catch(() => {});
+      fetch(`/api/v1/sessions/${currentSessionId}/verdict`)
+        .then((r) => r.json())
+        .then((v) => {
+          if (v && v.verdict) {
+            setLiveVerdict({
+              verdict: v.verdict,
+              score: v.score ?? 0,
+              confidence: v.confidence ?? 1.0,
+              detectedSignatures: v.detectedSignatures || [],
+              mitreTechniques: v.mitreTechniques || [],
+              extractedConfigs: v.extractedConfigs,
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    setTimeout(() => {
+      setSession((prev) => ({ ...prev, status: 'completed' }));
+      setIsFinishModalOpen(true);
+    }, 400);
+  }, [currentSessionId, triggerNotification]);
+
   // Reset or restart
   const restartScenario = useCallback(() => {
     setEvents([]);
@@ -496,6 +530,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     showNotification,
     extendTime,
     terminateSession,
+    panicSession,
     restartScenario,
     switchSession,
     rehydrateSession,

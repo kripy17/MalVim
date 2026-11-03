@@ -17,6 +17,7 @@ import {
   Upload,
   Globe,
   Database,
+  AlertOctagon,
 } from 'lucide-react';
 import { SessionInfo } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
@@ -25,6 +26,7 @@ interface TopBarProps {
   session: SessionInfo;
   onExtendTime: () => void;
   onTerminate: () => void;
+  onPanic?: () => void;
   onScreenshot: () => void;
   onRestart: () => void;
   connectionMode?: 'demo' | 'live_ws';
@@ -56,6 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   session,
   onExtendTime,
   onTerminate,
+  onPanic,
   onScreenshot,
   onRestart,
   connectionMode,
@@ -316,6 +319,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           <PowerOff className="h-3.5 w-3.5 text-rose-400" />
           <span className="hidden md:inline">Terminate</span>
         </button>
+
+        {/* Emergency Panic Kill Switch (<10ms SIGKILL) */}
+        {onPanic && (
+          <button
+            onClick={onPanic}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-600/25 hover:bg-red-600/40 active:bg-red-600/60 text-red-200 border border-red-500/60 text-xs font-mono font-bold transition-colors cursor-pointer shadow-[0_0_12px_rgba(239,68,68,0.25)] hover:shadow-[0_0_16px_rgba(239,68,68,0.4)]"
+            title="EMERGENCY PANIC KILL: Forcefully terminate QEMU in <10ms via SIGKILL (Ctrl+Shift+K)"
+          >
+            <AlertOctagon className="h-3.5 w-3.5 text-red-400 animate-pulse" />
+            <span className="hidden lg:inline">PANIC KILL</span>
+          </button>
+        )}
 
         {/* Secondary Connected Utility Group */}
         <div className="flex items-center rounded-md border border-slate-800 bg-slate-900 divide-x divide-slate-800 overflow-hidden">

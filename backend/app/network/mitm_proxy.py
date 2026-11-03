@@ -146,13 +146,36 @@ class HttpsMitmProxy:
             except Exception as err:
                 logger.warning("Error evaluating IDS alerts on HTTPS flow: %s", err)
 
+            # Evaluate against Honeytoken Tripwire Detector
+            honeytoken_events: list[GuestEvent] = []
+            try:
+                from .honeytoken_detector import get_honeytoken_detector
+                ht_matches = get_honeytoken_detector().inspect_http(
+                    method=method,
+                    path=path,
+                    headers=headers,
+                    body=body_str,
+                )
+                for hm in ht_matches:
+                    ht_ev = get_honeytoken_detector().create_event(
+                        match=hm,
+                        session_id=self.session_id,
+                        relative_sec=rel_sec,
+                        source="mitm_proxy",
+                    )
+                    honeytoken_events.append(ht_ev)
+            except Exception as err:
+                logger.warning("Error checking honeytokens on HTTPS flow: %s", err)
+
             # Determine severity and tags
-            is_high_threat = any(a.get("severity") in ("critical", "high") for a in sink_entry.ids_alerts)
+            is_high_threat = any(a.get("severity") in ("critical", "high") for a in sink_entry.ids_alerts) or bool(honeytoken_events)
             severity = "malicious" if is_high_threat else "suspicious"
 
             tags = ["T1071.001", "tls_decrypted", "https-c2"]
             if sink_entry.ids_alerts:
                 tags.extend([f"IDS:{a.get('name')}" for a in sink_entry.ids_alerts])
+            if honeytoken_events:
+                tags.extend(["infostealer", "honeytoken:tripped", "T1555", "T1048"])
 
             guest_event = GuestEvent(
                 session_id=self.session_id,
@@ -186,6 +209,11 @@ class HttpsMitmProxy:
 
             if self.on_event:
                 self.on_event(guest_event, sink_entry)
+
+            for ht_ev in honeytoken_events:
+                self.captured_events.append(ht_ev)
+                if self.on_event:
+                    self.on_event(ht_ev, sink_entry)
 
         except Exception as err:
             logger.warning("Error handling HTTPS client connection from %s: %s", peer, err)

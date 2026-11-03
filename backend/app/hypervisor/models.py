@@ -21,6 +21,7 @@ class SessionState(str, Enum):
     POSTPROCESSING = "postprocessing"
     COMPLETED = "completed"
     FAILED = "failed"
+    TERMINATED = "terminated"
 
     @property
     def is_active(self) -> bool:
@@ -35,7 +36,7 @@ class SessionState(str, Enum):
     @property
     def is_terminal(self) -> bool:
         """Return True if the session has reached an end state."""
-        return self in (SessionState.COMPLETED, SessionState.FAILED)
+        return self in (SessionState.COMPLETED, SessionState.FAILED, SessionState.TERMINATED)
 
 
 class OSProfile(str, Enum):

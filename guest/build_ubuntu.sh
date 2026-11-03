@@ -125,6 +125,37 @@ write_files:
   - path: /root/.hushlogin
     permissions: '0644'
     content: ''
+  - path: /root/.aws/credentials
+    permissions: '0600'
+    content: |
+      [default]
+      aws_access_key_id = AKIAIOSFODNN7CANARY
+      aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
+  - path: /root/.ssh/id_rsa
+    permissions: '0600'
+    content: |
+      -----BEGIN RSA PRIVATE KEY-----
+      MIIEowIBAAKCAQEA0CanaryKeyOpenWareDummyKeyForMalwareAnalysisTriage
+      AKIAIOSFODNN7CANARYfakekeyformalwareanalysistestingopenwaresandbox
+      wJalrXUtnFEMIK7MDENGbPxRfiCYCANARYKEYfakekeyforhoneytokendetection
+      -----END RSA PRIVATE KEY-----
+      # malvim-canary-key@openware.internal
+  - path: /root/.local/share/wallets/wallet.dat
+    permissions: '0600'
+    content: |
+      {"wallet_type": "standard", "seed_version": 17, "addresses": ["bc1qcanarytokenopenwaretestaddress999"]}
+  - path: /root/.config/credentials.txt
+    permissions: '0600'
+    content: |
+      URL: https://vpn.corp.internal | User: sec_admin@corp.internal | Pass: Hunter2!CanaryToken
+  - path: /root/Desktop/payroll_2026.docx
+    permissions: '0644'
+    content: |
+      CONFIDENTIAL 2026 CORPORATE PAYROLL RECORD - OPENWARE CANARY
+  - path: /root/Documents/financials.xlsx
+    permissions: '0644'
+    content: |
+      CONFIDENTIAL AUDITED FINANCIAL STATEMENT 2026 - OPENWARE CANARY
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |
       [Service]

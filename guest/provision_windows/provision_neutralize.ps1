@@ -103,6 +103,48 @@ Set-ItemProperty -Path $logonPath -Name "AutoAdminLogon" -Value "1" -Type String
 Set-ItemProperty -Path $logonPath -Name "DefaultUserName" -Value "malvim" -Type String -Force
 Set-ItemProperty -Path $logonPath -Name "DefaultPassword" -Value "malvim" -Type String -Force
 
+# 8. Deploy Decoy Honeytokens & Ransomware Canaries
+Write-Host "[*] Deploying decoy honeytokens and ransomware canaries..." -ForegroundColor Yellow
+$userProfile = $env:USERPROFILE
+if (-not $userProfile) { $userProfile = "C:\Users\malvim" }
+
+# AWS Credentials
+$awsDir = "$userProfile\.aws"
+if (-not (Test-Path $awsDir)) { New-Item -ItemType Directory -Path $awsDir -Force | Out-Null }
+@'
+[default]
+aws_access_key_id = AKIAIOSFODNN7CANARY
+aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
+'@ | Set-Content -Path "$awsDir\credentials" -Encoding ASCII -Force
+
+# Decoy SSH Key
+$sshDir = "$userProfile\.ssh"
+if (-not (Test-Path $sshDir)) { New-Item -ItemType Directory -Path $sshDir -Force | Out-Null }
+@'
+-----BEGIN RSA PRIVATE KEY-----
+MIIEowIBAAKCAQEA0CanaryKeyOpenWareDummyKeyForMalwareAnalysisTriage
+AKIAIOSFODNN7CANARYfakekeyformalwareanalysistestingopenwaresandbox
+wJalrXUtnFEMIK7MDENGbPxRfiCYCANARYKEYfakekeyforhoneytokendetection
+-----END RSA PRIVATE KEY-----
+# malvim-canary-key@openware.internal
+'@ | Set-Content -Path "$sshDir\id_rsa" -Encoding ASCII -Force
+
+# Decoy Crypto Wallet
+$walletDir = "$env:APPDATA\Electrum\wallets"
+if (-not (Test-Path $walletDir)) { New-Item -ItemType Directory -Path $walletDir -Force | Out-Null }
+'{"wallet_type": "standard", "seed_version": 17, "addresses": ["bc1qcanarytokenopenwaretestaddress999"]}' | Set-Content -Path "$walletDir\default_wallet" -Encoding ASCII -Force
+
+# Decoy Corporate VPN Logins
+$docsDir = "$userProfile\Documents"
+if (-not (Test-Path $docsDir)) { New-Item -ItemType Directory -Path $docsDir -Force | Out-Null }
+'URL: https://vpn.corp.internal | User: sec_admin@corp.internal | Pass: Hunter2!CanaryToken' | Set-Content -Path "$docsDir\corporate_logins.txt" -Encoding ASCII -Force
+
+# Ransomware Canaries
+$deskDir = "$userProfile\Desktop"
+if (-not (Test-Path $deskDir)) { New-Item -ItemType Directory -Path $deskDir -Force | Out-Null }
+'CONFIDENTIAL 2026 CORPORATE PAYROLL RECORD - OPENWARE CANARY' | Set-Content -Path "$deskDir\payroll_2026.docx" -Encoding ASCII -Force
+'CONFIDENTIAL AUDITED FINANCIAL STATEMENT 2026 - OPENWARE CANARY' | Set-Content -Path "$docsDir\financials.xlsx" -Encoding ASCII -Force
+
 Write-Host "==========================================================" -ForegroundColor Green
 Write-Host "[✓] Windows Sandbox Neutralization Completed Successfully." -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green

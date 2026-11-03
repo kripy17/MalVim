@@ -27,7 +27,59 @@ logger = logging.getLogger("malvim.agent")
 # Default paths
 DEFAULT_VIRTIO_PORT = "/dev/virtio-ports/malvim.agent"
 DEFAULT_SAMPLE_PATH = "/tmp/sample.elf"
-WATCH_DIRS = [Path("/tmp"), Path("/dev/shm"), Path("/var/tmp")]
+WATCH_DIRS = [
+    Path("/tmp"),
+    Path("/dev/shm"),
+    Path("/var/tmp"),
+    Path("/root/Desktop"),
+    Path("/root/Documents"),
+    Path("/home/ubuntu/Desktop"),
+    Path("/home/ubuntu/Documents"),
+]
+
+CANARY_FILES = {
+    Path("/root/Desktop/payroll_2026.docx"),
+    Path("/root/Documents/financials.xlsx"),
+    Path("/home/ubuntu/Desktop/payroll_2026.docx"),
+    Path("/home/ubuntu/Documents/financials.xlsx"),
+}
+
+RANSOMWARE_EXTS = (
+    ".locked",
+    ".enc",
+    ".crypted",
+    ".crypto",
+    ".crypt",
+    ".lockbit",
+    ".ryuk",
+    ".blackcat",
+    ".wncry",
+)
+
+RECOVERY_INHIBIT_PATTERNS = (
+    "vssadmin delete shadows",
+    "wmic shadowcopy delete",
+    "wbadmin delete catalog",
+    "bootstatuspolicy ignoreallfailures",
+    "recoveryenabled no",
+)
+
+
+def calc_entropy(data: bytes) -> float:
+    """Calculate Shannon entropy (0.0 to 8.0). Values >= 7.5 indicate encryption."""
+    if not data:
+        return 0.0
+    import math
+    counts = [0] * 256
+    for b in data:
+        counts[b] += 1
+    ent = 0.0
+    total = len(data)
+    for c in counts:
+        if c > 0:
+            p = c / total
+            ent -= p * math.log2(p)
+    return round(ent, 3)
 
 # Netlink Connector constants
 CN_IDX_PROC = 0x1
@@ -226,22 +278,60 @@ class InGuestAgent:
                         try:
                             mtime = entry.stat().st_mtime
                             current_files[entry] = mtime
-                            if entry not in self.known_files:
+                            is_new = entry not in self.known_files
+                            was_modified = entry in self.known_files and self.known_files[entry] != mtime
+
+                            if is_new or was_modified:
                                 self.known_files[entry] = mtime
-                                self.channel.emit({
-                                    "category": "file",
-                                    "action": "write",
-                                    "timestamp_ns": time.time_ns(),
-                                    "actor": {"pid": os.getpid(), "exe": "guest.agent"},
-                                    "target": {
-                                        "type": "file",
-                                        "path": str(entry),
-                                        "details": {"size": entry.stat().st_size},
-                                    },
-                                    "tags": ["file:created"],
-                                    "severity": "suspicious" if str(entry).startswith(("/tmp/.", "/dev/shm/.")) else "info",
-                                    "source": "virtio_serial",
-                                })
+                                is_canary = entry in CANARY_FILES or any(k in entry.name.lower() for k in ("payroll_2026", "financials"))
+                                has_ransom_ext = entry.suffix.lower() in RANSOMWARE_EXTS
+
+                                # Entropy inspection for canaries or suspected encrypted files
+                                entropy = 0.0
+                                try:
+                                    if entry.stat().st_size > 0 and (is_canary or has_ransom_ext):
+                                        sample_chunk = entry.read_bytes()[:65536]
+                                        entropy = calc_entropy(sample_chunk)
+                                except Exception:
+                                    pass
+
+                                is_ransomware = has_ransom_ext or (is_canary and (entropy >= 7.5 or was_modified))
+
+                                if is_ransomware:
+                                    self.channel.emit({
+                                        "category": "alert",
+                                        "action": "ransomware_canary_tripped",
+                                        "timestamp_ns": time.time_ns(),
+                                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                                        "target": {
+                                            "type": "file",
+                                            "path": str(entry),
+                                            "details": {
+                                                "size": entry.stat().st_size,
+                                                "entropy": entropy,
+                                                "is_canary": is_canary,
+                                                "has_ransom_ext": has_ransom_ext,
+                                            },
+                                        },
+                                        "tags": ["ransomware", "T1486", "data_encrypted", "T1490", "inhibit_system_recovery"],
+                                        "severity": "malicious",
+                                        "source": "virtio_serial",
+                                    })
+                                else:
+                                    self.channel.emit({
+                                        "category": "file",
+                                        "action": "write",
+                                        "timestamp_ns": time.time_ns(),
+                                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                                        "target": {
+                                            "type": "file",
+                                            "path": str(entry),
+                                            "details": {"size": entry.stat().st_size},
+                                        },
+                                        "tags": ["file:created"],
+                                        "severity": "suspicious" if str(entry).startswith(("/tmp/.", "/dev/shm/.")) else "info",
+                                        "source": "virtio_serial",
+                                    })
                         except (FileNotFoundError, PermissionError):
                             pass
             except Exception:
@@ -251,16 +341,29 @@ class InGuestAgent:
         for old_file in list(self.known_files.keys()):
             if old_file not in current_files and not old_file.exists():
                 del self.known_files[old_file]
-                self.channel.emit({
-                    "category": "file",
-                    "action": "unlink",
-                    "timestamp_ns": time.time_ns(),
-                    "actor": {"pid": os.getpid(), "exe": "guest.agent"},
-                    "target": {"type": "file", "path": str(old_file)},
-                    "tags": ["file:deleted"],
-                    "severity": "suspicious",
-                    "source": "virtio_serial",
-                })
+                is_canary = old_file in CANARY_FILES or any(k in old_file.name.lower() for k in ("payroll_2026", "financials"))
+                if is_canary:
+                    self.channel.emit({
+                        "category": "alert",
+                        "action": "ransomware_canary_tripped",
+                        "timestamp_ns": time.time_ns(),
+                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                        "target": {"type": "file", "path": str(old_file), "details": {"reason": "canary_deleted"}},
+                        "tags": ["ransomware", "T1486", "data_encrypted", "T1490", "inhibit_system_recovery"],
+                        "severity": "malicious",
+                        "source": "virtio_serial",
+                    })
+                else:
+                    self.channel.emit({
+                        "category": "file",
+                        "action": "unlink",
+                        "timestamp_ns": time.time_ns(),
+                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                        "target": {"type": "file", "path": str(old_file)},
+                        "tags": ["file:deleted"],
+                        "severity": "suspicious",
+                        "source": "virtio_serial",
+                    })
 
     def detonate_sample(self) -> None:
         """Stage and detonate target sample if present."""
@@ -726,6 +829,28 @@ class InGuestAgent:
                             comm_name = info.get("comm", "")
                             if comm_name.startswith(("kworker", "ksoftirqd", "rcu_", "migration", "cpuhp", "kthreadd", "idle_inject")):
                                 continue
+
+                            cmd_lower = (info.get("cmdline") or "").lower()
+                            is_recovery_inhibit = any(pat in cmd_lower for pat in RECOVERY_INHIBIT_PATTERNS)
+                            if is_recovery_inhibit:
+                                self.channel.emit({
+                                    "category": "alert",
+                                    "action": "ransomware_canary_tripped",
+                                    "timestamp_ns": time.time_ns(),
+                                    "actor": {
+                                        "pid": pid,
+                                        "ppid": info["ppid"],
+                                        "exe": info["exe"],
+                                        "cmdline": info["cmdline"],
+                                    },
+                                    "target": {
+                                        "type": "process",
+                                        "details": {"command": info["cmdline"], "rule": "Inhibit System Recovery"},
+                                    },
+                                    "tags": ["ransomware", "T1486", "data_encrypted", "T1490", "inhibit_system_recovery"],
+                                    "severity": "malicious",
+                                    "source": "virtio_serial",
+                                })
 
                             if info["exe"] and not info["exe"].startswith("/usr/bin/python"):
                                 is_mal = (

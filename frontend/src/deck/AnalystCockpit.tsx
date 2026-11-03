@@ -28,6 +28,7 @@ export const AnalystCockpit: React.FC = () => {
     showNotification,
     extendTime,
     terminateSession,
+    panicSession,
     restartScenario,
     switchSession,
     rehydrateSession,
@@ -135,8 +136,15 @@ export const AnalystCockpit: React.FC = () => {
         return;
       }
 
+      // Emergency Panic Kill: Ctrl+Shift+K or Cmd+Shift+K
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'K' || e.key === 'k')) {
+        e.preventDefault();
+        panicSession();
+        return;
+      }
+
       // Detonation modal: Ctrl+U or Ctrl+K or Cmd+U or Cmd+K
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'u' || e.key === 'k')) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'u' || e.key === 'k')) {
         e.preventDefault();
         setShowDetonateModal((prev) => !prev);
         return;
@@ -212,6 +220,7 @@ export const AnalystCockpit: React.FC = () => {
         session={session}
         onExtendTime={extendTime}
         onTerminate={terminateSession}
+        onPanic={panicSession}
         onScreenshot={() => {}}
         onRestart={restartScenario}
         wsConnected={wsConnected}

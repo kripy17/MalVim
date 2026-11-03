@@ -185,10 +185,34 @@ class HttpSink:
             user_agent = headers.get("user-agent", "")
             is_suspicious_agent = any(a in user_agent.lower() for a in SUSPICIOUS_AGENTS)
             is_suspicious_path = any(p in path.lower() for p in SUSPICIOUS_PATHS)
-            is_suspicious = is_suspicious_agent or is_suspicious_path
 
-            severity = "suspicious" if is_suspicious else "info"
+            # Check honeytokens
+            honeytoken_events: list[GuestEvent] = []
+            try:
+                from .honeytoken_detector import get_honeytoken_detector
+                ht_matches = get_honeytoken_detector().inspect_http(
+                    method=method,
+                    path=path,
+                    headers=headers,
+                    body=body_bytes,
+                )
+                rel_sec_calc = round(time.time() - self.start_time, 3)
+                for hm in ht_matches:
+                    ht_ev = get_honeytoken_detector().create_event(
+                        match=hm,
+                        session_id=self.session_id,
+                        relative_sec=rel_sec_calc,
+                        source="fake_http",
+                    )
+                    honeytoken_events.append(ht_ev)
+            except Exception as err:
+                logger.warning("Error checking honeytokens on HTTP flow: %s", err)
+
+            is_suspicious = is_suspicious_agent or is_suspicious_path or bool(honeytoken_events)
+            severity = "malicious" if honeytoken_events else ("suspicious" if is_suspicious else "info")
             tags = ["T1071.001", "c2-http"] if is_suspicious else ["http-traffic"]
+            if honeytoken_events:
+                tags.extend(["infostealer", "honeytoken:tripped", "T1555", "T1048"])
 
             rel_sec = round(time.time() - self.start_time, 3)
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -236,6 +260,11 @@ class HttpSink:
 
             if self.on_event:
                 self.on_event(guest_event, sink_entry)
+
+            for ht_ev in honeytoken_events:
+                self.captured_events.append(ht_ev)
+                if self.on_event:
+                    self.on_event(ht_ev, sink_entry)
 
         except Exception as err:
             logger.warning("Error handling HTTP client connection from %s: %s", peer, err)

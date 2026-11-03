@@ -279,12 +279,31 @@ def calculate_verdict(
     if extracted_configs:
         score = max(score, 75)
 
+    # Honeytoken and Canary tripwires
+    has_honeytoken_trip = any(
+        e.action == "honeytoken_exfiltration" or "honeytoken:tripped" in e.tags for e in events
+    )
+    if has_honeytoken_trip:
+        detected_signatures.add("Conclusive Infostealer Exfiltration")
+        technique_counts["T1555"] = technique_counts.get("T1555", 0) + 1
+        technique_counts["T1048"] = technique_counts.get("T1048", 0) + 1
+        score = 100
+
+    has_ransomware_trip = any(
+        e.action == "ransomware_canary_tripped" or "data_encrypted" in e.tags for e in events
+    )
+    if has_ransomware_trip:
+        detected_signatures.add("Ransomware Canary Tripped")
+        technique_counts["T1486"] = technique_counts.get("T1486", 0) + 1
+        technique_counts["T1490"] = technique_counts.get("T1490", 0) + 1
+        score = max(score, 95)
+
     score = max(0, min(100, score))
 
     # 5. Classify final verdict
     if score >= 60:
         verdict = "MALICIOUS"
-        confidence = 0.95 if extracted_configs else 0.88
+        confidence = 1.0 if has_honeytoken_trip else (0.95 if extracted_configs else 0.88)
     elif score >= 21:
         verdict = "SUSPICIOUS"
         confidence = 0.75

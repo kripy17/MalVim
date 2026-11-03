@@ -329,12 +329,17 @@ class HypervisorSession:
                 try:
                     def _on_http_sink_event(ev: GuestEvent, sink: NetworkSinkEntry) -> None:
                         sig = f"{sink.type}:{sink.request}"
-                        if sig not in self._seen_sink_signatures:
-                            self.record_network_sink(sink)
+                        if sig not in self._seen_sink_signatures or ev.action == "honeytoken_exfiltration":
+                            if sig not in self._seen_sink_signatures:
+                                self.record_network_sink(sink)
                             if sink.ids_alerts:
                                 ev.tags.extend([f"IDS:{a.get('name')}" for a in sink.ids_alerts])
                                 if any(a.get("severity") in ("critical", "high") for a in sink.ids_alerts):
                                     ev.severity = "malicious"
+                            if ev.action == "honeytoken_exfiltration" or "honeytoken:tripped" in ev.tags:
+                                ev.severity = "malicious"
+                                self.status.verdict_score = 100
+                                self.status.verdict = "MALICIOUS"
                             self.events_history.append(ev)
                             self.events_queue.put_nowait(ev)
 
@@ -825,6 +830,51 @@ class HypervisorSession:
         except Exception as err:
             logger.error("Error archiving session %s to Threat Vault: %s", self.session_id, err)
 
+    async def panic(self) -> None:
+        """Instantly issue SIGKILL to hypervisor PID, cancel workers, and teardown in <10ms."""
+        self.status.state = SessionState.TERMINATED
+        self._stop_event.set()
+        logger.warning("EMERGENCY PANIC KILL: Immediately terminating session %s (PID: %s)", self.session_id, self.status.qemu_pid)
+
+        # 1. Immediately SIGKILL QEMU process
+        if self._process and self._process.returncode is None:
+            try:
+                self._process.kill()
+            except ProcessLookupError:
+                pass
+
+        if self.status.qemu_pid:
+            try:
+                os.kill(self.status.qemu_pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+        # 2. Cancel background tasks without awaiting
+        for task in (self._supervisor_task, self._pcap_poller_task, self._reader_task):
+            if task and not task.done():
+                task.cancel()
+
+        # 3. Stop network sinks immediately
+        if self._http_sink:
+            asyncio.create_task(self._http_sink.stop())
+        if self._https_mitm_proxy:
+            asyncio.create_task(self._https_mitm_proxy.stop())
+        if self._virtio_reader:
+            asyncio.create_task(self._virtio_reader.close())
+
+        # 4. Clean up sockets and overlay
+        try:
+            if self.agent_socket_path.exists():
+                self.agent_socket_path.unlink()
+            if self.qmp_socket_path.exists():
+                self.qmp_socket_path.unlink()
+            cleanup_cow_overlay(self.overlay_path, remove_parent_dir=False)
+        except Exception as err:
+            logger.debug("Overlay cleanup error during panic: %s", err)
+
+        self.status.terminated_at_epoch = time.time()
+        return self.status
+
     async def _supervise_loop(self) -> None:
         """Countdown guardian loop monitoring session expiry and crash states."""
         try:
@@ -884,6 +934,24 @@ class HypervisorSession:
                                     ev_tags.extend([f"IDS:{a.get('name')}" for a in sink.ids_alerts])
                                     if any(a.get("severity") in ("critical", "high") for a in sink.ids_alerts):
                                         ev_sev = "malicious"
+
+                                # Check honeytoken leak in DNS query name or request
+                                try:
+                                    from ..network.honeytoken_detector import get_honeytoken_detector
+                                    ht_matches = get_honeytoken_detector().inspect_dns(sink.request)
+                                    for hm in ht_matches:
+                                        ht_ev = get_honeytoken_detector().create_event(
+                                            match=hm,
+                                            session_id=self.session_id,
+                                            relative_sec=rel_sec,
+                                            source="pcap_sniffer",
+                                        )
+                                        self.status.verdict_score = 100
+                                        self.status.verdict = "MALICIOUS"
+                                        self.events_history.append(ht_ev)
+                                        self.events_queue.put_nowait(ht_ev)
+                                except Exception as err:
+                                    logger.debug("Error checking honeytokens in pcap sink: %s", err)
 
                                 ev = GuestEvent(
                                     session_id=self.session_id,
@@ -1014,6 +1082,18 @@ class SessionManager:
 
         try:
             await session.terminate()
+        finally:
+            self._release_ports(session.vnc_display)
+        return session.status
+
+    async def panic_session(self, session_id: str) -> SessionStatus:
+        """Instantly SIGKILL hypervisor session and release allocated resources."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+
+        try:
+            await session.panic()
         finally:
             self._release_ports(session.vnc_display)
         return session.status

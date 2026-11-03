@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -326,6 +327,17 @@ async def terminate_session(session_id: str) -> dict[str, Any]:
     try:
         status_info = await manager.terminate_session(session_id)
         return {"status": "terminated", "session": status_info}
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
+@router.post("/{session_id}/panic")
+async def panic_session(session_id: str) -> dict[str, Any]:
+    """Emergency kill switch: instantly SIGKILL hypervisor PID and release resources in <10ms."""
+    manager = get_manager()
+    try:
+        status_info = await manager.panic_session(session_id)
+        return {"status": "panicked", "session": status_info}
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
@@ -708,3 +720,44 @@ async def get_session_html_report(session_id: str, download: bool = False) -> Re
         headers["Content-Disposition"] = f'attachment; filename="malvim_report_{session_id}.html"'
 
     return Response(content=html_content, media_type="text/html", headers=headers)
+
+
+@router.get("/{session_id}/artifacts/{artifact_path:path}")
+async def download_defanged_artifact(session_id: str, artifact_path: str) -> Response:
+    """Download session artifact defanged with .malware extension and execute bits stripped."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    if not session_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    clean_rel = artifact_path.strip().lstrip("/")
+    if ".." in clean_rel or clean_rel.startswith("/") or clean_rel.startswith("\\"):
+        raise HTTPException(status_code=400, detail="Path traversal attempt detected")
+
+    target_file = (session_dir / clean_rel).resolve()
+    base_dir = session_dir.resolve()
+    if not str(target_file).startswith(str(base_dir)):
+        raise HTTPException(status_code=400, detail="Path traversal attempt detected")
+
+    if not target_file.exists() or not target_file.is_file():
+        raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
+
+    try:
+        os.chmod(target_file, 0o644)
+    except Exception:
+        pass
+
+    content = target_file.read_bytes()
+    defanged_name = target_file.name
+    if not defanged_name.endswith(".malware"):
+        defanged_name = f"{defanged_name}.malware"
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{defanged_name}"',
+        "Content-Type": "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    }
+    return Response(content=content, media_type="application/octet-stream", headers=headers)
+

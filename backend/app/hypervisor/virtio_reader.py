@@ -80,6 +80,30 @@ def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
             event.tags.append("memory-carve")
         event.severity = "malicious"
 
+    # Rule 8: Recovery Inhibition & Ransomware Canary Trips
+    if any(p in cmd for p in ("vssadmin delete shadows", "wmic shadowcopy delete", "wbadmin delete catalog", "bootstatuspolicy ignoreallfailures")):
+        if "T1490" not in event.tags:
+            event.tags.append("T1490")
+        if "ransomware" not in event.tags:
+            event.tags.append("ransomware")
+        event.severity = "malicious"
+
+    if event.action == "ransomware_canary_tripped":
+        if "T1486" not in event.tags:
+            event.tags.append("T1486")
+        if "ransomware" not in event.tags:
+            event.tags.append("ransomware")
+        event.severity = "malicious"
+
+    if event.action == "honeytoken_exfiltration":
+        if "T1555" not in event.tags:
+            event.tags.append("T1555")
+        if "T1048" not in event.tags:
+            event.tags.append("T1048")
+        if "infostealer" not in event.tags:
+            event.tags.append("infostealer")
+        event.severity = "malicious"
+
     return event
 
 
