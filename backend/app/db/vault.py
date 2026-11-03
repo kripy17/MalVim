@@ -1,0 +1,594 @@
+"""MalVim Persistent Threat Vault Database.
+
+Provides persistent SQLite-backed storage and fast indexing for historical
+detonation sessions, IOC bundles, MITRE ATT&CK techniques, and forensic artifacts.
+Zero external database dependencies; uses Python standard library sqlite3 in WAL mode.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Generator
+
+from ..core.config import settings
+
+logger = logging.getLogger("malvim.db.vault")
+
+
+@dataclass
+class VaultEntry:
+    """Historical detonation record indexed within the Threat Vault."""
+
+    session_id: str
+    created_at: float
+    created_at_iso: str
+    sample_name: str
+    sample_sha256: str
+    sample_md5: str = ""
+    sample_size: int = 0
+    os_profile: str = "linux_alpine"
+    verdict_score: int = 0
+    verdict_severity: str = "clean"
+    verdict_confidence: float = 1.0
+    detected_rat: str = ""
+    detected_signatures: list[str] = field(default_factory=list)
+    mitre_techniques: list[dict[str, Any]] = field(default_factory=list)
+    ioc_summary: dict[str, Any] = field(default_factory=dict)
+    report_html_path: str = ""
+    report_json_path: str = ""
+    events_count: int = 0
+    network_sinks_count: int = 0
+    keyframes_count: int = 0
+    full_bundle: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self, include_bundle: bool = False) -> dict[str, Any]:
+        """Convert entry into serializable dictionary."""
+        d = {
+            "session_id": self.session_id,
+            "created_at": self.created_at,
+            "created_at_iso": self.created_at_iso,
+            "sample_name": self.sample_name,
+            "sample_sha256": self.sample_sha256,
+            "sample_md5": self.sample_md5,
+            "sample_size": self.sample_size,
+            "os_profile": self.os_profile,
+            "verdict_score": self.verdict_score,
+            "verdict_severity": self.verdict_severity,
+            "verdict_confidence": round(self.verdict_confidence, 2),
+            "detected_rat": self.detected_rat,
+            "detected_signatures": self.detected_signatures,
+            "mitre_techniques": self.mitre_techniques,
+            "ioc_summary": self.ioc_summary,
+            "report_html_path": self.report_html_path,
+            "report_json_path": self.report_json_path,
+            "events_count": self.events_count,
+            "network_sinks_count": self.network_sinks_count,
+            "keyframes_count": self.keyframes_count,
+        }
+        if include_bundle:
+            d["full_bundle"] = self.full_bundle
+        return d
+
+
+class ThreatVault:
+    """Thread-safe SQLite persistent manager for MalVim detonation history."""
+
+    _instance: ThreatVault | None = None
+
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        if db_path is None:
+            self.db_path = settings.VAULT_DB_PATH
+        else:
+            self.db_path = Path(db_path)
+
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    @classmethod
+    def get_instance(cls, db_path: Path | str | None = None) -> ThreatVault:
+        """Singleton accessor for the Threat Vault engine."""
+        if cls._instance is None:
+            cls._instance = cls(db_path=db_path)
+        elif db_path is not None and cls._instance.db_path != Path(db_path):
+            cls._instance = cls(db_path=db_path)
+        return cls._instance
+
+    @classmethod
+    def reset_instance(cls) -> None:
+        """Reset singleton instance (useful for testing)."""
+        cls._instance = None
+
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
+        """Provide a managed SQLite connection configured for concurrent WAL access."""
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_db(self) -> None:
+        """Create database tables and performance indexes if not present."""
+        with self._connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    session_id TEXT PRIMARY KEY,
+                    created_at REAL NOT NULL,
+                    created_at_iso TEXT NOT NULL,
+                    sample_name TEXT NOT NULL,
+                    sample_sha256 TEXT NOT NULL,
+                    sample_md5 TEXT DEFAULT '',
+                    sample_size INTEGER DEFAULT 0,
+                    os_profile TEXT NOT NULL,
+                    verdict_score INTEGER NOT NULL,
+                    verdict_severity TEXT NOT NULL,
+                    verdict_confidence REAL DEFAULT 1.0,
+                    detected_rat TEXT DEFAULT '',
+                    detected_signatures TEXT DEFAULT '[]',
+                    mitre_techniques TEXT DEFAULT '[]',
+                    ioc_summary TEXT DEFAULT '{}',
+                    report_html_path TEXT DEFAULT '',
+                    report_json_path TEXT DEFAULT '',
+                    events_count INTEGER DEFAULT 0,
+                    network_sinks_count INTEGER DEFAULT 0,
+                    keyframes_count INTEGER DEFAULT 0,
+                    full_bundle TEXT DEFAULT '{}'
+                )
+            """)
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_sha256 ON sessions(sample_sha256)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_created_at ON sessions(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_score ON sessions(verdict_score)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_severity ON sessions(verdict_severity)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_os ON sessions(os_profile)")
+
+        logger.debug("Initialized Threat Vault SQLite database at %s", self.db_path)
+
+    def _row_to_entry(self, row: sqlite3.Row, include_bundle: bool = True) -> VaultEntry:
+        """Convert a sqlite3.Row into a structured VaultEntry dataclass."""
+        signatures = []
+        try:
+            signatures = json.loads(row["detected_signatures"]) if row["detected_signatures"] else []
+        except Exception:
+            pass
+
+        techniques = []
+        try:
+            techniques = json.loads(row["mitre_techniques"]) if row["mitre_techniques"] else []
+        except Exception:
+            pass
+
+        iocs = {}
+        try:
+            iocs = json.loads(row["ioc_summary"]) if row["ioc_summary"] else {}
+        except Exception:
+            pass
+
+        full_bundle = {}
+        if include_bundle:
+            try:
+                full_bundle = json.loads(row["full_bundle"]) if row["full_bundle"] else {}
+            except Exception:
+                pass
+
+        return VaultEntry(
+            session_id=row["session_id"],
+            created_at=float(row["created_at"]),
+            created_at_iso=row["created_at_iso"],
+            sample_name=row["sample_name"],
+            sample_sha256=row["sample_sha256"],
+            sample_md5=row["sample_md5"] or "",
+            sample_size=int(row["sample_size"] or 0),
+            os_profile=row["os_profile"],
+            verdict_score=int(row["verdict_score"]),
+            verdict_severity=row["verdict_severity"],
+            verdict_confidence=float(row["verdict_confidence"] or 1.0),
+            detected_rat=row["detected_rat"] or "",
+            detected_signatures=signatures,
+            mitre_techniques=techniques,
+            ioc_summary=iocs,
+            report_html_path=row["report_html_path"] or "",
+            report_json_path=row["report_json_path"] or "",
+            events_count=int(row["events_count"] or 0),
+            network_sinks_count=int(row["network_sinks_count"] or 0),
+            keyframes_count=int(row["keyframes_count"] or 0),
+            full_bundle=full_bundle,
+        )
+
+    def archive_session(self, session: Any) -> VaultEntry:
+        """Extract all intelligence from an active or finished session and write to vault."""
+        now = time.time()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        # Extract sample metadata
+        sample_name = "sample.bin"
+        sample_sha256 = ""
+        sample_md5 = ""
+        sample_size = 0
+
+        if hasattr(session, "config") and session.config:
+            if getattr(session.config, "sample_path", None):
+                sample_name = session.config.sample_path.name
+                if session.config.sample_path.exists():
+                    try:
+                        sample_size = session.config.sample_path.stat().st_size
+                    except Exception:
+                        pass
+            elif getattr(session.config, "sample_name", None):
+                sample_name = session.config.sample_name
+
+        if getattr(session, "phishing_result", None) and session.phishing_result:
+            sample_name = session.phishing_result.target_url or sample_name
+
+        if getattr(session, "static_result", None) and session.static_result:
+            sample_sha256 = session.static_result.hashes.get("sha256", "")
+            sample_md5 = session.static_result.hashes.get("md5", "")
+            sample_size = session.static_result.size_bytes or sample_size
+
+        if not sample_sha256 and hasattr(session, "session_id"):
+            sample_sha256 = f"sim_{session.session_id[:16]}"
+
+        os_prof = "linux_alpine"
+        if hasattr(session, "config") and hasattr(session.config, "os_profile"):
+            val = getattr(session.config.os_profile, "value", str(session.config.os_profile))
+            os_prof = str(val)
+
+        # Calculate verdict
+        if hasattr(session, "get_verdict"):
+            verdict = session.get_verdict()
+        elif hasattr(session, "calculate_verdict"):
+            verdict = session.calculate_verdict()
+        else:
+            from ..analysis.verdict import calculate_verdict
+            verdict = calculate_verdict(
+                events=getattr(session, "events_history", []),
+                network_sinks=getattr(session, "network_sinks", []),
+            )
+        score = verdict.score
+        severity = verdict.verdict.value if hasattr(verdict.verdict, "value") else str(verdict.verdict)
+        confidence = verdict.confidence
+        detected_signatures = list(
+            getattr(verdict, "detectedSignatures", getattr(verdict, "detected_signatures", []))
+        )
+        mitre_raw = getattr(verdict, "mitreTechniques", getattr(verdict, "mitre_techniques", []))
+        mitre_techs = [
+            t.to_dict() if hasattr(t, "to_dict") else t for t in mitre_raw
+        ]
+        ext_cfg = getattr(verdict, "extractedConfigs", getattr(verdict, "extracted_configs", {})) or {}
+        detected_rat = ext_cfg.get("family", "")
+
+        # IOCs
+        iocs = session.get_iocs().to_dict() if hasattr(session, "get_iocs") else {}
+
+        # Counts
+        events_hist = getattr(session, "events_history", [])
+        events_count = len(events_hist)
+        sinks = getattr(session, "network_sinks", [])
+        sinks_count = len(sinks)
+        kfs = getattr(session, "keyframes", [])
+        kfs_count = len(kfs)
+
+        # Report paths
+        html_path = ""
+        json_path = ""
+        if hasattr(session, "session_dir") and session.session_dir.exists():
+            h_p = session.session_dir / "report.html"
+            j_p = session.session_dir / "report.json"
+            if h_p.exists():
+                html_path = str(h_p)
+            if j_p.exists():
+                json_path = str(j_p)
+
+        # Full rehydration bundle
+        full_bundle = {
+            "session_id": session.session_id,
+            "sample_name": sample_name,
+            "sample_sha256": sample_sha256,
+            "sample_md5": sample_md5,
+            "sample_size": sample_size,
+            "os_profile": os_prof,
+            "verdict": {
+                "verdict": severity,
+                "score": score,
+                "confidence": confidence,
+                "detectedSignatures": detected_signatures,
+                "mitreTechniques": mitre_techs,
+                "extractedConfigs": ext_cfg,
+            },
+            "events": [ev.to_dict() if hasattr(ev, "to_dict") else ev for ev in events_hist],
+            "network_sinks": [s.to_dict() if hasattr(s, "to_dict") else s for s in sinks],
+            "keyframes": kfs,
+            "iocs": iocs,
+            "dropped_artifacts": [
+                art.to_dict() if hasattr(art, "to_dict") else art
+                for art in getattr(session, "dropped_artifacts", {}).values()
+            ],
+            "static_analysis": (
+                session.static_result.to_dict()
+                if getattr(session, "static_result", None) and hasattr(session.static_result, "to_dict")
+                else None
+            ),
+        }
+
+        entry = VaultEntry(
+            session_id=session.session_id,
+            created_at=now,
+            created_at_iso=now_iso,
+            sample_name=sample_name,
+            sample_sha256=sample_sha256,
+            sample_md5=sample_md5,
+            sample_size=sample_size,
+            os_profile=os_prof,
+            verdict_score=score,
+            verdict_severity=severity.upper(),
+            verdict_confidence=confidence,
+            detected_rat=detected_rat,
+            detected_signatures=detected_signatures,
+            mitre_techniques=mitre_techs,
+            ioc_summary=iocs,
+            report_html_path=html_path,
+            report_json_path=json_path,
+            events_count=events_count,
+            network_sinks_count=sinks_count,
+            keyframes_count=kfs_count,
+            full_bundle=full_bundle,
+        )
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sessions (
+                    session_id, created_at, created_at_iso, sample_name, sample_sha256,
+                    sample_md5, sample_size, os_profile, verdict_score, verdict_severity,
+                    verdict_confidence, detected_rat, detected_signatures, mitre_techniques,
+                    ioc_summary, report_html_path, report_json_path, events_count,
+                    network_sinks_count, keyframes_count, full_bundle
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.session_id,
+                    entry.created_at,
+                    entry.created_at_iso,
+                    entry.sample_name,
+                    entry.sample_sha256,
+                    entry.sample_md5,
+                    entry.sample_size,
+                    entry.os_profile,
+                    entry.verdict_score,
+                    entry.verdict_severity,
+                    entry.verdict_confidence,
+                    entry.detected_rat,
+                    json.dumps(entry.detected_signatures),
+                    json.dumps(entry.mitre_techniques),
+                    json.dumps(entry.ioc_summary),
+                    entry.report_html_path,
+                    entry.report_json_path,
+                    entry.events_count,
+                    entry.network_sinks_count,
+                    entry.keyframes_count,
+                    json.dumps(entry.full_bundle),
+                ),
+            )
+
+        logger.info(
+            "Archived session %s in Threat Vault (Score: %d, Verdict: %s)",
+            entry.session_id,
+            entry.verdict_score,
+            entry.verdict_severity,
+        )
+        return entry
+
+    def archive_report_data(
+        self,
+        report_data: dict[str, Any],
+        html_path: str = "",
+        json_path: str = "",
+    ) -> VaultEntry:
+        """Archive directly from structured report dictionary."""
+        now = time.time()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        session_id = report_data.get("session_id", f"sess_{int(now)}")
+        sample = report_data.get("sample", {})
+        sample_name = sample.get("name", "sample.bin")
+        hashes = sample.get("hashes", {})
+        sample_sha256 = hashes.get("sha256", f"sim_{session_id[:16]}")
+        sample_md5 = hashes.get("md5", "")
+        sample_size = sample.get("size_bytes", 0)
+        os_prof = sample.get("os_profile", "linux_alpine")
+
+        verdict_data = report_data.get("verdict", {})
+        score = verdict_data.get("score", 0)
+        severity = str(verdict_data.get("verdict", "CLEAN")).upper()
+        confidence = verdict_data.get("confidence", 1.0)
+        detected_signatures = list(verdict_data.get("detectedSignatures", []))
+        mitre_techs = list(verdict_data.get("mitreTechniques", []))
+        detected_rat = verdict_data.get("extractedConfigs", {}).get("family", "")
+
+        iocs = report_data.get("iocs", {})
+        events = report_data.get("timeline", [])
+        kfs = report_data.get("keyframes", [])
+        sinks = report_data.get("network_sinks", [])
+
+        entry = VaultEntry(
+            session_id=session_id,
+            created_at=now,
+            created_at_iso=now_iso,
+            sample_name=sample_name,
+            sample_sha256=sample_sha256,
+            sample_md5=sample_md5,
+            sample_size=sample_size,
+            os_profile=os_prof,
+            verdict_score=score,
+            verdict_severity=severity,
+            verdict_confidence=confidence,
+            detected_rat=detected_rat,
+            detected_signatures=detected_signatures,
+            mitre_techniques=mitre_techs,
+            ioc_summary=iocs,
+            report_html_path=html_path,
+            report_json_path=json_path,
+            events_count=len(events),
+            network_sinks_count=len(sinks),
+            keyframes_count=len(kfs),
+            full_bundle=report_data,
+        )
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sessions (
+                    session_id, created_at, created_at_iso, sample_name, sample_sha256,
+                    sample_md5, sample_size, os_profile, verdict_score, verdict_severity,
+                    verdict_confidence, detected_rat, detected_signatures, mitre_techniques,
+                    ioc_summary, report_html_path, report_json_path, events_count,
+                    network_sinks_count, keyframes_count, full_bundle
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.session_id,
+                    entry.created_at,
+                    entry.created_at_iso,
+                    entry.sample_name,
+                    entry.sample_sha256,
+                    entry.sample_md5,
+                    entry.sample_size,
+                    entry.os_profile,
+                    entry.verdict_score,
+                    entry.verdict_severity,
+                    entry.verdict_confidence,
+                    entry.detected_rat,
+                    json.dumps(entry.detected_signatures),
+                    json.dumps(entry.mitre_techniques),
+                    json.dumps(entry.ioc_summary),
+                    entry.report_html_path,
+                    entry.report_json_path,
+                    entry.events_count,
+                    entry.network_sinks_count,
+                    entry.keyframes_count,
+                    json.dumps(entry.full_bundle),
+                ),
+            )
+        return entry
+
+    def list_entries(
+        self,
+        query: str = "",
+        severity: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[VaultEntry], int]:
+        """Search and paginate archived detonation sessions.
+
+        Returns (entries, total_matching_count).
+        """
+        conditions: list[str] = []
+        params: list[Any] = []
+
+        if query.strip():
+            q_like = f"%{query.strip()}%"
+            conditions.append(
+                """(
+                    sample_name LIKE ? OR
+                    sample_sha256 LIKE ? OR
+                    session_id LIKE ? OR
+                    detected_rat LIKE ? OR
+                    detected_signatures LIKE ? OR
+                    mitre_techniques LIKE ? OR
+                    ioc_summary LIKE ?
+                )"""
+            )
+            params.extend([q_like, q_like, q_like, q_like, q_like, q_like, q_like])
+
+        if severity and severity.strip() and severity.lower() != "all":
+            conditions.append("LOWER(verdict_severity) = LOWER(?)")
+            params.append(severity.strip())
+
+        where_clause = ""
+        if conditions:
+            where_clause = "WHERE " + " AND ".join(conditions)
+
+        count_sql = f"SELECT COUNT(*) as total FROM sessions {where_clause}"
+        select_sql = f"""
+            SELECT session_id, created_at, created_at_iso, sample_name, sample_sha256,
+                   sample_md5, sample_size, os_profile, verdict_score, verdict_severity,
+                   verdict_confidence, detected_rat, detected_signatures, mitre_techniques,
+                   ioc_summary, report_html_path, report_json_path, events_count,
+                   network_sinks_count, keyframes_count
+            FROM sessions
+            {where_clause}
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+        """
+
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(count_sql, params)
+            total = cursor.fetchone()["total"]
+
+            fetch_params = list(params)
+            fetch_params.extend([limit, offset])
+            cursor.execute(select_sql, fetch_params)
+            rows = cursor.fetchall()
+            entries = [self._row_to_entry(r, include_bundle=False) for r in rows]
+
+        return entries, total
+
+    def get_entry(self, session_id: str, include_bundle: bool = True) -> VaultEntry | None:
+        """Retrieve a specific detonation entry by its session_id."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return self._row_to_entry(row, include_bundle=include_bundle)
+
+    def delete_entry(self, session_id: str) -> bool:
+        """Delete an archived session record from the vault."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+            return cursor.rowcount > 0
+
+    def get_stats(self) -> dict[str, Any]:
+        """Calculate aggregation metrics for dashboard analytics."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) as total FROM sessions")
+            total = cursor.fetchone()["total"]
+
+            cursor.execute("SELECT COUNT(*) as mal FROM sessions WHERE UPPER(verdict_severity) = 'MALICIOUS'")
+            malicious = cursor.fetchone()["mal"]
+
+            cursor.execute("SELECT COUNT(*) as susp FROM sessions WHERE UPPER(verdict_severity) = 'SUSPICIOUS'")
+            suspicious = cursor.fetchone()["susp"]
+
+            cursor.execute("SELECT COUNT(*) as clean FROM sessions WHERE UPPER(verdict_severity) IN ('CLEAN', 'INFO')")
+            clean = cursor.fetchone()["clean"]
+
+            cursor.execute("SELECT COUNT(DISTINCT sample_sha256) as unique_samples FROM sessions")
+            unique_samples = cursor.fetchone()["unique_samples"]
+
+        return {
+            "total_detonations": total,
+            "malicious_count": malicious,
+            "suspicious_count": suspicious,
+            "clean_count": clean,
+            "unique_samples": unique_samples,
+        }

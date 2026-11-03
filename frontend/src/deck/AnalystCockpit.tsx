@@ -3,6 +3,7 @@ import { TopBar } from './topbar/TopBar';
 import { VncDeck } from './left/VncDeck';
 import { CausalityDeck } from './right/CausalityDeck';
 import { DetonationFinishModal } from './topbar/DetonationFinishModal';
+import { SampleVaultModal } from './vault/SampleVaultModal';
 import { PlaybackScrubber } from './playback/PlaybackScrubber';
 import { useTelemetryFeed } from './services/useTelemetryFeed';
 import { AlertCircle, CheckCircle } from 'lucide-react';
@@ -31,6 +32,7 @@ export const AnalystCockpit: React.FC = () => {
     terminateSession,
     restartScenario,
     switchSession,
+    rehydrateSession,
     isFinishModalOpen,
     setIsFinishModalOpen,
     timeTravelTime,
@@ -41,6 +43,7 @@ export const AnalystCockpit: React.FC = () => {
 
   const [activeTheme, setActiveTheme] = useState('dark-obsidian');
   const [showDetonateModal, setShowDetonateModal] = useState(false);
+  const [showVaultModal, setShowVaultModal] = useState(false);
 
   // Handle Theme switching
   const handleSelectTheme = (theme: string, palette?: string) => {
@@ -74,6 +77,7 @@ export const AnalystCockpit: React.FC = () => {
         onOpenDetonateModal={() => setShowDetonateModal(true)}
         onCloseDetonateModal={() => setShowDetonateModal(false)}
         onOpenFinishModal={() => setIsFinishModalOpen(true)}
+        onOpenVaultModal={() => setShowVaultModal(true)}
         onDetonateSuccess={(data) => {
           const port =
             data.session?.ws_port ||
@@ -155,6 +159,16 @@ export const AnalystCockpit: React.FC = () => {
         onDetonateNew={() => {
           setIsFinishModalOpen(false);
           setShowDetonateModal(true);
+        }}
+      />
+
+      {/* Persistent Threat Vault Historical Runs Modal */}
+      <SampleVaultModal
+        isOpen={showVaultModal}
+        onClose={() => setShowVaultModal(false)}
+        onRehydrateSession={(bundle) => {
+          rehydrateSession(bundle);
+          setShowVaultModal(false);
         }}
       />
     </div>

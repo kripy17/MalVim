@@ -477,6 +477,99 @@ export function useTelemetryFeed(initialSessionId?: string) {
     triggerNotification('Simulation reset to T+0.0s');
   }, [triggerNotification]);
 
+  // Rehydrate a historical session from the Threat Vault
+  const rehydrateSession = useCallback(
+    (vaultEntry: any) => {
+      const bundle = vaultEntry.full_bundle || vaultEntry;
+      const sessionId = vaultEntry.session_id || bundle.session_id || 'vault_session';
+
+      // Terminate any active SSE / WS connections
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+
+      setCurrentSessionId(sessionId);
+
+      // Rehydrate raw events
+      const rawEvs: AnalysisEvent[] = Array.isArray(bundle.events)
+        ? bundle.events.map((e: any, idx: number) => ({
+            seq: e.seq ?? idx + 1,
+            timestamp_ns: e.timestamp_ns ?? Date.now() * 1000000,
+            timestamp_iso: e.timestamp_iso || new Date().toISOString(),
+            relative_sec: typeof e.relative_sec === 'number' ? e.relative_sec : 0,
+            category: e.category || 'system',
+            action: e.action || 'unknown',
+            actor: e.actor || { pid: 0, exe: '', cmdline: '' },
+            target: e.target,
+            tags: e.tags || [],
+            severity: e.severity || 'info',
+            source: e.source || 'vault_archive',
+          }))
+        : [];
+
+      setEvents(rawEvs);
+
+      // Rehydrate network sinks
+      const rawSinks: NetworkSinkEntry[] = Array.isArray(bundle.network_sinks)
+        ? bundle.network_sinks
+        : [];
+      setNetworkSinks(rawSinks);
+
+      // Rehydrate keyframes
+      const rawKfs: KeyframeItem[] = Array.isArray(bundle.keyframes)
+        ? bundle.keyframes
+        : [];
+      setKeyframes(rawKfs);
+
+      // Rehydrate verdict
+      if (bundle.verdict) {
+        setLiveVerdict({
+          verdict: bundle.verdict.verdict || vaultEntry.verdict_severity || 'SUSPICIOUS',
+          score: bundle.verdict.score ?? vaultEntry.verdict_score ?? 50,
+          confidence: bundle.verdict.confidence ?? vaultEntry.verdict_confidence ?? 1.0,
+          detectedSignatures: bundle.verdict.detectedSignatures || vaultEntry.detected_signatures || [],
+          mitreTechniques: bundle.verdict.mitreTechniques || vaultEntry.mitre_techniques || [],
+          extractedConfigs: bundle.verdict.extractedConfigs,
+        });
+      }
+
+      // Populate session info
+      setSession({
+        id: sessionId,
+        sample: {
+          name: vaultEntry.sample_name || bundle.sample_name || 'sample.bin',
+          sizeBytes: vaultEntry.sample_size || bundle.sample_size || 0,
+          sha256: vaultEntry.sample_sha256 || bundle.sample_sha256 || '',
+          md5: vaultEntry.sample_md5 || bundle.sample_md5 || '',
+          mimeType: 'application/octet-stream',
+          architecture: vaultEntry.os_profile || 'linux_alpine',
+        },
+        status: 'completed',
+        durationSec: 120,
+        timeRemainingSec: 0,
+        isAirGapped: true,
+        kvmAccelerated: true,
+        vncUrl: '',
+        eventsWsUrl: '',
+        startedAt: vaultEntry.created_at_iso || new Date().toISOString(),
+        osProfile: vaultEntry.os_profile || 'linux_alpine',
+      });
+
+      // Jump playback scrubber to maximum event timestamp
+      const maxT = rawEvs.reduce((max, ev) => Math.max(max, ev.relative_sec), 0);
+      setTimeTravelTime(maxT > 0 ? maxT : 120);
+      setSelectedPid(null);
+      setConnectionMode('demo');
+      triggerNotification(`Rehydrated detonation ${sessionId} from Threat Vault`);
+    },
+    [triggerNotification]
+  );
+
   // Elapsed real-time and effective scrubber timestamp
   const liveElapsedSec = Math.max(0, session.durationSec - session.timeRemainingSec);
   const effectiveTime = timeTravelTime !== null ? timeTravelTime : liveElapsedSec;
@@ -558,6 +651,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     terminateSession,
     restartScenario,
     switchSession,
+    rehydrateSession,
     isFinishModalOpen,
     setIsFinishModalOpen,
     timeTravelTime,

@@ -793,6 +793,19 @@ class HypervisorSession:
         self.status.state = SessionState.COMPLETED
         logger.info("Session %s teardown complete.", self.session_id)
 
+        # Archive session into persistent Threat Vault
+        try:
+            from ..db.vault import ThreatVault
+            vault = ThreatVault.get_instance()
+            vault_entry = vault.archive_session(self)
+
+            # Trigger external SOAR webhook if configured and score meets threshold
+            if settings.WEBHOOK_URL and vault_entry.verdict_score >= settings.WEBHOOK_MIN_SCORE:
+                from ..integrations.webhooks import WebhookDispatcher
+                WebhookDispatcher.dispatch_async(vault_entry)
+        except Exception as err:
+            logger.error("Error archiving session %s to Threat Vault: %s", self.session_id, err)
+
     async def _supervise_loop(self) -> None:
         """Countdown guardian loop monitoring session expiry and crash states."""
         try:

@@ -55,6 +55,18 @@ class Settings:
     # Telemetry VirtIO specification
     VIRTIO_PORT_NAME: str = "malvim.agent"
 
+    # Persistent Threat Vault Database
+    VAULT_DB_PATH: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("MALVIM_VAULT_DB_PATH", str(Path.home() / ".malvim" / "vault.db"))
+        )
+    )
+
+    # Automated SOAR / SIEM Webhooks
+    WEBHOOK_URL: str = os.environ.get("MALVIM_WEBHOOK_URL", "")
+    WEBHOOK_FORMAT: str = os.environ.get("MALVIM_WEBHOOK_FORMAT", "auto")
+    WEBHOOK_MIN_SCORE: int = int(os.environ.get("MALVIM_WEBHOOK_MIN_SCORE", "0"))
+
     @property
     def base_image_path(self) -> Path:
         return self.GUEST_IMAGE_DIR / self.BASE_IMAGE_FILENAME

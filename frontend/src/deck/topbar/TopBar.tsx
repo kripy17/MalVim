@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   Upload,
   Globe,
+  Database,
 } from 'lucide-react';
 import { SessionInfo } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
@@ -36,6 +37,7 @@ interface TopBarProps {
   onOpenDetonateModal?: () => void;
   onCloseDetonateModal?: () => void;
   onOpenFinishModal?: () => void;
+  onOpenVaultModal?: () => void;
 }
 
 const THEME_OPTIONS = [
@@ -66,6 +68,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenDetonateModal,
   onCloseDetonateModal,
   onOpenFinishModal,
+  onOpenVaultModal,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
@@ -307,6 +310,18 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right: Controls & Global Actions */}
       <div className="flex items-center gap-2">
+        {/* Threat Vault Historical Archive Button */}
+        {onOpenVaultModal && (
+          <button
+            onClick={onOpenVaultModal}
+            className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-cyan-400 hover:text-cyan-300 font-mono text-xs font-semibold transition-colors"
+            title="Open Persistent Threat Vault Archive"
+          >
+            <Database className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Threat Vault</span>
+          </button>
+        )}
+
         {/* Detonate New Sample Button */}
         <button
           onClick={() => setShowDetonateModal(true)}
