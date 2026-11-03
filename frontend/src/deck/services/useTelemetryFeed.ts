@@ -16,6 +16,93 @@ import {
   buildLiveProcessTree,
 } from './mockFeed';
 
+export interface KeyframeItem {
+  index?: number;
+  relative_sec: number;
+  label?: string;
+  data_uri?: string;
+  data_url?: string;
+}
+
+function createMockSvgKeyframe(title: string, lines: string[], color: string = '#06b6d4'): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480">
+    <rect width="100%" height="100%" fill="#0a0f1d"/>
+    <rect x="20" y="20" width="760" height="440" rx="8" fill="#030712" stroke="#1e293b" stroke-width="2"/>
+    <rect x="20" y="20" width="760" height="32" rx="8" fill="#0f172a"/>
+    <circle cx="42" cy="36" r="5" fill="#ef4444"/>
+    <circle cx="58" cy="36" r="5" fill="#f59e0b"/>
+    <circle cx="74" cy="36" r="5" fill="#10b981"/>
+    <text x="96" y="40" fill="#94a3b8" font-family="monospace" font-size="12" font-weight="bold">MALVIM GUEST CONSOLE - QEMU KVM</text>
+    <text x="40" y="90" fill="${color}" font-family="monospace" font-size="16" font-weight="bold">${title}</text>
+    ${lines
+      .map(
+        (line, idx) =>
+          `<text x="40" y="${130 + idx * 28}" fill="#e2e8f0" font-family="monospace" font-size="13">${line}</text>`
+      )
+      .join('')}
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const DEMO_KEYFRAMES: KeyframeItem[] = [
+  {
+    index: 0,
+    relative_sec: 0.1,
+    label: 'Guest Boot & Dropper Exec',
+    data_uri: createMockSvgKeyframe('T+0.1s: Guest Shell Spawn', [
+      'guest-vm:~$ chmod +x /tmp/sample.elf',
+      'guest-vm:~$ ./sample.elf --daemon --stealth',
+      '[i] VirtIO telemetry stream initialized (seq 1)',
+      '[i] Process 1042 spawned PID 1043',
+    ]),
+  },
+  {
+    index: 1,
+    relative_sec: 2.1,
+    label: 'C2 DNS Beaconing',
+    data_uri: createMockSvgKeyframe(
+      'T+2.1s: C2 Network Beaconing',
+      [
+        'guest-vm:~$ [net] getaddrinfo("beacon.darkorbit.xyz")',
+        '[DNS] Query A beacon.darkorbit.xyz -> FakeNet DNS Sink 192.168.100.1',
+        '[TLS] Connecting to 192.168.100.1:443 (ALPN: http/1.1)',
+        '[IDS] Alert: ET MALWARE Suspicious Dynamic DNS Query',
+      ],
+      '#ef4444'
+    ),
+  },
+  {
+    index: 2,
+    relative_sec: 3.8,
+    label: 'Stage 2 Ingress Drop',
+    data_uri: createMockSvgKeyframe(
+      'T+3.8s: Stage 2 Payload Drop',
+      [
+        'guest-vm:~$ [http] GET /stage2.bin (200 OK, 38912 bytes)',
+        '[IO] Writing payload to /tmp/.xmr_daemon (0755)',
+        '[pe-sieve] Scanning memory pages for injected shellcode...',
+        '[ALERT] Ingress Tool Transfer detected (MITRE T1105)',
+      ],
+      '#f59e0b'
+    ),
+  },
+  {
+    index: 3,
+    relative_sec: 6.0,
+    label: 'Miner Active & Persistence',
+    data_uri: createMockSvgKeyframe(
+      'T+6.0s: Cryptominer Running',
+      [
+        'guest-vm:~$ /tmp/.xmr_daemon --stratum=pool.supportxmr.com',
+        '[CRON] Injected @reboot /tmp/.xmr_daemon to /etc/crontabs/root',
+        '[CPU] Micro-VM Core 0: 98% utilization (CryptoNight hash loop)',
+        '[VERDICT] MALICIOUS (Score 95/100, 9 MITRE techniques)',
+      ],
+      '#ef4444'
+    ),
+  },
+];
+
 const INITIAL_SESSION: SessionInfo = {
   id: 'sess_8f91a2bc',
   sample: {
@@ -61,6 +148,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
   const [showNotification, setShowNotification] = useState<string | null>(null);
   const [isFinishModalOpen, setIsFinishModalOpen] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<VerdictSummary | null>(null);
+  const [timeTravelTime, setTimeTravelTime] = useState<number | null>(null);
+  const [keyframes, setKeyframes] = useState<KeyframeItem[]>(DEMO_KEYFRAMES);
 
   const eventIndexRef = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -252,6 +341,29 @@ export function useTelemetryFeed(initialSessionId?: string) {
     }
   }, [connectionMode, currentSessionId, session.eventsWsUrl, triggerNotification]);
 
+  // Synchronous Keyframe Polling
+  useEffect(() => {
+    if (currentSessionId === 'demo') {
+      setKeyframes(DEMO_KEYFRAMES);
+      return;
+    }
+
+    const fetchKeyframes = () => {
+      fetch(`/api/v1/sessions/${currentSessionId}/keyframes`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && Array.isArray(data.keyframes)) {
+            setKeyframes(data.keyframes);
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchKeyframes();
+    const interval = window.setInterval(fetchKeyframes, 3500);
+    return () => clearInterval(interval);
+  }, [currentSessionId]);
+
   // Switch session dynamically (e.g. on new sample detonation)
   const switchSession = useCallback(
     (newSessionId: string, sampleInfo?: any, vncPort?: number, osProfile?: any) => {
@@ -271,6 +383,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setCurrentSessionId(newSessionId);
       setIsFinishModalOpen(false);
       setLiveVerdict(null);
+      setTimeTravelTime(null);
+      setKeyframes(newSessionId === 'demo' ? DEMO_KEYFRAMES : []);
 
       setSession((prev) => ({
         ...prev,
@@ -353,6 +467,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     setEvents([]);
     setNetworkSinks([]);
     setSelectedPid(null);
+    setTimeTravelTime(null);
     setSession((prev) => ({
       ...prev,
       status: 'interacting',
@@ -362,17 +477,32 @@ export function useTelemetryFeed(initialSessionId?: string) {
     triggerNotification('Simulation reset to T+0.0s');
   }, [triggerNotification]);
 
+  // Elapsed real-time and effective scrubber timestamp
+  const liveElapsedSec = Math.max(0, session.durationSec - session.timeRemainingSec);
+  const effectiveTime = timeTravelTime !== null ? timeTravelTime : liveElapsedSec;
+
+  // Filtered timeline data at effective time (or live)
+  const timeTravelEvents = useMemo(() => {
+    if (timeTravelTime === null) return events;
+    return events.filter((e) => e.relative_sec <= timeTravelTime);
+  }, [events, timeTravelTime]);
+
+  const timeTravelNetworkSinks = useMemo(() => {
+    if (timeTravelTime === null) return networkSinks;
+    return networkSinks.filter((s) => s.relative_sec <= timeTravelTime);
+  }, [networkSinks, timeTravelTime]);
+
   // Computed process tree
   const processTree = useMemo<ProcessNode[]>(() => {
     if (connectionMode === 'demo') {
-      return buildProcessTree(events);
+      return buildProcessTree(timeTravelEvents);
     }
-    return buildLiveProcessTree(events);
-  }, [events, connectionMode]);
+    return buildLiveProcessTree(timeTravelEvents);
+  }, [timeTravelEvents, connectionMode]);
 
   // Filtered event list
   const filteredEvents = useMemo(() => {
-    return events.filter((ev) => {
+    return timeTravelEvents.filter((ev) => {
       if (selectedPid !== null && ev.actor.pid !== selectedPid) {
         return false;
       }
@@ -394,7 +524,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
       }
       return true;
     });
-  }, [events, selectedPid, selectedCategory, searchQuery]);
+  }, [timeTravelEvents, selectedPid, selectedCategory, searchQuery]);
 
   // Verdict calculation
   const verdict = useMemo<VerdictSummary>(() => {
@@ -405,9 +535,11 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   return {
     session,
-    events,
+    events: timeTravelEvents,
+    rawEvents: events,
     filteredEvents,
-    networkSinks,
+    networkSinks: timeTravelNetworkSinks,
+    rawNetworkSinks: networkSinks,
     processTree,
     selectedPid,
     setSelectedPid,
@@ -428,5 +560,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
     switchSession,
     isFinishModalOpen,
     setIsFinishModalOpen,
+    timeTravelTime,
+    setTimeTravelTime,
+    effectiveTime,
+    liveElapsedSec,
+    keyframes,
   };
 }

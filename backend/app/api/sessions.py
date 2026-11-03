@@ -569,6 +569,26 @@ async def get_session_keyframes(session_id: str) -> dict[str, Any]:
     }
 
 
+@router.get("/{session_id}/playback")
+async def get_session_playback_slice(session_id: str, t: float = 0.0) -> dict[str, Any]:
+    """Retrieve time-travel sliced forensic events, network sinks, and nearest keyframe for timestamp t."""
+    from ..analysis.playback import get_playback_state
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    state = get_playback_state(
+        events=session.events_history,
+        network_sinks=session.network_sinks,
+        keyframes=session.keyframes,
+        t_sec=t,
+    )
+    state["session_id"] = session_id
+    return state
+
+
 @router.get("/{session_id}/iocs")
 async def get_session_iocs(session_id: str) -> dict[str, Any]:
     """Retrieve aggregated real-time IOC bundle for this session."""

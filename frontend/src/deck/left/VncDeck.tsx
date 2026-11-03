@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   Monitor,
   Maximize2,
@@ -26,6 +26,15 @@ interface VncDeckProps {
   onScreenshotTriggered?: (canvas: HTMLCanvasElement | null) => void;
   sessionId?: string;
   connectionMode?: 'demo' | 'live_ws';
+  timeTravelTime?: number | null;
+  keyframes?: Array<{
+    index?: number;
+    relative_sec: number;
+    label?: string;
+    data_uri?: string;
+    data_url?: string;
+  }>;
+  onReturnToLive?: () => void;
 }
 
 export const VncDeck: React.FC<VncDeckProps> = ({
@@ -36,6 +45,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   onScreenshotTriggered,
   sessionId,
   connectionMode = 'live_ws',
+  timeTravelTime = null,
+  keyframes = [],
+  onReturnToLive,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
@@ -53,6 +65,15 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isInjecting, setIsInjecting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const activeKeyframe = useMemo(() => {
+    if (timeTravelTime === null || !keyframes || keyframes.length === 0) return null;
+    return keyframes.reduce((prev, curr) =>
+      Math.abs(curr.relative_sec - timeTravelTime) < Math.abs(prev.relative_sec - timeTravelTime)
+        ? curr
+        : prev
+    );
+  }, [timeTravelTime, keyframes]);
 
   const injectFile = async (file: File) => {
     setIsInjecting(true);
@@ -290,7 +311,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           <div className="flex items-center gap-1.5 text-faint">
             <span
               className={`w-2 h-2 rounded-full ${
-                connectionStatus === 'connected'
+                timeTravelTime !== null
+                  ? 'bg-purple-400 animate-pulse'
+                  : connectionStatus === 'connected'
                   ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50'
                   : connectionStatus === 'connecting'
                   ? 'bg-amber-400 animate-pulse'
@@ -298,7 +321,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               }`}
             />
             <span className="text-[11px] text-muted">
-              {connectionStatus === 'connected'
+              {timeTravelTime !== null
+                ? 'TIMETRAVEL'
+                : connectionStatus === 'connected'
                 ? 'RFB LIVE'
                 : connectionStatus === 'connecting'
                 ? 'CONNECTING'
@@ -351,6 +376,54 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           ref={containerRef}
           className="w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:object-contain"
         />
+
+        {/* Time-Travel Keyframe Replay Overlay */}
+        {timeTravelTime !== null && activeKeyframe && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/95 overflow-hidden">
+            {/* Keyframe Visual */}
+            {activeKeyframe.data_uri || activeKeyframe.data_url ? (
+              <img
+                src={activeKeyframe.data_uri || activeKeyframe.data_url}
+                alt={activeKeyframe.label || 'Historical Keyframe'}
+                className="w-full h-full object-contain pointer-events-none select-none"
+              />
+            ) : (
+              <div className="text-slate-400 font-mono text-xs flex flex-col items-center gap-2">
+                <Camera className="h-8 w-8 text-indigo-400 animate-pulse" />
+                <span>Captured Frame at T+{activeKeyframe.relative_sec.toFixed(1)}s</span>
+              </div>
+            )}
+
+            {/* Top Watermark & Return-to-Live Pill */}
+            <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-auto">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/90 backdrop-blur-md border border-purple-500/50 text-purple-200 text-xs font-mono shadow-2xl">
+                <Camera className="h-3.5 w-3.5 text-purple-400 animate-pulse" />
+                <span className="font-bold text-white tracking-wide">KEYFRAME REPLAY</span>
+                <span className="text-slate-600">|</span>
+                <span className="text-cyan-300 font-bold">T+{activeKeyframe.relative_sec.toFixed(1)}s</span>
+                {activeKeyframe.label && (
+                  <span className="hidden sm:inline text-slate-400 font-normal">({activeKeyframe.label})</span>
+                )}
+              </div>
+
+              {onReturnToLive && (
+                <button
+                  onClick={onReturnToLive}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold shadow-xl transition-all"
+                  title="Resume live RFB console"
+                >
+                  <Wifi className="h-3.5 w-3.5" />
+                  <span>Resume Live View</span>
+                </button>
+              )}
+            </div>
+
+            {/* Bottom Scrub Position Watermark */}
+            <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-slate-800 text-[11px] font-mono text-slate-400">
+              Scrub Position: <span className="text-cyan-400 font-bold">T+{timeTravelTime.toFixed(1)}s</span>
+            </div>
+          </div>
+        )}
 
         {/* State: Disconnected / Standby */}
         {connectionStatus === 'disconnected' && (
