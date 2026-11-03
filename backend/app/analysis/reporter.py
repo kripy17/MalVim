@@ -208,14 +208,29 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     network_sinks = report_data.get("network_sinks", [])
     network_rows = []
     for s in network_sinks:
+        proto_tag = html.escape(str(s.get("type", "")).upper())
+        is_decrypted = s.get("tls_decrypted", False)
+        if is_decrypted:
+            proto_badge = '<span class="badge badge-clean" style="font-size: 10px;">🔒 HTTPS (DECRYPTED)</span>'
+        else:
+            proto_badge = f'<span class="tag">{proto_tag}</span>'
+
+        req_text = html.escape(str(s.get("request", "")))
+        req_body = s.get("request_body")
+        if req_body:
+            body_preview = html.escape(str(req_body)[:300])
+            req_cell = f'<strong>{req_text}</strong><br/><pre class="mono" style="font-size: 10px; color: var(--color-clean); margin-top: 4px; max-height: 80px; overflow-y: auto;">{body_preview}</pre>'
+        else:
+            req_cell = req_text
+
         network_rows.append(f"""
         <tr>
           <td>+{s.get("relative_sec", 0.0)}s</td>
-          <td><span class="tag">{html.escape(s.get("type", ""))}</span></td>
-          <td>{html.escape(s.get("request", ""))}</td>
-          <td>{html.escape(s.get("response", ""))}</td>
+          <td>{proto_badge}</td>
+          <td>{req_cell}</td>
+          <td>{html.escape(str(s.get("response", "")))}</td>
           <td>{s.get("bytes", 0)} B</td>
-          <td>{html.escape(s.get("status", ""))}</td>
+          <td>{html.escape(str(s.get("status", "")))}</td>
         </tr>
         """)
     network_table = "".join(network_rows) or "<tr><td colspan='6' style='color: var(--text-muted);'>No network sinks intercepted.</td></tr>"

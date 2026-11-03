@@ -125,6 +125,15 @@ $runKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 Set-ItemProperty -Path $runKey -Name "MalVimAgent" -Value "$agentBatPath" -Type String -Force
 Write-Host "[+] Agent auto-start configured in registry." -ForegroundColor Green
 
+# 7. Install MalVim In-Guest Root CA into Trusted Root Store
+$caCertPath = "$TargetDir\ca.crt"
+Get-ToolFile -FileName "ca.crt" -DestinationPath $caCertPath
+if (Test-Path $caCertPath) {
+    Write-Host "[*] Installing MalVim Root CA into Windows ROOT certificate store..." -ForegroundColor Yellow
+    certutil -addstore -f "ROOT" "$caCertPath" | Out-Null
+    Write-Host "[✓] MalVim Root CA installed." -ForegroundColor Green
+}
+
 Write-Host "==========================================================" -ForegroundColor Green
 Write-Host "[✓] SOC Tools & Sysmon Provisioning Complete." -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green

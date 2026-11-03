@@ -31,6 +31,7 @@ from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
 from ..analysis.verdict import VerdictSummary, calculate_verdict
 from ..core.config import settings
 from ..network.http_sink import HttpSink
+from ..network.mitm_proxy import HttpsMitmProxy
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
 from .models import OSProfile, SessionConfig, SessionState, SessionStatus
@@ -105,7 +106,9 @@ class HypervisorSession:
         self.events_history: list[GuestEvent] = []
         self.network_sinks: list[NetworkSinkEntry] = []
         self.http_sink_port = 18000 + (vnc_display % 200)
+        self.https_mitm_port = 19000 + (vnc_display % 200)
         self._http_sink: HttpSink | None = None
+        self._https_mitm_proxy: HttpsMitmProxy | None = None
         self._pcap_poller_task: asyncio.Task[None] | None = None
         self._last_pcap_size = 0
         self._seen_sink_signatures: set[str] = set()
@@ -220,6 +223,7 @@ class HypervisorSession:
             guestfwd_rules = (
                 f",guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{self.http_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:8080-tcp:127.0.0.1:{self.http_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{self.https_mitm_port}"
             )
             args.extend([
                 "-netdev",
@@ -322,8 +326,16 @@ class HypervisorSession:
                         on_event=_on_http_sink_event,
                     )
                     await self._http_sink.start()
+
+                    self._https_mitm_proxy = HttpsMitmProxy(
+                        host="127.0.0.1",
+                        port=self.https_mitm_port,
+                        session_id=self.session_id,
+                        on_event=_on_http_sink_event,
+                    )
+                    await self._https_mitm_proxy.start()
                 except Exception as err:
-                    logger.warning("Failed to start synthetic HttpSink on port %d: %s", self.http_sink_port, err)
+                    logger.warning("Failed to start synthetic HttpSink or HttpsMitmProxy: %s", err)
 
             self._process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -731,12 +743,18 @@ class HypervisorSession:
             except ProcessLookupError:
                 pass
 
-        # Stop synthetic HTTP sink after QEMU exits so connections drop
+        # Stop synthetic HTTP sink & HTTPS MitM proxy after QEMU exits so connections drop
         if self._http_sink:
             try:
                 await self._http_sink.stop()
             except Exception as err:
                 logger.warning("Error stopping HttpSink: %s", err)
+
+        if self._https_mitm_proxy:
+            try:
+                await self._https_mitm_proxy.stop()
+            except Exception as err:
+                logger.warning("Error stopping HttpsMitmProxy: %s", err)
 
         # Stop VirtIO reader
         if self._virtio_reader:

@@ -95,6 +95,13 @@ EOF
 mkdir -p /mnt/guest 2>/dev/null
 mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
 
+# Stage and trust MalVim In-Guest Root CA if present in guest share
+if [ -f /mnt/guest/ca.crt ]; then
+    mkdir -p /usr/local/share/ca-certificates 2>/dev/null
+    cp /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt 2>/dev/null || true
+    update-ca-certificates 2>/dev/null || true
+fi
+
 PORT=""
 for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
     if [ -e "$p" ]; then

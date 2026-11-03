@@ -14,6 +14,9 @@ import {
   ChevronDown,
   ChevronRight,
   AlertTriangle,
+  Copy,
+  Check,
+  Key,
 } from 'lucide-react';
 import { NetworkSinkEntry } from '../../types/telemetry';
 
@@ -26,6 +29,13 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
   const [filterQuery, setFilterQuery] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [expandedSinkId, setExpandedSinkId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(id);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
 
   const alertCount = useMemo(
     () => sinks.filter((s) => s.ids_alerts && s.ids_alerts.length > 0).length,
@@ -80,7 +90,15 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
     );
   }, [sinks, filterQuery, alertsOnly]);
 
-  const getProtocolBadge = (type: string) => {
+  const getProtocolBadge = (type: string, s?: NetworkSinkEntry) => {
+    if (s?.tls_decrypted) {
+      return (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
+          <Lock className="h-3 w-3 text-emerald-400" />
+          HTTPS (Decrypted)
+        </span>
+      );
+    }
     const t = type.toLowerCase();
     if (t === 'dns') {
       return (
@@ -98,7 +116,8 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
     }
     if (t === 'https' || t === 'tls') {
       return (
-        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30 flex items-center gap-1">
+          <Lock className="h-3 w-3 text-purple-400" />
           TLS
         </span>
       );
@@ -227,29 +246,34 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
           <div className="space-y-1.5">
             {filteredSinks.map((s) => {
               const hasAlerts = s.ids_alerts && s.ids_alerts.length > 0;
+              const hasDetails = hasAlerts || Boolean(s.tls_decrypted) || Boolean(s.request_body) || (s.headers && Object.keys(s.headers).length > 0);
               const isExpanded = expandedSinkId === s.id;
 
               return (
                 <div
                   key={s.id}
-                  onClick={() => hasAlerts && setExpandedSinkId(isExpanded ? null : s.id)}
+                  onClick={() => hasDetails && setExpandedSinkId(isExpanded ? null : s.id)}
                   className={`p-2.5 rounded-lg bg-surface border text-xs transition-all ${
                     hasAlerts
                       ? 'border-red-500/30 hover:border-red-500/50 hover:bg-red-950/10 cursor-pointer'
+                      : s.tls_decrypted
+                      ? 'border-emerald-500/30 hover:border-emerald-500/50 hover:bg-emerald-950/10 cursor-pointer'
+                      : hasDetails
+                      ? 'border-subtle hover:bg-elevated cursor-pointer'
                       : 'border-subtle hover:bg-elevated'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2 min-w-0">
-                      {hasAlerts && (
-                        <div className="text-red-400 shrink-0">
+                      {hasDetails && (
+                        <div className={hasAlerts ? 'text-red-400 shrink-0' : 'text-emerald-400 shrink-0'}>
                           {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                         </div>
                       )}
                       <span className="text-[10px] text-cyan-400 font-bold shrink-0">
                         +{s.relative_sec.toFixed(2)}s
                       </span>
-                      {getProtocolBadge(s.type)}
+                      {getProtocolBadge(s.type, s)}
                       <span className="text-[10px] text-faint shrink-0">
                         PID {s.pid || '-'}
                       </span>
@@ -299,6 +323,79 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
                           <span>🚨 [SID {alert.sid}] {alert.name}</span>
                         </span>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Expanded Decrypted TLS Stream Card */}
+                  {isExpanded && s.tls_decrypted && (
+                    <div className="mt-2.5 pt-2 border-t border-emerald-500/20 space-y-2.5 bg-slate-950/70 p-3 rounded-lg border border-emerald-500/30 animate-in fade-in duration-150">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-300 font-mono">
+                        <span className="flex items-center gap-1.5">
+                          <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Cleartext HTTPS Decrypted Stream</span>
+                        </span>
+                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 uppercase font-bold">
+                          SNI: {s.sni || 'default'}
+                        </span>
+                      </div>
+
+                      {/* Decrypted Headers */}
+                      {s.headers && Object.keys(s.headers).length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] uppercase font-bold text-faint">Decrypted HTTP Headers:</span>
+                          <div className="grid grid-cols-2 gap-x-2 gap-y-1 bg-black/50 p-2 rounded border border-subtle text-[10px]">
+                            {Object.entries(s.headers).map(([k, v]) => (
+                              <div key={k} className="truncate">
+                                <span className="text-cyan-400 font-semibold">{k}:</span> <span className="text-slate-300">{v}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Decrypted Request Body */}
+                      {s.request_body && (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] uppercase font-bold text-faint">
+                            <span>Request Payload ({s.request_body.length} chars):</span>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCopy(s.request_body!, `req-${s.id}`);
+                              }}
+                              className="flex items-center gap-1 text-slate-400 hover:text-white transition-colors"
+                            >
+                              {copiedKey === `req-${s.id}` ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{copiedKey === `req-${s.id}` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                          <pre className="p-2 rounded bg-black/80 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] overflow-x-auto max-h-40 whitespace-pre-wrap break-all select-text">
+                            {s.request_body}
+                          </pre>
+
+                          {/* Sensitive parameter/credential callout */}
+                          {/(bot[0-9]{8,10}:|token|password|passwd|key=|hwid=|login=|user=)/i.test(s.request_body) && (
+                            <div className="p-1.5 rounded bg-amber-500/10 border border-amber-500/30 flex items-center gap-1.5 text-[10px] text-amber-300 font-semibold">
+                              <Key className="h-3 w-3 text-amber-400 shrink-0" />
+                              <span>Sensitive Credential / C2 Token Identified in Payload</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Decrypted Response Body */}
+                      {s.response_body && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] uppercase font-bold text-faint">Decrypted Response:</span>
+                          <pre className="p-1.5 rounded bg-black/40 border border-subtle text-slate-300 font-mono text-[10px] truncate">
+                            {s.response_body}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   )}
 

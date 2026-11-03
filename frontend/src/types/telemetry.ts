@@ -119,6 +119,13 @@ export interface NetworkSinkEntry {
   bytes: number;
   status: 'intercepted' | 'sinked' | 'blocked';
   ids_alerts?: IdsAlert[];
+  tls_decrypted?: boolean;
+  sni?: string;
+  request_body?: string;
+  response_body?: string;
+  headers?: Record<string, string>;
+  method?: string;
+  path?: string;
 }
 
 export interface CapaCapabilityMatch {

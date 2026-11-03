@@ -52,6 +52,13 @@ class NetworkSinkEntry:
     bytes: int = 0
     status: str = "intercepted"  # intercepted, sinked, blocked
     ids_alerts: list[dict[str, Any]] = field(default_factory=list)
+    tls_decrypted: bool = False
+    sni: str = ""
+    request_body: str | None = None
+    response_body: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    method: str = ""
+    path: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -69,6 +76,13 @@ class NetworkSinkEntry:
             bytes=int(data.get("bytes", 0)),
             status=str(data.get("status", "intercepted")),
             ids_alerts=list(data.get("ids_alerts", [])),
+            tls_decrypted=bool(data.get("tls_decrypted", False)),
+            sni=str(data.get("sni", "")),
+            request_body=data.get("request_body"),
+            response_body=data.get("response_body"),
+            headers=dict(data.get("headers", {})),
+            method=str(data.get("method", "")),
+            path=str(data.get("path", "")),
         )
 
 
