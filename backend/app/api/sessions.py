@@ -115,12 +115,20 @@ async def detonate_sample(
     content = await file.read()
     sample_path.write_bytes(content)
 
-    # 1. Pre-detonation static analysis
+    # 1. Pre-detonation static analysis & Sub-Second Preflight Triage
+    preflight_report = None
     static_result = None
     try:
-        static_result = analyze_sample(sample_path)
+        from ..analysis.triage import PreflightTriageEngine
+        triage_res = PreflightTriageEngine.triage_sample(sample_path, filename=filename)
+        preflight_report = triage_res.to_dict()
+        static_result = triage_res.static_result
     except Exception as err:
-        logger.warning("Pre-detonation static analysis failed for %s: %s", filename, err)
+        logger.warning("Pre-detonation triage failed for %s: %s", filename, err)
+        try:
+            static_result = analyze_sample(sample_path)
+        except Exception:
+            pass
 
     # 2. Configure and spawn session
     effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
@@ -138,6 +146,7 @@ async def detonate_sample(
     try:
         session = await manager.create_session(config)
         session.static_result = static_result
+        session.preflight_report = preflight_report
         session.sample_name = filename
         session.sample_bytes = content
         await session.spawn()
@@ -146,6 +155,7 @@ async def detonate_sample(
             "session_id": session_id,
             "session": session.status,
             "os_profile": profile_enum.value,
+            "preflight_report": preflight_report,
             "sample_metadata": {
                 "name": static_result.name if static_result else filename,
                 "size_bytes": static_result.size_bytes if static_result else len(content),
@@ -359,6 +369,49 @@ async def get_events_history(session_id: str) -> list[dict[str, Any]]:
     return [ev.to_dict() for ev in session.get_events()]
 
 
+@router.get("/{session_id}/preflight")
+async def get_session_preflight(session_id: str) -> dict[str, Any]:
+    """Retrieve instant sub-second pre-detonation static triage findings."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if session.preflight_report:
+        return session.preflight_report
+
+    # Generate on the fly if missing but sample is available
+    if session.sample_bytes:
+        from ..analysis.triage import PreflightTriageEngine
+        triage_res = PreflightTriageEngine.triage_sample(
+            session.sample_bytes, filename=session.sample_name or "sample.bin"
+        )
+        session.preflight_report = triage_res.to_dict()
+        return session.preflight_report
+
+    return {
+        "sample_name": session.sample_name or "sample.bin",
+        "size_bytes": 0,
+        "hashes": {},
+        "mime_type": "application/octet-stream",
+        "architecture": "Unknown",
+        "initial_risk": "clean",
+        "tags": [],
+        "matched_rules": [],
+        "extracted_configs": [],
+        "capa_findings": None,
+        "strings_summary": {
+            "total_strings_extracted": 0,
+            "urls": [],
+            "ips": [],
+            "crypto_addresses": [],
+            "suspicious_keywords": [],
+        },
+        "duration_ms": 0.0,
+    }
+
+
+
 @router.get("/{session_id}/events")
 async def stream_session_events(session_id: str) -> StreamingResponse:
     """Stream telemetry events live via Server-Sent Events (SSE)."""
@@ -493,6 +546,133 @@ async def get_session_process_strings(session_id: str, pid: int) -> dict[str, An
         "strings": strings,
         "count": len(strings),
     }
+
+
+@router.get("/{session_id}/processes/{pid}/memory_map")
+async def get_session_process_memory_map(session_id: str, pid: int) -> dict[str, Any]:
+    """Retrieve virtual memory map segments and identify RWX injection regions for specific PID."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    segments = await session.get_process_memory_map(pid)
+    rwx_count = sum(1 for s in segments if s.get("is_rwx"))
+    unbacked_count = sum(1 for s in segments if s.get("is_unbacked"))
+
+    return {
+        "session_id": session_id,
+        "pid": pid,
+        "segments": segments,
+        "rwx_count": rwx_count,
+        "unbacked_count": unbacked_count,
+    }
+
+
+@router.get("/{session_id}/secondary_payloads")
+async def get_secondary_payloads_endpoint(session_id: str) -> list[dict[str, Any]]:
+    """Retrieve list of captured executable / script secondary dropped payloads."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return session.get_secondary_payloads()
+
+
+@router.post("/{session_id}/secondary_payloads/{payload_id}/detonate", status_code=status.HTTP_201_CREATED)
+async def detonate_secondary_payload_endpoint(
+    session_id: str,
+    payload_id: str,
+    timeout_sec: int = Form(120),
+    ram_mb: int = Form(2048),
+    smp_cores: int = Form(2),
+    enable_network: bool = Form(True),
+    os_profile: str | None = Form(None),
+) -> dict[str, Any]:
+    """Recursively spawn a new child VM session to detonate a dropped secondary payload."""
+    manager = get_manager()
+    parent_session = manager.get_session(session_id)
+    if not parent_session:
+        raise HTTPException(status_code=404, detail=f"Parent session {session_id} not found")
+
+    # Find payload in parent session
+    target_payload = parent_session.secondary_payloads.get(payload_id)
+    if not target_payload:
+        for pid_k, art in parent_session.secondary_payloads.items():
+            if art.sha256.startswith(payload_id) or art.name == payload_id:
+                target_payload = art
+                break
+
+    if not target_payload:
+        raise HTTPException(status_code=404, detail=f"Secondary payload '{payload_id}' not found in session {session_id}")
+
+    # Determine target payload bytes
+    payload_content = target_payload.raw_content
+    if not payload_content:
+        cand_path = parent_session.session_dir / target_payload.name
+        if cand_path.exists():
+            payload_content = cand_path.read_bytes()
+        elif parent_session.sample_bytes:
+            payload_content = parent_session.sample_bytes
+
+    if not payload_content:
+        raise HTTPException(status_code=400, detail=f"Raw bytes for secondary payload '{target_payload.name}' unavailable")
+
+    profile_str = os_profile or (parent_session.config.os_profile.value if hasattr(parent_session.config.os_profile, "value") else "linux_alpine")
+    try:
+        profile_enum = OSProfile(profile_str.lower().strip())
+    except ValueError:
+        profile_enum = OSProfile.LINUX_ALPINE
+
+    child_session_id = f"sess_child_{int(time.time() * 1000):x}"
+    child_session_dir = manager.sessions_dir / child_session_id
+    child_session_dir.mkdir(parents=True, exist_ok=True)
+
+    child_sample_path = child_session_dir / target_payload.name
+    child_sample_path.write_bytes(payload_content)
+
+    from ..analysis.triage import PreflightTriageEngine
+    child_triage = PreflightTriageEngine.triage_sample(child_sample_path, filename=target_payload.name)
+
+    effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
+    config = SessionConfig(
+        session_id=child_session_id,
+        sample_path=child_sample_path,
+        timeout_sec=timeout_sec,
+        ram_mb=effective_ram,
+        smp_cores=smp_cores,
+        enable_network=enable_network,
+        custom_sessions_dir=manager.sessions_dir,
+        os_profile=profile_enum,
+    )
+
+    child_session = await manager.create_session(config)
+    child_session.static_result = child_triage.static_result
+    child_session.preflight_report = child_triage.to_dict()
+    child_session.sample_name = target_payload.name
+    child_session.sample_bytes = payload_content
+    await child_session.spawn()
+
+    return {
+        "status": "detonating",
+        "parent_session_id": session_id,
+        "session_id": child_session_id,
+        "session": child_session.status,
+        "os_profile": profile_enum.value,
+        "preflight_report": child_triage.to_dict(),
+        "sample_metadata": {
+            "name": target_payload.name,
+            "size_bytes": len(payload_content),
+            "sha256": child_triage.hashes.get("sha256", target_payload.sha256),
+            "hashes": child_triage.hashes,
+            "architecture": child_triage.architecture,
+            "mime_type": child_triage.mime_type,
+        },
+        "vnc_url": f"ws://127.0.0.1:{child_session.ws_port}",
+        "events_url": f"/api/v1/sessions/{child_session.session_id}/events",
+    }
+
 
 
 @router.post("/{session_id}/fast_forward")

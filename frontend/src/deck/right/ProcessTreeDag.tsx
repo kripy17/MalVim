@@ -20,6 +20,11 @@ import {
   RefreshCw,
   Search,
   Database,
+  Layers,
+  ChevronDown,
+  Download,
+  AlertOctagon,
+  Zap,
 } from 'lucide-react';
 import {
   ProcessNode,
@@ -42,6 +47,17 @@ interface FlattenedProcess {
   node: ProcessNode;
   depth: number;
   prefix: string;
+}
+
+export interface MemorySegment {
+  start: string;
+  end: string;
+  perms: string;
+  size_kb: number;
+  pathname: string;
+  type: string;
+  is_rwx?: boolean;
+  is_unbacked?: boolean;
 }
 
 // Recursively flatten tree with ANY.RUN-style branching lines (│, ├──, └──)
@@ -91,7 +107,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   sessionId,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings'>('info');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel'>('info');
 
   // In-flight process controls and memory strings state
   const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
@@ -100,6 +116,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   const [isLoadingStrings, setIsLoadingStrings] = useState(false);
   const [stringsSearch, setStringsSearch] = useState('');
   const [copiedString, setCopiedString] = useState<string | null>(null);
+
+  // Virtual Memory Maps & RWX segment states
+  const [memoryViewMode, setMemoryViewMode] = useState<'map' | 'strings'>('map');
+  const [memoryMapsCache, setMemoryMapsCache] = useState<Record<number, MemorySegment[]>>({});
+  const [isLoadingMemoryMap, setIsLoadingMemoryMap] = useState(false);
+  const [dumpedSegments, setDumpedSegments] = useState<Set<string>>(new Set());
 
   const flattenedList = useMemo(() => flattenProcessTree(tree), [tree]);
   const selectedNode = useMemo(
@@ -116,6 +138,15 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
           setStringsCache((prev) => ({
             ...prev,
             [e.actor.pid]: s,
+          }));
+        }
+      }
+      if ((e.action === 'memory_map' || (e as any).type === 'process:memory_map') && e.target && (e.target as any).details?.segments) {
+        const segs = (e.target as any).details.segments;
+        if (Array.isArray(segs) && segs.length > 0) {
+          setMemoryMapsCache((prev) => ({
+            ...prev,
+            [e.actor.pid]: segs,
           }));
         }
       }
@@ -160,6 +191,40 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
       setIsLoadingStrings(false);
     }
   };
+
+  const fetchMemoryMap = async (pid: number) => {
+    if (!sessionId) return;
+    setIsLoadingMemoryMap(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/processes/${pid}/memory_map`);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.segments)) {
+          setMemoryMapsCache((prev) => ({
+            ...prev,
+            [pid]: data.segments,
+          }));
+        }
+      }
+    } catch (err) {
+      console.error('Failed to fetch memory map:', err);
+    } finally {
+      setIsLoadingMemoryMap(false);
+    }
+  };
+
+  const deobfuscatedLayers = useMemo(() => {
+    if (selectedPid === null) return [];
+    for (const e of events) {
+      if (e.actor.pid === selectedPid && e.target?.details?.deobfuscated_layers) {
+        return e.target.details.deobfuscated_layers;
+      }
+    }
+    if ((selectedNode as any)?.details?.deobfuscated_layers) {
+      return (selectedNode as any).details.deobfuscated_layers;
+    }
+    return [];
+  }, [events, selectedPid, selectedNode]);
 
   const copyStringToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -560,8 +625,13 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               <button
                 onClick={() => {
                   setActiveInspectorTab('strings');
-                  if (selectedNode && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0)) {
-                    fetchStrings(selectedNode.pid);
+                  if (selectedNode) {
+                    if (!memoryMapsCache[selectedNode.pid] || memoryMapsCache[selectedNode.pid].length === 0) {
+                      fetchMemoryMap(selectedNode.pid);
+                    }
+                    if (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0) {
+                      fetchStrings(selectedNode.pid);
+                    }
                   }
                 }}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -572,10 +642,35 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               >
                 <Binary className="h-3 w-3" />
                 <span>Memory</span>
-                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
-                  {stringsCache[selectedNode.pid]?.length || 0}
-                </span>
+                {selectedNode && memoryMapsCache[selectedNode.pid]?.some((s) => s.is_rwx) ? (
+                  <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 animate-pulse">
+                    RWX!
+                  </span>
+                ) : (
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                    {memoryMapsCache[selectedNode?.pid || 0]?.length || stringsCache[selectedNode?.pid || 0]?.length || 0}
+                  </span>
+                )}
               </button>
+
+              {/* Dedicated Script Peel Tab (When multi-layer deobfuscation detected) */}
+              {deobfuscatedLayers.length > 1 && (
+                <button
+                  onClick={() => setActiveInspectorTab('peel')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    activeInspectorTab === 'peel'
+                      ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/50 shadow-sm'
+                      : 'text-amber-400/90 hover:text-amber-200 hover:bg-amber-500/10 border border-amber-500/20'
+                  }`}
+                  title="Multi-Layer Deobfuscation Peel View"
+                >
+                  <Layers className="h-3 w-3 text-amber-400 animate-pulse" />
+                  <span>Script Peel</span>
+                  <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-amber-500/30 text-amber-200">
+                    {deobfuscatedLayers.length - 1}
+                  </span>
+                </button>
+              )}
               <button
                 onClick={() => setActiveInspectorTab('mitre')}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -821,108 +916,306 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               </div>
             )}
 
-            {/* Tab: Memory & Strings */}
+            {/* Tab: Memory (Segments Map & Strings) */}
             {activeInspectorTab === 'strings' && (
-              <div className="flex flex-col h-full space-y-2">
-                {/* Search & Action Bar */}
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-subtle">
-                  <div className="relative flex-1 max-w-sm">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-faint" />
-                    <input
-                      type="text"
-                      value={stringsSearch}
-                      onChange={(e) => setStringsSearch(e.target.value)}
-                      placeholder="Filter in-memory strings (e.g. http, .sh, C2, key)..."
-                      className="w-full bg-inset border border-subtle rounded-lg pl-8 pr-3 py-1 text-xs font-mono text-slate-200 placeholder:text-faint focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono text-faint">
-                      {filteredStrings.length} matches
-                    </span>
+              <div className="flex flex-col h-full space-y-2.5">
+                {/* Memory Sub-View Toggle */}
+                <div className="flex items-center justify-between pb-1 border-b border-slate-800">
+                  <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded border border-slate-800 text-[10px] font-mono">
                     <button
                       type="button"
-                      onClick={() => selectedNode && fetchStrings(selectedNode.pid)}
-                      disabled={isLoadingStrings}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50"
-                      title="Trigger live string dump from guest memory maps"
+                      onClick={() => setMemoryViewMode('map')}
+                      className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                        memoryViewMode === 'map'
+                          ? 'bg-slate-800 text-cyan-300 font-bold border border-slate-700 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
                     >
-                      <RefreshCw className={`h-3 w-3 ${isLoadingStrings ? 'animate-spin' : ''}`} />
-                      <span>{isLoadingStrings ? 'Dumping...' : 'Dump Strings'}</span>
+                      Virtual Memory Map ({memoryMapsCache[selectedNode.pid]?.length || 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMemoryViewMode('strings')}
+                      className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                        memoryViewMode === 'strings'
+                          ? 'bg-slate-800 text-indigo-300 font-bold border border-slate-700 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Printable Strings ({filteredStrings.length})
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (memoryViewMode === 'map') {
+                        fetchMemoryMap(selectedNode.pid);
+                      } else {
+                        fetchStrings(selectedNode.pid);
+                      }
+                    }}
+                    disabled={isLoadingMemoryMap || isLoadingStrings}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[10px] font-mono transition-colors disabled:opacity-50 cursor-pointer"
+                    title="Refresh memory state from guest VM"
+                  >
+                    <RefreshCw className={`h-2.5 w-2.5 ${(isLoadingMemoryMap || isLoadingStrings) ? 'animate-spin' : ''}`} />
+                    <span>{(isLoadingMemoryMap || isLoadingStrings) ? 'Refreshing...' : 'Refresh'}</span>
+                  </button>
                 </div>
 
-                {/* Strings List */}
-                {isLoadingStrings && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0) ? (
-                  <div className="flex-1 flex flex-col items-center justify-center py-6 text-faint">
-                    <RefreshCw className="h-6 w-6 animate-spin text-indigo-400 mb-2" />
-                    <span>Extracting printable ASCII / UTF-16 strings from /proc/{selectedNode.pid}/mem...</span>
-                  </div>
-                ) : filteredStrings.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center py-6 text-center text-faint">
-                    <Binary className="h-6 w-6 text-slate-600 mb-2" />
-                    <div className="text-slate-300 font-semibold mb-1">
-                      {stringsSearch ? 'No matching strings found' : 'No memory strings dumped yet'}
-                    </div>
-                    <div className="text-[11px] max-w-sm">
-                      {stringsSearch
-                        ? 'Try clearing search or dump memory again.'
-                        : `Click "[Dump Strings]" above to inspect in-memory strings for PID ${selectedNode.pid}.`}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-subtle/30 overflow-y-auto max-h-[170px] pr-1">
-                    {filteredStrings.map((str, idx) => {
-                      const isUrl = str.startsWith('http://') || str.startsWith('https://');
-                      const isPath = str.startsWith('/') || str.includes('\\');
-                      return (
-                        <div
-                          key={idx}
-                          className="py-1 px-2 flex items-center justify-between hover:bg-inset/80 rounded group transition-colors font-mono text-[11px]"
-                        >
-                          <div className="flex items-center gap-2 min-w-0 mr-2">
-                            <span className="text-slate-600 select-none text-[10px] w-8 shrink-0 text-right">
-                              #{idx + 1}
-                            </span>
-                            <span
-                              className={`truncate select-all ${
-                                isUrl
-                                  ? 'text-cyan-400 font-semibold underline'
-                                  : isPath
-                                  ? 'text-amber-300'
-                                  : 'text-slate-200'
-                              }`}
-                              title={str}
-                            >
-                              {str}
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => copyStringToClipboard(str)}
-                            className="opacity-0 group-hover:opacity-100 flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface hover:bg-elevated border border-subtle text-[10px] text-muted hover:text-white transition-all shrink-0"
-                            title="Copy String"
-                          >
-                            {copiedString === str ? (
-                              <>
-                                <Check className="h-2.5 w-2.5 text-emerald-400" />
-                                <span className="text-emerald-400">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-2.5 w-2.5 text-indigo-400" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
+                {/* Sub-View 1: Virtual Memory Map Table & RWX Visualizer */}
+                {memoryViewMode === 'map' && (
+                  <div className="space-y-2">
+                    {/* Critical RWX Alert Banner */}
+                    {memoryMapsCache[selectedNode.pid]?.some((s) => s.is_rwx) && (
+                      <div className="p-2 rounded border border-rose-500/50 bg-rose-950/30 text-rose-300 flex items-center gap-2 animate-pulse shadow-[0_0_12px_rgba(244,63,94,0.2)]">
+                        <AlertOctagon className="h-4 w-4 text-rose-400 shrink-0" />
+                        <div className="text-[11px] font-mono leading-tight">
+                          <span className="font-bold">[CRITICAL: RWX INJECTION DETECTED]</span>
+                          <span className="text-rose-400/90 block">Unbacked executable memory segment with write permissions (possible process hollowing / reflective DLL injection).</span>
                         </div>
-                      );
-                    })}
+                      </div>
+                    )}
+
+                    {isLoadingMemoryMap && (!memoryMapsCache[selectedNode.pid] || memoryMapsCache[selectedNode.pid].length === 0) ? (
+                      <div className="flex flex-col items-center justify-center py-6 text-slate-500 font-mono text-xs">
+                        <RefreshCw className="h-6 w-6 animate-spin text-cyan-400 mb-2" />
+                        <span>Querying /proc/{selectedNode.pid}/maps over VirtIO channel...</span>
+                      </div>
+                    ) : !memoryMapsCache[selectedNode.pid] || memoryMapsCache[selectedNode.pid].length === 0 ? (
+                      <div className="flex flex-col items-center justify-center py-6 text-center text-slate-500 font-mono text-xs">
+                        <Binary className="h-6 w-6 text-slate-600 mb-2" />
+                        <div className="text-slate-300 font-semibold mb-1">No memory map segments recorded</div>
+                        <button
+                          type="button"
+                          onClick={() => fetchMemoryMap(selectedNode.pid)}
+                          className="mt-2 px-2.5 py-1 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold"
+                        >
+                          Request Process Memory Map
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="border border-slate-800 rounded bg-[#080C14] overflow-hidden">
+                        <div className="h-6 bg-slate-900/60 border-b border-slate-800 text-[10px] font-mono text-slate-400 font-semibold px-2 flex items-center">
+                          <div className="w-40 shrink-0">Address Range</div>
+                          <div className="w-16 shrink-0 text-center">Perms</div>
+                          <div className="w-14 shrink-0 text-right pr-2">Size</div>
+                          <div className="flex-1 min-w-0 pr-1">Mapping / Type</div>
+                          <div className="w-14 shrink-0 text-right">Action</div>
+                        </div>
+                        <div className="divide-y divide-slate-800/40 max-h-56 overflow-y-auto">
+                          {memoryMapsCache[selectedNode.pid].map((seg, idx) => {
+                            const isDumped = dumpedSegments.has(`${seg.start}-${seg.end}`);
+                            return (
+                              <div
+                                key={idx}
+                                className={`px-2 py-1 flex items-center font-mono text-[11px] transition-colors ${
+                                  seg.is_rwx
+                                    ? 'bg-rose-950/25 hover:bg-rose-950/40 border-l-2 border-l-rose-500'
+                                    : 'even:bg-slate-900/20 hover:bg-slate-800/40'
+                                }`}
+                              >
+                                <div className="w-40 shrink-0 text-slate-300 text-[10px] truncate select-all" title={`${seg.start} - ${seg.end}`}>
+                                  {seg.start} - {seg.end}
+                                </div>
+                                <div className="w-16 shrink-0 text-center">
+                                  {seg.is_rwx ? (
+                                    <span className="px-1 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold text-[9px]">
+                                      RWX
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400 text-[10px]">{seg.perms}</span>
+                                  )}
+                                </div>
+                                <div className="w-14 shrink-0 text-right pr-2 text-cyan-400 text-[10px]">
+                                  {seg.size_kb}K
+                                </div>
+                                <div className="flex-1 min-w-0 pr-1 flex items-center gap-1 truncate">
+                                  {seg.is_unbacked && (
+                                    <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[8px] font-bold shrink-0">
+                                      UNBACKED
+                                    </span>
+                                  )}
+                                  <span className="text-slate-400 text-[10px] truncate" title={seg.pathname || '[anonymous memory]'}>
+                                    {seg.pathname || '[anonymous memory]'}
+                                  </span>
+                                </div>
+                                <div className="w-14 shrink-0 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      copyToClipboard(`${seg.start}-${seg.end} ${seg.perms} ${seg.size_kb}KB ${seg.pathname}`);
+                                      setDumpedSegments((prev) => new Set(prev).add(`${seg.start}-${seg.end}`));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] font-mono cursor-pointer transition-colors"
+                                    title="Dump segment info / carve live bytes"
+                                  >
+                                    {isDumped ? 'Dumped' : 'Dump'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
+
+                {/* Sub-View 2: Printable Strings Explorer */}
+                {memoryViewMode === 'strings' && (
+                  <div className="space-y-2">
+                    {/* Search Bar */}
+                    <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-800">
+                      <div className="relative flex-1">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+                        <input
+                          type="text"
+                          value={stringsSearch}
+                          onChange={(e) => setStringsSearch(e.target.value)}
+                          placeholder="Filter in-memory strings (e.g. http, .sh, C2, key)..."
+                          className="w-full bg-slate-900 border border-slate-800 rounded-md pl-8 pr-3 py-1 text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                        {filteredStrings.length} matches
+                      </span>
+                    </div>
+
+                    {/* Strings List */}
+                    {isLoadingStrings && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0) ? (
+                      <div className="flex flex-col items-center justify-center py-6 text-slate-500 font-mono text-xs">
+                        <RefreshCw className="h-6 w-6 animate-spin text-indigo-400 mb-2" />
+                        <span>Extracting printable ASCII / UTF-16 strings from /proc/{selectedNode.pid}/mem...</span>
+                      </div>
+                    ) : filteredStrings.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center py-6 text-center text-slate-500 font-mono text-xs">
+                        <Binary className="h-6 w-6 text-slate-600 mb-2" />
+                        <div className="text-slate-300 font-semibold mb-1">
+                          {stringsSearch ? 'No matching strings found' : 'No memory strings dumped yet'}
+                        </div>
+                        <div className="text-[11px] max-w-sm">
+                          {stringsSearch
+                            ? 'Try clearing search filter.'
+                            : `Click "Dump Strings" to inspect memory for PID ${selectedNode.pid}.`}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-800/40 overflow-y-auto max-h-56 pr-1 border border-slate-800 rounded bg-[#080C14]">
+                        {filteredStrings.map((str, idx) => {
+                          const isUrl = str.startsWith('http://') || str.startsWith('https://');
+                          const isPath = str.startsWith('/') || str.includes('\\');
+                          return (
+                            <div
+                              key={idx}
+                              className="py-1 px-2 flex items-center justify-between hover:bg-slate-800/40 transition-colors font-mono text-[11px]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 mr-2">
+                                <span className="text-slate-600 select-none text-[10px] w-8 shrink-0 text-right">
+                                  #{idx + 1}
+                                </span>
+                                <span
+                                  className={`truncate select-all ${
+                                    isUrl
+                                      ? 'text-cyan-400 font-semibold underline'
+                                      : isPath
+                                      ? 'text-amber-300'
+                                      : 'text-slate-200'
+                                  }`}
+                                  title={str}
+                                >
+                                  {str}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => copyStringToClipboard(str)}
+                                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 hover:text-white transition-all shrink-0 cursor-pointer"
+                                title="Copy String"
+                              >
+                                {copiedString === str ? (
+                                  <>
+                                    <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                    <span className="text-emerald-400">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-2.5 w-2.5 text-cyan-400" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab: Script Peel View (Recursive Multi-Layer Deobfuscation) */}
+            {activeInspectorTab === 'peel' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    <Layers className="h-4 w-4 text-amber-400" />
+                    <span className="font-bold text-slate-100 text-xs font-mono">
+                      Recursive Script Peel View
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                    {deobfuscatedLayers.length - 1} Unpacked Layer{deobfuscatedLayers.length - 1 > 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {deobfuscatedLayers.map((layerItem: any, idx: number) => {
+                    const isRaw = idx === 0;
+                    return (
+                      <div
+                        key={idx}
+                        className={`rounded-lg border overflow-hidden ${
+                          isRaw
+                            ? 'bg-slate-900/60 border-slate-800'
+                            : 'bg-slate-900/90 border-amber-500/30 shadow-sm'
+                        }`}
+                      >
+                        <div className="px-2.5 py-1.5 bg-[#080C14] border-b border-slate-800 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-mono font-bold text-slate-400">
+                              Layer #{layerItem.layer}
+                            </span>
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold uppercase tracking-wider ${
+                                isRaw
+                                  ? 'bg-slate-800 text-slate-300'
+                                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              }`}
+                            >
+                              {layerItem.method}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(layerItem.content)}
+                            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
+                            title="Copy Layer Content"
+                          >
+                            <Copy className="h-2.5 w-2.5 text-cyan-400" />
+                            <span>Copy</span>
+                          </button>
+                        </div>
+                        <div className="p-2.5 max-h-48 overflow-y-auto font-mono text-[11px] text-slate-200 select-all whitespace-pre-wrap break-all bg-black/40">
+                          {layerItem.content}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

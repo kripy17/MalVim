@@ -316,6 +316,18 @@ export const AnalystCockpit: React.FC = () => {
             sessionId={session.id}
             activeTab={activeCausalityTab}
             onTabChange={setActiveCausalityTab}
+            onDetonateChild={(childData) => {
+              const port =
+                childData.session?.ws_port ||
+                childData.vnc_port ||
+                (childData.vnc_url ? parseInt(childData.vnc_url.split(':').pop() || '6080', 10) : 6080);
+              switchSession(
+                childData.session_id,
+                childData.sample_metadata || childData.sample,
+                port,
+                childData.os_profile || childData.session?.os_profile
+              );
+            }}
           />
         </div>
       </main>

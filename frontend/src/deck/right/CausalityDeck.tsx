@@ -40,6 +40,7 @@ interface CausalityDeckProps {
   sessionId?: string;
   activeTab?: CausalityTabType;
   onTabChange?: (tab: CausalityTabType) => void;
+  onDetonateChild?: (childData: any) => void;
 }
 
 export const CausalityDeck: React.FC<CausalityDeckProps> = ({
@@ -57,6 +58,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   sessionId,
   activeTab,
   onTabChange,
+  onDetonateChild,
 }) => {
   const [internalTab, setInternalTab] = useState<CausalityTabType>('dag');
   const currentTab = activeTab !== undefined ? activeTab : internalTab;
@@ -236,6 +238,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             sessionId={sessionId}
             events={events}
             networkSinks={networkSinks}
+            onDetonateChild={onDetonateChild}
           />
         )}
         {currentTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}

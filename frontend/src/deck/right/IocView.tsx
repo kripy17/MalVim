@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   ExternalLink,
   Layers,
+  Zap,
 } from 'lucide-react';
 import {
   AnalysisEvent,
@@ -21,31 +22,47 @@ import {
   FileIoc,
 } from '../../types/telemetry';
 
+export interface SecondaryPayload {
+  payload_id: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  mime_type: string;
+  architecture: string;
+  threat_verdict: string;
+  tags: string[];
+}
+
 interface IocViewProps {
   sessionId?: string;
   events?: AnalysisEvent[];
   networkSinks?: NetworkSinkEntry[];
+  onDetonateChild?: (childData: any) => void;
 }
 
 export const IocView: React.FC<IocViewProps> = ({
   sessionId,
   events = [],
   networkSinks = [],
+  onDetonateChild,
 }) => {
   const [iocBundle, setIocBundle] = useState<IocBundle | null>(null);
+  const [secondaryPayloads, setSecondaryPayloads] = useState<SecondaryPayload[]>([]);
+  const [detonatingPayloadId, setDetonatingPayloadId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedHashes, setCopiedHashes] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'network' | 'files'>('all');
 
-  // Fetch IOCs from backend API on mount or sessionId change
+  // Fetch IOCs and secondary payloads from backend API on mount or sessionId change
   useEffect(() => {
     if (!sessionId || sessionId === 'standby') {
       return;
     }
 
     let isMounted = true;
-    const fetchIocs = async () => {
+    const fetchIocsAndPayloads = async () => {
       try {
         const resp = await fetch(`/api/v1/sessions/${sessionId}/iocs`);
         if (resp.ok && isMounted) {
@@ -55,15 +72,47 @@ export const IocView: React.FC<IocViewProps> = ({
       } catch (err) {
         console.warn('Failed to fetch session IOCs:', err);
       }
+
+      try {
+        const pResp = await fetch(`/api/v1/sessions/${sessionId}/secondary_payloads`);
+        if (pResp.ok && isMounted) {
+          const pData = await pResp.json();
+          if (Array.isArray(pData)) {
+            setSecondaryPayloads(pData);
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to fetch secondary payloads:', err);
+      }
     };
 
-    fetchIocs();
-    const interval = setInterval(fetchIocs, 4000);
+    fetchIocsAndPayloads();
+    const interval = setInterval(fetchIocsAndPayloads, 4000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
   }, [sessionId]);
+
+  const handleDetonateChild = async (payloadId: string) => {
+    if (!sessionId || detonatingPayloadId) return;
+    setDetonatingPayloadId(payloadId);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/secondary_payloads/${payloadId}/detonate`, {
+        method: 'POST',
+      });
+      if (resp.ok) {
+        const childData = await resp.json();
+        if (onDetonateChild) {
+          onDetonateChild(childData);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to detonate secondary payload:', err);
+    } finally {
+      setDetonatingPayloadId(null);
+    }
+  };
 
   // Client-side synthesis fallback if backend bundle not yet populated
   const synthesizedBundle = useMemo<IocBundle>(() => {
@@ -332,6 +381,70 @@ export const IocView: React.FC<IocViewProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-3">
+        {/* Section 0: Dropped Secondary Payloads & Recursive Detonation Queue */}
+        {secondaryPayloads.length > 0 && (
+          <div className="rounded border border-amber-500/40 bg-[#080C14] overflow-hidden shadow-[0_0_15px_rgba(245,158,11,0.1)]">
+            <div className="h-7 px-2.5 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between text-[11px] font-bold text-amber-300">
+              <div className="flex items-center gap-1.5">
+                <Zap className="h-3.5 w-3.5 text-amber-400" />
+                <span>Captured Secondary Payloads ({secondaryPayloads.length})</span>
+              </div>
+              <span className="text-[10px] text-amber-400/80 font-normal">
+                Recursive Detonation Ready
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-800/60">
+              {secondaryPayloads.map((payload) => (
+                <div
+                  key={payload.payload_id}
+                  className="px-2.5 py-1.5 flex items-center justify-between gap-3 hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <FileCode className="h-4 w-4 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-100 truncate" title={payload.name}>
+                          {payload.name}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {(payload.size_bytes / 1024).toFixed(1)} KB
+                        </span>
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                          {payload.architecture}
+                        </span>
+                        {payload.threat_verdict === 'malicious' ? (
+                          <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                            MALICIOUS
+                          </span>
+                        ) : payload.threat_verdict === 'suspicious' ? (
+                          <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            SUSPICIOUS
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-[10px] text-slate-500 font-mono truncate select-all" title={payload.sha256}>
+                        {payload.sha256}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDetonateChild(payload.payload_id)}
+                    disabled={detonatingPayloadId === payload.payload_id}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 active:bg-amber-500/40 text-amber-200 border border-amber-500/50 text-[11px] font-mono font-bold transition-all shadow-sm shrink-0 cursor-pointer disabled:opacity-50"
+                    title="Recursively spawn child detonation session with this dropped payload"
+                  >
+                    <Zap className={`h-3 w-3 text-amber-400 ${detonatingPayloadId === payload.payload_id ? 'animate-bounce' : ''}`} />
+                    <span>{detonatingPayloadId === payload.payload_id ? 'Spawning...' : '⚡ Detonate Child'}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Section 1: File Hashes & Dropped Binaries */}
         {(filterType === 'all' || filterType === 'files') && (
           <div className="rounded border border-slate-800 bg-[#080C14] overflow-hidden">

@@ -227,6 +227,67 @@ def get_proc_info(pid: int) -> dict[str, Any]:
     return {"exe": exe, "comm": comm, "cmdline": cmdline, "ppid": ppid}
 
 
+def get_process_memory_map(pid: int) -> list[dict[str, Any]]:
+    """Parse /proc/<pid>/maps and flag RWX and unbacked executable segments."""
+    segments: list[dict[str, Any]] = []
+    maps_path = Path(f"/proc/{pid}/maps")
+    if not maps_path.exists():
+        return segments
+
+    try:
+        with open(maps_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split(maxsplit=5)
+                if len(parts) < 5:
+                    continue
+                addr_range, perms, offset, dev, inode = parts[0], parts[1], parts[2], parts[3], parts[4]
+                pathname = parts[5].strip() if len(parts) >= 6 else ""
+
+                if "-" not in addr_range:
+                    continue
+                start_str, end_str = addr_range.split("-", 1)
+                try:
+                    start_int = int(start_str, 16)
+                    end_int = int(end_str, 16)
+                    size_kb = (end_int - start_int) // 1024
+                except ValueError:
+                    size_kb = 0
+
+                is_rwx = bool("r" in perms and "w" in perms and "x" in perms)
+                is_unbacked = bool("x" in perms and (not pathname or pathname.startswith("[") or "anon" in pathname.lower()))
+
+                if is_rwx:
+                    seg_type = "rwx_injected"
+                elif "[heap]" in pathname:
+                    seg_type = "heap"
+                elif "[stack]" in pathname:
+                    seg_type = "stack"
+                elif "x" in perms:
+                    seg_type = "code"
+                elif "w" in perms:
+                    seg_type = "data"
+                else:
+                    seg_type = "readonly"
+
+                segments.append({
+                    "start": f"0x{start_str.upper()}",
+                    "end": f"0x{end_str.upper()}",
+                    "perms": perms,
+                    "size_kb": size_kb,
+                    "pathname": pathname,
+                    "type": seg_type,
+                    "is_rwx": is_rwx,
+                    "is_unbacked": is_unbacked,
+                })
+    except Exception as err:
+        logger.debug("Error parsing /proc/%d/maps: %s", pid, err)
+
+    return segments
+
+
 class InGuestAgent:
     """Main in-guest sensor and execution runner."""
 
@@ -571,6 +632,40 @@ class InGuestAgent:
         except Exception as err:
             logger.error("Error executing SIGKILL on PID %d: %s", pid, err)
 
+    def emit_memory_map(self, pid: int) -> None:
+        """Emit parsed memory map segments and flag RWX regions over VirtIO channel."""
+        logger.info("Extracting live memory map for PID %d", pid)
+        proc_info = get_proc_info(pid)
+        segments = get_process_memory_map(pid)
+        rwx_count = sum(1 for s in segments if s.get("is_rwx"))
+        unbacked_count = sum(1 for s in segments if s.get("is_unbacked"))
+
+        tags = ["memory:map"]
+        if rwx_count > 0:
+            tags.extend(["memory:rwx_injection", "process-injection", "T1055"])
+        if unbacked_count > 0:
+            tags.append("memory:unbacked_code")
+
+        self.channel.emit({
+            "type": "process:memory_map",
+            "category": "process",
+            "action": "memory_map",
+            "timestamp_ns": time.time_ns(),
+            "actor": {"pid": pid, "exe": proc_info.get("exe", f"pid_{pid}")},
+            "target": {
+                "type": "process",
+                "details": {
+                    "pid": pid,
+                    "segments": segments,
+                    "rwx_count": rwx_count,
+                    "unbacked_count": unbacked_count,
+                },
+            },
+            "tags": tags,
+            "severity": "malicious" if rwx_count > 0 else "info",
+            "source": "virtio_serial",
+        })
+
     def dump_strings(self, pid: int, min_len: int = 4, max_strings: int = 500) -> None:
         """Read memory mapped segments from /proc/<pid>/maps & /proc/<pid>/mem, extract printable strings."""
         logger.info("Extracting live memory strings for PID %d", pid)
@@ -799,6 +894,10 @@ class InGuestAgent:
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:
                                 self.dump_strings(pid)
+                        elif action == "get_memory_map":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 0:
+                                self.emit_memory_map(pid)
                         elif action == "fast_forward":
                             sec = int(cmd_data.get("seconds", 60))
                             self.fast_forward(seconds=sec)

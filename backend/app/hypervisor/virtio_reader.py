@@ -104,6 +104,27 @@ def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
             event.tags.append("infostealer")
         event.severity = "malicious"
 
+    # Rule 9: Script Deobfuscation & Multi-Layer Unwrapping ("Peel View")
+    if event.actor.cmdline:
+        try:
+            from ..analysis.deobfuscator import recursive_deobfuscate_cmd
+            layers = recursive_deobfuscate_cmd(event.actor.cmdline)
+            if len(layers) > 1:
+                if not event.target:
+                    event.target = EventTarget(type="process")
+                if not event.target.details:
+                    event.target.details = {}
+                event.target.details["deobfuscated_layers"] = layers
+                if "script:deobfuscated" not in event.tags:
+                    event.tags.append("script:deobfuscated")
+                if "T1027" not in event.tags:
+                    event.tags.append("T1027")
+                if "T1059" not in event.tags:
+                    event.tags.append("T1059")
+                event.severity = "malicious"
+        except Exception as deobf_err:
+            logger.debug("Script deobfuscation error for pid %s: %s", event.actor.pid, deobf_err)
+
     return event
 
 

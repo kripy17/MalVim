@@ -78,9 +78,12 @@ class DroppedArtifact:
     threat_verdict: str = "clean"  # "clean" | "suspicious" | "malicious"
     extracted_configs: list[dict[str, Any]] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    raw_content: bytes = field(default=b"", repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d.pop("raw_content", None)
+        return d
 
 
 def scan_dropped_artifact(name: str, path: str, content: bytes) -> DroppedArtifact:
@@ -102,6 +105,7 @@ def scan_dropped_artifact(name: str, path: str, content: bytes) -> DroppedArtifa
         threat_verdict=static_res.initial_risk,
         extracted_configs=static_res.extracted_configs,
         tags=static_res.tags,
+        raw_content=content,
     )
 
 

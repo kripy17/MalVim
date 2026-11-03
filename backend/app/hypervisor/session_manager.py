@@ -122,6 +122,9 @@ class HypervisorSession:
         self.phishing_result: Any | None = None
         self.process_strings: dict[int, list[str]] = {}
         self.dropped_artifacts: dict[str, DroppedArtifact] = {}
+        self.secondary_payloads: dict[str, DroppedArtifact] = {}
+        self.preflight_report: dict[str, Any] | None = None
+        self.process_memory_maps: dict[int, list[dict[str, Any]]] = {}
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
@@ -451,6 +454,11 @@ class HypervisorSession:
         if (event.action == "strings" or event.category == "process") and event.target and event.target.strings:
             self.process_strings[event.actor.pid] = event.target.strings
 
+        # In-Flight Memory Map Handling
+        if event.action == "memory_map" and event.target and event.target.details:
+            segments = event.target.details.get("segments", [])
+            self.process_memory_maps[event.actor.pid] = segments
+
         # In-Flight Dropped Artifact & Memory Carve Scanner
         if (event.category == "file" and event.action in ("write", "create", "chmod")) or (event.category == "memory" and event.action == "carve"):
             path = event.target.path if event.target else ""
@@ -466,6 +474,13 @@ class HypervisorSession:
                         raw = base64.b64decode(content_b64)
                         art = scan_dropped_artifact(Path(path).name, path, raw)
                         self.dropped_artifacts[path] = art
+
+                        # Register secondary payload if executable or suspicious
+                        ext = Path(path).suffix.lower()
+                        if ext in (".exe", ".dll", ".elf", ".sh", ".ps1", ".bat", ".bin", ".vbs", ".js", ".py") or art.threat_verdict in ("suspicious", "malicious"):
+                            payload_id = art.sha256[:12] if art.sha256 else f"payload_{len(self.secondary_payloads)+1}"
+                            self.secondary_payloads[payload_id] = art
+
                         if art.threat_verdict == "malicious":
                             event.severity = "malicious"
                         elif art.threat_verdict == "suspicious" and event.severity == "clean":
@@ -480,6 +495,10 @@ class HypervisorSession:
                     try:
                         art = scan_dropped_artifact(Path(path).name, path, self.sample_bytes)
                         self.dropped_artifacts[path] = art
+                        ext = Path(path).suffix.lower()
+                        if ext in (".exe", ".dll", ".elf", ".sh", ".ps1", ".bat", ".bin", ".vbs", ".js", ".py") or art.threat_verdict in ("suspicious", "malicious"):
+                            payload_id = art.sha256[:12] if art.sha256 else f"payload_{len(self.secondary_payloads)+1}"
+                            self.secondary_payloads[payload_id] = art
                     except Exception:
                         pass
 
@@ -514,6 +533,48 @@ class HypervisorSession:
         if not self._virtio_reader:
             return False
         return await self._virtio_reader.send_command({"action": "fast_forward", "seconds": seconds})
+
+    async def get_process_memory_map(self, pid: int) -> list[dict[str, Any]]:
+        """Request live virtual memory map from in-guest agent or local proc."""
+        if pid in self.process_memory_maps and self.process_memory_maps[pid]:
+            return self.process_memory_maps[pid]
+
+        if self._virtio_reader:
+            await self._virtio_reader.send_command({"action": "get_memory_map", "pid": pid})
+            # Wait briefly for response over virtio serial
+            for _ in range(15):
+                await asyncio.sleep(0.1)
+                if pid in self.process_memory_maps and self.process_memory_maps[pid]:
+                    return self.process_memory_maps[pid]
+
+        # Container / local fallback if running directly or in test environment
+        try:
+            from guest.agent import get_process_memory_map as parse_maps
+            segments = parse_maps(pid)
+            if segments:
+                self.process_memory_maps[pid] = segments
+                return segments
+        except Exception:
+            pass
+
+        return []
+
+    def get_secondary_payloads(self) -> list[dict[str, Any]]:
+        """Return list of captured executable / script secondary dropped payloads."""
+        payloads: list[dict[str, Any]] = []
+        for pid_key, art in self.secondary_payloads.items():
+            payloads.append({
+                "payload_id": pid_key,
+                "name": art.name,
+                "path": art.path,
+                "size_bytes": art.size_bytes,
+                "sha256": art.sha256,
+                "mime_type": art.mime_type,
+                "architecture": art.architecture,
+                "threat_verdict": art.threat_verdict,
+                "tags": art.tags,
+            })
+        return payloads
 
     async def inject_file(
         self,
