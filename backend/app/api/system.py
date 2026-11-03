@@ -1,0 +1,104 @@
+"""FastAPI REST Router for MalVim System Health, Host Telemetry, and OS Profiles."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
+from ..hypervisor.models import OSProfile
+from ..hypervisor.session_manager import OS_BASE_IMAGES
+
+logger = logging.getLogger("malvim.api.system")
+
+router = APIRouter(prefix="/system", tags=["system"])
+
+
+class OSProfileInfo(BaseModel):
+    id: str = Field(..., description="Unique OS profile identifier matching OSProfile enum")
+    name: str = Field(..., description="Human-readable OS distribution name")
+    installed: bool = Field(..., description="Whether the backing qcow2 base image is present on host disk")
+    size_mb: float = Field(0.0, description="Size of golden base image in Megabytes")
+    path: str = Field(..., description="Relative file path on host to base image")
+    setup_cmd: str = Field(..., description="Terminal command to download or provision base image")
+    arch: str = Field("x86_64", description="Underlying CPU instruction architecture")
+    description: str = Field(..., description="Technical summary and use case recommendations")
+    features: list[str] = Field(default_factory=list, description="Supported instrumentation features")
+
+
+PROFILE_METADATA: dict[OSProfile, dict[str, Any]] = {
+    OSProfile.LINUX_ALPINE: {
+        "name": "Alpine Linux 3.19 (Minimal Cloud)",
+        "setup_cmd": "./guest/build_image.sh",
+        "arch": "x86_64",
+        "description": "Ultra-fast direct kernel boot micro-VM (~500ms boot). Optimized for Linux scripts and ELF binaries.",
+        "features": ["Netlink cn_proc", "Direct Kernel Boot", "FakeNet DNS Sink", "Suricata IDS", "HTTPS MitM"],
+    },
+    OSProfile.LINUX_UBUNTU: {
+        "name": "Ubuntu 24.04 LTS (Noble Numbat)",
+        "setup_cmd": "./guest/build_ubuntu.sh",
+        "arch": "x86_64",
+        "description": "Full standard Linux environment with glibc and systemd. Ideal for multi-stage Linux droppers.",
+        "features": ["Netlink cn_proc", "Cloud-Init Provisioning", "Glibc/Systemd", "Suricata IDS", "HTTPS MitM"],
+    },
+    OSProfile.WINDOWS_10: {
+        "name": "Windows 10 Pro (x64)",
+        "setup_cmd": "./guest/build_windows.sh",
+        "arch": "x86_64",
+        "description": "Hardened Windows 10 sandbox with Defender neutralized and Microsoft Sysmon telemetry instrumentation.",
+        "features": ["Sysmon Events 1/3/8/10/11/12/13/22", "pe-sieve In-Memory Carving", "VirtIO Win Drivers", "Registry Audit"],
+    },
+    OSProfile.WINDOWS_11: {
+        "name": "Windows 11 Pro (x64)",
+        "setup_cmd": "./guest/build_windows.sh --os win11",
+        "arch": "x86_64",
+        "description": "Windows 11 sandbox for contemporary PE/DLL, macro dropper, and ransomware detonating.",
+        "features": ["Sysmon Events 1/3/8/10/11/12/13/22", "pe-sieve In-Memory Carving", "VirtIO Win Drivers", "Registry Audit"],
+    },
+}
+
+
+@router.get("/profiles", response_model=list[OSProfileInfo])
+async def list_os_profiles() -> list[OSProfileInfo]:
+    """Query OS profile availability, base image disk presence, and setup instructions."""
+    results: list[OSProfileInfo] = []
+
+    for profile in OSProfile:
+        meta = PROFILE_METADATA.get(profile, {})
+        base_path = OS_BASE_IMAGES.get(profile, Path(f"guest/images/base_{profile.value}.qcow2"))
+
+        installed = False
+        size_mb = 0.0
+
+        candidates = [base_path]
+        if profile == OSProfile.WINDOWS_10:
+            candidates.append(Path("guest/images/base_windows.qcow2"))
+
+        for cand in candidates:
+            if cand.exists():
+                installed = True
+                try:
+                    size_mb = round(cand.stat().st_size / (1024 * 1024), 1)
+                except OSError:
+                    size_mb = 0.0
+                base_path = cand
+                break
+
+        results.append(
+            OSProfileInfo(
+                id=profile.value,
+                name=meta.get("name", profile.value),
+                installed=installed,
+                size_mb=size_mb,
+                path=str(base_path),
+                setup_cmd=meta.get("setup_cmd", f"./guest/build_{profile.value}.sh"),
+                arch=meta.get("arch", "x86_64"),
+                description=meta.get("description", "Detonation micro-VM guest profile."),
+                features=meta.get("features", []),
+            )
+        )
+
+    return results

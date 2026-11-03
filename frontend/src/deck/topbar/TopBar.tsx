@@ -157,233 +157,187 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="topbar px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 select-none">
-      {/* Brand & Session ID */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
-          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-cyan-500 p-0.5 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <div className="h-full w-full bg-surface rounded-[10px] flex items-center justify-center">
-              <ShieldAlert className="h-5 w-5 text-indigo-400" />
-            </div>
+    <header className="h-12 max-h-12 px-3 border-b border-slate-800 bg-[#0B0F17]/95 backdrop-blur-md flex items-center justify-between gap-2.5 z-30 select-none overflow-hidden">
+      {/* Brand & Session Identifiers */}
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="h-7 w-7 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center shadow-sm">
+            <ShieldAlert className="h-4 w-4 text-cyan-400" />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold tracking-tight text-base bg-gradient-to-r from-slate-100 via-indigo-200 to-cyan-300 bg-clip-text text-transparent">
-                MALVIM
-              </span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                v0.1
-              </span>
-            </div>
-            <div className="text-[10px] font-mono text-faint flex items-center gap-2">
-              <span>{session.id}</span>
-              <span className="inline-block w-1 h-1 rounded-full bg-slate-600" />
-              <span className="flex items-center gap-1 text-cyan-400">
-                <WifiOff className="h-2.5 w-2.5" /> AIR-GAP
-              </span>
-              <span className="inline-block w-1 h-1 rounded-full bg-slate-600" />
-              <span className="flex items-center gap-1 text-emerald-400">
-                <Cpu className="h-2.5 w-2.5" /> KVM /dev/kvm
-              </span>
-            </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-bold tracking-tight text-xs font-mono text-slate-100">
+              MALVIM
+            </span>
+            <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
+              v0.1-pro
+            </span>
           </div>
         </div>
+
+        <span className="w-px h-3.5 bg-slate-800 shrink-0 mx-0.5" />
+
+        {/* Monospace Session ID Chip */}
+        <span className="font-mono text-[11px] text-slate-300 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 shrink-0 font-medium">
+          {session.id}
+        </span>
 
         {/* OS Environment Badge */}
         {getOsBadge(session.osProfile)}
 
         {/* Target Sample Chip */}
-        {session.sample.name.startsWith('http://') || session.sample.name.startsWith('https://') || session.sample.architecture === 'URL' || session.sample.architecture === 'Web URL' ? (
+        {session.sample.name.startsWith('http://') ||
+        session.sample.name.startsWith('https://') ||
+        session.sample.architecture === 'URL' ||
+        session.sample.architecture === 'Web URL' ? (
           <div
-            className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-cyan-500/30 text-xs font-mono"
+            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-cyan-500/30 text-xs font-mono shrink-0"
             title={`Target URL: ${session.sample.name}`}
           >
-            <Globe className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-            <span className="font-semibold text-cyan-300 truncate max-w-[200px]">
+            <Globe className="h-3 w-3 text-cyan-400 shrink-0" />
+            <span className="font-semibold text-cyan-300 truncate max-w-[150px]">
               {session.sample.name}
             </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
-              URL Detonation
+            <span className="text-[9px] px-1 py-0.2 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
+              URL
             </span>
           </div>
         ) : (
-          <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-inset border border-subtle text-xs font-mono">
-            <FileCode className="h-3.5 w-3.5 text-indigo-400" />
-            <span className="font-semibold text-primary truncate max-w-[140px]" title={session.sample.name}>
+          <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-xs font-mono shrink-0">
+            <FileCode className="h-3 w-3 text-indigo-400 shrink-0" />
+            <span className="font-medium text-slate-200 truncate max-w-[130px]" title={session.sample.name}>
               {session.sample.name}
             </span>
-            <span className="text-[11px] text-faint">
-              ({(session.sample.sizeBytes / 1024).toFixed(1)} KB)
+            <span className="text-[10px] text-slate-500">
+              ({(session.sample.sizeBytes / 1024).toFixed(1)}K)
             </span>
-            <span className="text-[10px] px-1 py-0.5 rounded bg-surface border border-subtle text-cyan-400">
-              {session.sample.architecture || 'ELF64'}
-            </span>
-            {session.sample.sha256 && (
-              <span
-                className="text-[10px] text-faint px-1.5 py-0.5 rounded bg-surface/60 border border-subtle/50"
-                title={`SHA256: ${session.sample.sha256}`}
-              >
-                {session.sample.sha256.slice(0, 8)}...
-              </span>
-            )}
           </div>
         )}
       </div>
 
-      {/* Middle: Session Status & Countdown Timer */}
-      <div className="flex items-center gap-3">
-        {/* State Pill */}
-        <div
-          onClick={
-            session.status === 'completed' && onOpenFinishModal ? onOpenFinishModal : undefined
-          }
-          className={`flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-mono ${
-            session.status === 'completed' && onOpenFinishModal
-              ? 'cursor-pointer hover:bg-elevated hover:border-indigo-400 text-indigo-300'
-              : ''
-          }`}
-          title={
-            session.status === 'completed'
-              ? 'Click to open Forensic Summary & Downloads'
-              : undefined
-          }
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              session.status === 'interacting' || session.status === 'running'
-                ? 'bg-emerald-400 animate-record'
-                : session.status === 'terminating'
-                ? 'bg-red-500 animate-pulse'
-                : session.status === 'completed'
-                ? 'bg-indigo-400'
-                : 'bg-amber-400'
-            }`}
-          />
-          <span className="capitalize text-slate-300 font-medium">
-            {session.status === 'interacting'
-              ? 'Active Detonation'
-              : session.status === 'completed'
-              ? 'Detonation Completed (View Report)'
-              : session.status}
-          </span>
-        </div>
+      {/* Middle: Live Hypervisor Status & Precision Countdown Timer */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Status Badge */}
+        {session.status === 'interacting' || session.status === 'running' ? (
+          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[10px] font-semibold">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            </span>
+            <span>VirtIO Active</span>
+          </div>
+        ) : session.status === 'completed' ? (
+          <div
+            onClick={onOpenFinishModal}
+            className="cursor-pointer flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[10px] font-semibold hover:bg-indigo-500/20 transition-colors"
+            title="Click to view full forensic verdict and report"
+          >
+            <CheckCircle2 className="h-3 w-3 text-indigo-400" />
+            <span>Archived</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono text-[10px] font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
+            <span>Standby</span>
+          </div>
+        )}
 
-        {/* Countdown Clock Display */}
-        <div className={`flex items-center gap-2 px-3.5 py-1 rounded-xl border transition-all duration-300 ${
-          isCriticalTime
-            ? 'bg-red-950/40 border-red-500/50 text-red-400 shadow-lg shadow-red-500/20 animate-pulse'
-            : isLowTime
-            ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
-            : 'bg-surface border-subtle text-primary'
-        }`}>
-          <Clock className={`h-4 w-4 ${isLowTime ? 'text-amber-400' : 'text-cyan-400'}`} />
-          <span className="font-mono text-base font-bold tracking-wider">{timeFormatted}</span>
+        {/* Digital Countdown Clock */}
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-mono transition-all ${
+            isCriticalTime
+              ? 'bg-red-950/40 border-red-500/50 text-red-400 animate-pulse'
+              : isLowTime
+              ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
+              : 'bg-slate-900 border-slate-800 text-slate-200'
+          }`}
+        >
+          <Clock className={`h-3 w-3 ${isLowTime ? 'text-amber-400' : 'text-cyan-400'}`} />
+          <span className="font-bold tracking-wider">{timeFormatted}</span>
         </div>
 
         {/* Quick +60s Button */}
         <button
           onClick={onExtendTime}
-          className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-mono text-xs font-semibold shadow-md shadow-indigo-600/25 transition-colors border border-indigo-400/30"
-          title="Extend analysis session countdown by 60 seconds"
+          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-mono text-[10px] font-semibold shadow-sm transition-colors"
+          title="Extend analysis countdown (+60s)"
         >
-          <PlusCircle className="h-3.5 w-3.5" />
+          <PlusCircle className="h-3 w-3" />
           <span>+60s</span>
         </button>
 
-        {/* Skip Sleep / Fast-Forward Button */}
+        {/* Skip Sleep Button */}
         <button
           onClick={handleFastForward}
           disabled={isFastForwarding}
-          className="press flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/30 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold transition-all disabled:opacity-50"
+          className="hidden md:flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/30 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-semibold transition-all disabled:opacity-50"
           title="Skip active sleep loops & accelerate guest clock by 60s"
         >
-          <FastForward className="h-3.5 w-3.5 text-amber-400" />
+          <FastForward className="h-3 w-3 text-amber-400" />
           <span>Skip Sleep</span>
         </button>
 
         {showFastForwardFlash && (
-          <span className="text-[11px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-2 py-0.5 rounded border border-amber-500/40">
-            ⏩ Skipped 60s
+          <span className="text-[10px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-1.5 py-0.2 rounded border border-amber-500/40">
+            ⏩ +60s
           </span>
         )}
       </div>
 
-      {/* Right: Controls & Global Actions */}
-      <div className="flex items-center gap-2">
+      {/* Right: Global Actions & Tooling */}
+      <div className="flex items-center gap-1.5 shrink-0">
         {/* Threat Vault Historical Archive Button */}
         {onOpenVaultModal && (
           <button
             onClick={onOpenVaultModal}
-            className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-cyan-400 hover:text-cyan-300 font-mono text-xs font-semibold transition-colors"
-            title="Open Persistent Threat Vault Archive"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-mono font-medium transition-colors"
+            title="Open Persistent Threat Vault Archive (Ctrl+B)"
           >
-            <Database className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Threat Vault</span>
+            <Database className="h-3 w-3" />
+            <span className="hidden xl:inline">Threat Vault</span>
           </button>
         )}
 
         {/* Detonate New Sample Button */}
         <button
           onClick={() => setShowDetonateModal(true)}
-          className="press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-indigo-400 hover:text-indigo-300 font-mono text-xs font-semibold transition-colors"
-          title="Upload and Detonate New Malware Sample"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 active:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-colors shadow-sm"
+          title="Upload and Detonate New Malware Sample (Ctrl+U)"
         >
-          <Upload className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Detonate</span>
+          <Upload className="h-3 w-3" />
+          <span>Detonate</span>
         </button>
 
         {/* Screenshot Button */}
         <button
           onClick={onScreenshot}
-          className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
           title="Take Desktop Canvas Screenshot"
         >
-          <Camera className="h-4 w-4" />
+          <Camera className="h-3.5 w-3.5" />
         </button>
 
         {/* Reset Session Timeline */}
         <button
           onClick={onRestart}
-          className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
           title="Reset Detonation Timeline to T+0.0s"
         >
-          <RotateCcw className="h-4 w-4" />
+          <RotateCcw className="h-3.5 w-3.5" />
         </button>
-
-        {/* Real-time Hypervisor VirtIO Tap Status */}
-        {session.status === 'interacting' || session.status === 'running' ? (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-semibold">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-            </span>
-            <span>VirtIO Tap Live</span>
-          </div>
-        ) : session.status === 'completed' ? (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[11px] font-semibold">
-            <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />
-            <span>Detonation Archived</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-400 font-mono text-[11px] font-medium">
-            <Cpu className="h-3.5 w-3.5 text-slate-500" />
-            <span>Hypervisor Standby</span>
-          </div>
-        )}
 
         {/* Theme Palette Switcher */}
         <div className="relative">
           <button
             onClick={() => setShowThemeMenu(!showThemeMenu)}
-            className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
+            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
             title="Switch Forensic Theme & Visual Palette"
           >
-            <Palette className="h-4 w-4" />
+            <Palette className="h-3.5 w-3.5" />
           </button>
 
           {showThemeMenu && (
-            <div className="absolute right-0 mt-2 w-56 rounded-xl bg-overlay border border-strong shadow-2xl p-1.5 z-50 animate-palette-in">
-              <div className="px-2.5 py-1 text-[11px] font-mono text-faint uppercase tracking-wider">
+            <div className="absolute right-0 mt-2 w-56 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-50 animate-palette-in">
+              <div className="px-2.5 py-1 text-[10px] font-mono text-slate-400 uppercase tracking-wider">
                 Theme Lab Palettes
               </div>
               {THEME_OPTIONS.map((opt) => (
@@ -395,12 +349,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   }}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono text-left transition-colors ${
                     activeTheme === opt.id
-                      ? 'bg-indigo-500/20 text-indigo-300 font-semibold'
-                      : 'text-muted hover:text-primary hover:bg-elevated'
+                      ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
                   }`}
                 >
                   <span>{opt.name}</span>
-                  {activeTheme === opt.id && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />}
+                  {activeTheme === opt.id && <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />}
                 </button>
               ))}
             </div>
@@ -410,11 +364,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Terminate Session Button */}
         <button
           onClick={() => setShowConfirmTerminate(true)}
-          className="press flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 active:bg-red-500/30 text-red-400 border border-red-500/30 text-xs font-mono font-medium transition-colors"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 active:bg-red-500/30 text-red-400 border border-red-500/30 text-xs font-mono font-medium transition-colors"
           title="Instantly terminate VM & discard COW overlay"
         >
-          <PowerOff className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Terminate</span>
+          <PowerOff className="h-3 w-3" />
+          <span className="hidden md:inline">Terminate</span>
         </button>
       </div>
 

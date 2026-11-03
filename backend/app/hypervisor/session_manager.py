@@ -181,6 +181,12 @@ class HypervisorSession:
                     "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
                 ])
 
+        # Cloud-init cidata seed for Ubuntu if present
+        if self.config.os_profile == OSProfile.LINUX_UBUNTU:
+            cidata_path = Path("guest/images/cidata_ubuntu.iso")
+            if cidata_path.exists():
+                args.extend(["-cdrom", str(cidata_path.resolve())])
+
         # Machine & CPU configuration: Windows uses q35 & Hyper-V enlightenments
         if self.config.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
             args.extend(["-machine", "q35"])

@@ -292,16 +292,16 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
                 onMouseLeave={() => setHoveredEvent(null)}
               >
                 {tick.category === 'keyframe' ? (
-                  <div className="h-2 w-2 rounded-full bg-purple-400 ring-2 ring-purple-900/60" />
+                  <div className="h-2 w-2 rounded-full bg-purple-400 ring-2 ring-purple-900/60 shadow-[0_0_8px_rgba(192,132,252,0.8)]" />
                 ) : (
                   <div
-                    className={`h-2.5 w-0.5 rounded-sm ${
+                    className={`h-2.5 w-1 rounded-full ${
                       tick.category === 'process'
-                        ? 'bg-rose-500'
+                        ? 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.7)]'
                         : tick.category === 'network'
-                        ? 'bg-cyan-400'
+                        ? 'bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.7)]'
                         : tick.category === 'registry'
-                        ? 'bg-amber-400'
+                        ? 'bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.7)]'
                         : 'bg-slate-400'
                     }`}
                   />
@@ -372,7 +372,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
           {/* Jump -5s */}
           <button
             onClick={() => handleJump(-5)}
-            className="p-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white transition-colors"
+            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
             title="Rewind 5 Seconds (-5s)"
           >
             <Rewind className="h-3.5 w-3.5" />
@@ -381,21 +381,21 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
           {/* Play / Pause */}
           <button
             onClick={togglePlay}
-            className={`px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-colors ${
+            className={`h-7 px-3 rounded-lg flex items-center gap-1.5 font-mono text-xs font-bold transition-all shadow-sm ${
               isPlaying
-                ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-md shadow-amber-600/30'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
+                : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20'
             }`}
-            title={isPlaying ? 'Pause Playback' : 'Play Playback'}
+            title={isPlaying ? 'Pause Playback (Space)' : 'Play Playback (Space)'}
           >
             {isPlaying ? (
               <>
-                <Pause className="h-3.5 w-3.5 fill-current" />
+                <Pause className="h-3 w-3 fill-current" />
                 <span>Pause</span>
               </>
             ) : (
               <>
-                <Play className="h-3.5 w-3.5 fill-current" />
+                <Play className="h-3 w-3 fill-current" />
                 <span>Play</span>
               </>
             )}
@@ -404,7 +404,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
           {/* Jump +5s */}
           <button
             onClick={() => handleJump(5)}
-            className="p-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-300 hover:text-white transition-colors"
+            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
             title="Fast Forward 5 Seconds (+5s)"
           >
             <FastForward className="h-3.5 w-3.5" />
@@ -413,7 +413,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
           {/* Reset to T+0s */}
           <button
             onClick={() => onSeek(0)}
-            className="p-1 rounded bg-inset hover:bg-elevated border border-subtle text-slate-400 hover:text-white transition-colors"
+            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white transition-colors"
             title="Jump to Start (T+0.0s)"
           >
             <RotateCcw className="h-3.5 w-3.5" />

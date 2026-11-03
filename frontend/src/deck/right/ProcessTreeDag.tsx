@@ -240,20 +240,20 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
     switch (risk) {
       case 'malicious':
         return (
-          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded bg-red-500/15 text-red-400 border border-red-500/30 shadow-[0_0_8px_rgba(239,68,68,0.25)] font-bold uppercase tracking-wider">
             <ShieldAlert className="h-2.5 w-2.5 text-red-400" /> MALICIOUS
           </span>
         );
       case 'suspicious':
         return (
-          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold uppercase tracking-wider">
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.2)] font-semibold uppercase tracking-wider">
             <AlertTriangle className="h-2.5 w-2.5 text-amber-400" /> SUSPICIOUS
           </span>
         );
       case 'clean':
       default:
         return (
-          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 uppercase tracking-wider">
+          <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold uppercase tracking-wider">
             <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" /> CLEAN
           </span>
         );
@@ -313,9 +313,9 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             <div
               key={node.pid}
               onClick={() => onSelectPid(isSelected ? null : node.pid)}
-              className={`min-h-[34px] py-1 px-3 flex items-center justify-between cursor-pointer transition-colors select-none group ${
+              className={`h-8 max-h-8 py-0 px-2.5 flex items-center justify-between cursor-pointer transition-colors select-none group border-b border-subtle/30 ${
                 isSelected
-                  ? 'bg-indigo-950/70 border-l-2 border-l-indigo-400 shadow-sm'
+                  ? 'bg-cyan-950/40 border-l-2 border-l-cyan-400 text-white shadow-sm'
                   : isMalicious
                   ? 'hover:bg-red-950/20 text-slate-200'
                   : isSuspicious

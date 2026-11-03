@@ -103,9 +103,10 @@ async def detonate_sample(
     # Check if target OS image exists
     target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
     if not target_img.exists():
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
         raise HTTPException(
             status_code=400,
-            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/",
+            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
         )
 
     filename = file.filename or "sample.bin"
@@ -160,6 +161,11 @@ async def detonate_sample(
             "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
             "events_url": f"/api/v1/sessions/{session.session_id}/events",
         }
+    except FileNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Base image for OS profile '{profile_enum.value}' is not installed on host. Run setup script to build.",
+        ) from err
     except HypervisorError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
 
@@ -197,9 +203,10 @@ async def detonate_url_endpoint(
 
     target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
     if not target_img.exists():
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
         raise HTTPException(
             status_code=400,
-            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/",
+            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
         )
 
     import hashlib
@@ -270,6 +277,11 @@ async def detonate_url_endpoint(
             "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
             "events_url": f"/api/v1/sessions/{session.session_id}/events",
         }
+    except FileNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Base image for OS profile '{profile_enum.value}' is not installed on host. Run setup script to build.",
+        ) from err
     except HypervisorError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
 

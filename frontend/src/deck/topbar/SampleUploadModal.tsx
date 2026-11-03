@@ -1,27 +1,86 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Upload,
   X,
   ShieldAlert,
   Cpu,
-  Wifi,
-  WifiOff,
   FileCode,
   Play,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Sparkles,
   Globe,
   Terminal,
+  Check,
+  Copy,
+  Layers,
+  HardDrive,
+  Info,
 } from 'lucide-react';
 import { OSProfile } from '../../types/telemetry';
+
+export interface OSProfileDetail {
+  id: OSProfile;
+  name: string;
+  installed: boolean;
+  size_mb: number;
+  path: string;
+  setup_cmd: string;
+  arch: string;
+  description: string;
+  features?: string[];
+}
 
 interface SampleUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onDetonateSuccess: (detonationData: any) => void;
 }
+
+const DEFAULT_PROFILES: OSProfileDetail[] = [
+  {
+    id: 'linux_alpine',
+    name: 'Alpine Linux 3.19 (Minimal Cloud)',
+    installed: true,
+    size_mb: 108.0,
+    path: 'guest/images/base_linux.qcow2',
+    setup_cmd: './guest/build_image.sh',
+    arch: 'x86_64',
+    description: 'Ultra-fast direct kernel boot micro-VM (~500ms boot). Ideal for scripts and ELF binaries.',
+  },
+  {
+    id: 'linux_ubuntu',
+    name: 'Ubuntu 24.04 LTS (Noble Numbat)',
+    installed: false,
+    size_mb: 0,
+    path: 'guest/images/base_ubuntu.qcow2',
+    setup_cmd: './guest/build_ubuntu.sh',
+    arch: 'x86_64',
+    description: 'Enterprise Linux distribution with glibc and full systemd suite.',
+  },
+  {
+    id: 'windows_10',
+    name: 'Windows 10 Pro (x64)',
+    installed: false,
+    size_mb: 0,
+    path: 'guest/images/base_win10.qcow2',
+    setup_cmd: './guest/build_windows.sh',
+    arch: 'x86_64',
+    description: 'Hardened Windows 10 sandbox with Defender neutralized and Sysmon instrumentation.',
+  },
+  {
+    id: 'windows_11',
+    name: 'Windows 11 Pro (x64)',
+    installed: false,
+    size_mb: 0,
+    path: 'guest/images/base_win11.qcow2',
+    setup_cmd: './guest/build_windows.sh --os win11',
+    arch: 'x86_64',
+    description: 'Windows 11 sandbox environment for modern PE/DLL, macro, and ransomware analysis.',
+  },
+];
 
 export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   isOpen,
@@ -38,14 +97,49 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<boolean>(false);
+  const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
+
+  // OS availability profiles queried from backend
+  const [profiles, setProfiles] = useState<OSProfileDetail[]>(DEFAULT_PROFILES);
+  const [isLoadingProfiles, setIsLoadingProfiles] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Query OS profiles on modal mount
+  useEffect(() => {
+    if (!isOpen) return;
+    let isMounted = true;
+    setIsLoadingProfiles(true);
+
+    fetch('/api/v1/system/profiles')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: OSProfileDetail[]) => {
+        if (isMounted && Array.isArray(data) && data.length > 0) {
+          setProfiles(data);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed querying OS profiles from API:', err);
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingProfiles(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const currentProfile = profiles.find((p) => p.id === osProfile) || profiles[0];
+  const isProfileInstalled = currentProfile?.installed ?? false;
 
   const detectOs = (filename: string): OSProfile => {
     const ext = filename.split('.').pop()?.toLowerCase();
     if (['exe', 'dll', 'msi', 'bat', 'ps1', 'vbs', 'docm', 'xlsm', 'com'].includes(ext || '')) {
+      const win10 = profiles.find((p) => p.id === 'windows_10');
+      if (win10?.installed) return 'windows_10';
       return 'windows_10';
     }
     return 'linux_alpine';
@@ -69,6 +163,12 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setOsProfile(detectOs(file.name));
       setErrorMessage(null);
     }
+  };
+
+  const copySetupCmd = (cmd: string) => {
+    navigator.clipboard.writeText(cmd);
+    setCopiedCmd(true);
+    setTimeout(() => setCopiedCmd(false), 2000);
   };
 
   const selectShowcase = (type: 'miner' | 'stealer' | 'eicar') => {
@@ -116,7 +216,7 @@ echo "[+] Exfiltration payload executed."
     } else if (type === 'eicar') {
       name = 'eicar.com';
       mime = 'application/octet-stream';
-      setOsProfile('windows_10');
+      setOsProfile(profiles.find((p) => p.id === 'windows_10')?.installed ? 'windows_10' : 'linux_alpine');
       content = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
     }
 
@@ -143,6 +243,13 @@ echo "[+] Exfiltration payload executed."
       }
     }
 
+    if (!isProfileInstalled) {
+      setErrorMessage(
+        `Selected OS base image is not installed on this host. Run "${currentProfile.setup_cmd}" in your terminal to build it.`
+      );
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -159,9 +266,10 @@ echo "[+] Exfiltration payload executed."
     formData.append('ram_mb', osProfile.startsWith('windows') ? '4096' : '2048');
     formData.append('smp_cores', '2');
 
-    const endpoint = detonationMode === 'file' ? '/api/v1/sessions/detonate' : '/api/v1/sessions/detonate_url';
-
     try {
+      const endpoint =
+        detonationMode === 'file' ? '/api/v1/sessions/detonate' : '/api/v1/sessions/detonate_url';
+
       const resp = await fetch(endpoint, {
         method: 'POST',
         body: formData,
@@ -182,27 +290,36 @@ echo "[+] Exfiltration payload executed."
     }
   };
 
+  const isFormValid =
+    (detonationMode === 'file' ? Boolean(selectedFile) : Boolean(targetUrl.trim())) &&
+    isProfileInstalled;
+
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-              <Upload className="h-5 w-5" />
+            <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-sm">
+              <Upload className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-100 font-mono tracking-tight">
-                Detonate Malware Sample
-              </h2>
-              <p className="text-xs text-slate-400 font-sans">
-                Disposable QEMU/KVM copy-on-write micro-VM sandbox
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-100 font-mono tracking-tight uppercase">
+                  Detonate Sample / URL
+                </h2>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
+                  QEMU/KVM COW Sandbox
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 font-sans mt-0.5">
+                Ephemeral copy-on-write execution with VirtIO telemetry tap &amp; Suricata IDS
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors"
+            className="p-1.5 rounded-lg hover:bg-slate-800/80 text-slate-400 hover:text-slate-100 transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -211,7 +328,7 @@ echo "[+] Exfiltration payload executed."
         {/* Modal Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
           {/* Dual-Mode Selector Tabs */}
-          <div className="grid grid-cols-2 p-1 bg-slate-950 rounded-xl border border-slate-800 font-mono text-xs">
+          <div className="grid grid-cols-2 p-1 bg-slate-950 rounded-xl border border-slate-800/80 font-mono text-xs">
             <button
               type="button"
               onClick={() => {
@@ -220,7 +337,7 @@ echo "[+] Exfiltration payload executed."
               }}
               className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
                 detonationMode === 'file'
-                  ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 shadow-sm'
+                  ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
               }`}
             >
@@ -235,7 +352,7 @@ echo "[+] Exfiltration payload executed."
               }}
               className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
                 detonationMode === 'url'
-                  ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                  ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
               }`}
             >
@@ -255,12 +372,12 @@ echo "[+] Exfiltration payload executed."
                 onDragLeave={() => setDragOver(false)}
                 onDrop={handleFileDrop}
                 onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 ${
+                className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all duration-200 ${
                   dragOver
-                    ? 'border-indigo-400 bg-indigo-500/15'
+                    ? 'border-cyan-400 bg-cyan-500/10'
                     : selectedFile
                     ? 'border-emerald-500/60 bg-emerald-500/10'
-                    : 'border-slate-700 hover:border-indigo-400 bg-slate-950/50 hover:bg-slate-950/80'
+                    : 'border-slate-700/80 hover:border-cyan-400/60 bg-slate-950/40 hover:bg-slate-950/70'
                 }`}
               >
                 <input
@@ -271,89 +388,86 @@ echo "[+] Exfiltration payload executed."
                 />
 
                 {selectedFile ? (
-                  <div className="flex items-center justify-center gap-3 py-2">
-                    <FileCode className="h-9 w-9 text-emerald-400 shrink-0" />
+                  <div className="flex items-center justify-center gap-3 py-1">
+                    <FileCode className="h-8 w-8 text-emerald-400 shrink-0" />
                     <div className="text-left font-mono min-w-0">
-                      <div className="font-semibold text-sm text-slate-100 truncate">{selectedFile.name}</div>
-                      <div className="text-xs text-emerald-400">
-                        {(selectedFile.size / 1024).toFixed(1)} KB • Ready for detonation
+                      <div className="font-semibold text-xs text-slate-100 truncate">{selectedFile.name}</div>
+                      <div className="text-[11px] text-emerald-400">
+                        {(selectedFile.size / 1024).toFixed(1)} KB • Staged for detonation
                       </div>
-                      <span className="text-[10px] text-slate-400 underline mt-1 inline-block">
-                        Click to select different file
-                      </span>
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-2 py-2">
-                    <Upload className="h-8 w-8 text-indigo-400 mx-auto" />
-                    <div className="text-sm font-medium text-slate-200">
-                      Drop malware sample here or <span className="text-indigo-400 underline font-semibold">browse files</span>
+                  <div className="flex flex-col items-center justify-center py-2">
+                    <Upload className="h-7 w-7 text-slate-400 mb-2 group-hover:text-cyan-400 transition-colors" />
+                    <div className="text-xs text-slate-200 font-medium">
+                      Drag &amp; drop malware sample or <span className="text-cyan-400 underline">browse</span>
                     </div>
-                    <div className="text-xs text-slate-500 font-mono">
-                      Supported: .elf, .exe, .sh, .bin, .py, .apk
+                    <div className="text-[10px] text-slate-500 font-mono mt-1">
+                      Supports ELF binaries, PE/DLL, Shell scripts, VBS, PowerShell, Office macros
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* 1-Click Showcase Samples */}
+              {/* Quick Showcase Samples */}
               <div>
-                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 uppercase font-bold mb-2">
-                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>Or Choose 1-Click Showcase Sample</span>
+                <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                  <Sparkles className="h-3 w-3 text-cyan-400" />
+                  <span>1-Click Test Samples</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => selectShowcase('miner')}
-                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       selectedFile?.name === 'crypto_miner_sim.sh'
-                        ? 'bg-indigo-950/70 border-indigo-500 shadow-md shadow-indigo-500/20'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                        ? 'bg-amber-950/60 border-amber-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-indigo-400 mb-1">
-                      <Cpu className="h-3.5 w-3.5" />
-                      <span className="font-bold font-mono text-xs text-slate-200">Crypto Miner</span>
+                    <div className="flex items-center gap-1 text-amber-400 mb-0.5">
+                      <Cpu className="h-3 w-3" />
+                      <span className="font-bold font-mono text-xs text-slate-200">XMRig Miner</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                      XMRig simulator, pool DNS &amp; CPU loop
+                      Mining loop &amp; stratum pool
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => selectShowcase('stealer')}
-                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       selectedFile?.name === 'credential_stealer.sh'
-                        ? 'bg-cyan-950/70 border-cyan-500 shadow-md shadow-cyan-500/20'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                        ? 'bg-cyan-950/60 border-cyan-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-cyan-400 mb-1">
-                      <Globe className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-1 text-cyan-400 mb-0.5">
+                      <Globe className="h-3 w-3" />
                       <span className="font-bold font-mono text-xs text-slate-200">C2 Exfil</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                      /etc/passwd harvest &amp; HTTP POST gate
+                      /etc/passwd C2 POST gate
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => selectShowcase('eicar')}
-                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       selectedFile?.name === 'eicar.com'
-                        ? 'bg-red-950/70 border-red-500 shadow-md shadow-red-500/20'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                        ? 'bg-red-950/60 border-red-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-red-400 mb-1">
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      <span className="font-bold font-mono text-xs text-slate-200">EICAR AV</span>
+                    <div className="flex items-center gap-1 text-red-400 mb-0.5">
+                      <ShieldAlert className="h-3 w-3" />
+                      <span className="font-bold font-mono text-xs text-slate-200">EICAR Test</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                      Standard test string &amp; YARA trigger
+                      Standard AV test signature
                     </div>
                   </button>
                 </div>
@@ -363,7 +477,7 @@ echo "[+] Exfiltration payload executed."
             <div className="space-y-3">
               {/* Target URL Input */}
               <div>
-                <label className="block text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1.5">
                   Target Suspicious URL
                 </label>
                 <div className="relative">
@@ -378,15 +492,15 @@ echo "[+] Exfiltration payload executed."
                       setErrorMessage(null);
                     }}
                     placeholder="http://192.168.100.2:8080/login.php"
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-xl pl-9 pr-3 py-2.5 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/50"
+                    className="w-full bg-slate-950 border border-slate-700/80 rounded-xl pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/50"
                   />
                 </div>
               </div>
 
               {/* 1-Click Phishing & Web Samples */}
               <div>
-                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                  <Sparkles className="h-3 w-3 text-cyan-400" />
                   <span>Preset Web Threat &amp; Phishing Links</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -397,14 +511,14 @@ echo "[+] Exfiltration payload executed."
                       setOsProfile('linux_alpine');
                       setErrorMessage(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       targetUrl === 'http://192.168.100.2:8080/login.php'
-                        ? 'bg-cyan-950/70 border-cyan-500 shadow-md shadow-cyan-500/20'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                        ? 'bg-cyan-950/60 border-cyan-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-cyan-400 mb-0.5">
-                      <ShieldAlert className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-1 text-cyan-400 mb-0.5">
+                      <ShieldAlert className="h-3 w-3" />
                       <span className="font-bold font-mono text-xs text-slate-200">Fake Login Portal</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
@@ -419,14 +533,14 @@ echo "[+] Exfiltration payload executed."
                       setOsProfile('linux_alpine');
                       setErrorMessage(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-left transition-all group ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       targetUrl === 'http://192.168.100.2:8080/gate.php'
-                        ? 'bg-indigo-950/70 border-indigo-500 shadow-md shadow-indigo-500/20'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                        ? 'bg-indigo-950/60 border-indigo-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-indigo-400 mb-0.5">
-                      <Globe className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-1 text-indigo-400 mb-0.5">
+                      <Globe className="h-3 w-3" />
                       <span className="font-bold font-mono text-xs text-slate-200">C2 Redirector Gate</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
@@ -438,39 +552,39 @@ echo "[+] Exfiltration payload executed."
 
               {/* Client Mode Selector */}
               <div>
-                <label className="block text-[11px] font-mono text-slate-400 uppercase font-bold mb-1.5">
+                <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1.5">
                   Automated Client Mode
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setClientMode('headless_curl')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       clientMode === 'headless_curl'
-                        ? 'bg-cyan-950/60 border-cyan-500/80 shadow-md shadow-cyan-500/10'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        ? 'bg-cyan-950/60 border-cyan-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-cyan-400 mb-0.5">
-                      <Terminal className="h-3.5 w-3.5" />
-                      <span className="font-mono text-xs font-bold text-slate-200">Headless cURL / Wget</span>
+                    <div className="flex items-center gap-1 text-cyan-400 mb-0.5">
+                      <Terminal className="h-3 w-3" />
+                      <span className="font-mono text-xs font-bold text-slate-200">Headless cURL</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
-                      Fast header tracing, redirect extraction &amp; payload capture
+                      Header tracing, redirection inspection
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setClientMode('browser')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2 rounded-xl border text-left transition-all ${
                       clientMode === 'browser'
-                        ? 'bg-indigo-950/60 border-indigo-500/80 shadow-md shadow-indigo-500/10'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        ? 'bg-indigo-950/60 border-indigo-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-indigo-400 mb-0.5">
-                      <Globe className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-1 text-indigo-400 mb-0.5">
+                      <Globe className="h-3 w-3" />
                       <span className="font-mono text-xs font-bold text-slate-200">Desktop Browser</span>
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
@@ -482,160 +596,149 @@ echo "[+] Exfiltration payload executed."
             </div>
           )}
 
-          {/* Target Environment Selector */}
+          {/* Target Environment Selector with OS Availability Badges */}
           <div>
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase font-bold mb-2">
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 uppercase font-bold mb-2">
               <span className="flex items-center gap-1.5">
-                <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+                <Terminal className="h-3 w-3 text-cyan-400" />
                 <span>Target Guest Environment</span>
               </span>
               <span className="text-[10px] text-slate-500 font-normal lowercase">
-                auto-detected by extension
+                disk presence verified via host API
               </span>
             </div>
+
             <div className="grid grid-cols-2 gap-2">
-              {/* Windows 10 Card */}
-              <button
-                type="button"
-                onClick={() => setOsProfile('windows_10')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  osProfile === 'windows_10'
-                    ? 'bg-blue-950/60 border-blue-500 shadow-md shadow-blue-500/20 ring-1 ring-blue-500'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
-                    <span>🪟</span> Win 10 Pro x64
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                    4GB • q35
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans">
-                  Office, PowerShell, .NET Framework
-                </div>
-              </button>
+              {profiles.map((prof) => {
+                const isSelected = osProfile === prof.id;
+                const isAlpine = prof.id === 'linux_alpine';
+                const isUbuntu = prof.id === 'linux_ubuntu';
+                const isWin = prof.id.startsWith('windows');
 
-              {/* Windows 11 Card */}
-              <button
-                type="button"
-                onClick={() => setOsProfile('windows_11')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  osProfile === 'windows_11'
-                    ? 'bg-sky-950/60 border-sky-500 shadow-md shadow-sky-500/20 ring-1 ring-sky-500'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
-                    <span>🪟</span> Win 11 Enterprise
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                    4GB • q35
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans">
-                  Modern Defender, Edge, Hyper-V
-                </div>
-              </button>
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => {
+                      setOsProfile(prof.id);
+                      setErrorMessage(null);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition-all relative group ${
+                      isSelected
+                        ? prof.installed
+                          ? 'bg-cyan-950/50 border-cyan-500 shadow-md shadow-cyan-500/15 ring-1 ring-cyan-500'
+                          : 'bg-amber-950/40 border-amber-500/80 shadow-md shadow-amber-500/15 ring-1 ring-amber-500/80'
+                        : 'bg-slate-950/50 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
+                        <span>{isWin ? '🪟' : isUbuntu ? '🟠' : '🏔️'}</span>
+                        <span className="truncate">{prof.name.split('(')[0].trim()}</span>
+                      </span>
 
-              {/* Linux Alpine Card */}
-              <button
-                type="button"
-                onClick={() => setOsProfile('linux_alpine')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  osProfile === 'linux_alpine'
-                    ? 'bg-cyan-950/60 border-cyan-500 shadow-md shadow-cyan-500/20 ring-1 ring-cyan-500'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
-                    <span>🐧</span> Alpine 3.19
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                    ~3s Boot
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans">
-                  Minimal CLI micro-sandbox (Default)
-                </div>
-              </button>
+                      {/* Ready vs Setup Required Badge */}
+                      {prof.installed ? (
+                        <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          Ready
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-semibold shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                          Needs Setup
+                        </span>
+                      )}
+                    </div>
 
-              {/* Linux Ubuntu Card */}
-              <button
-                type="button"
-                onClick={() => setOsProfile('linux_ubuntu')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  osProfile === 'linux_ubuntu'
-                    ? 'bg-orange-950/60 border-orange-500 shadow-md shadow-orange-500/20 ring-1 ring-orange-500'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
-                    <span>🐧</span> Ubuntu 24.04 LTS
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-orange-500/20 text-orange-300 border border-orange-500/30">
-                    Desktop GUI
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-sans">
-                  Full system environment &amp; dev utilities
-                </div>
-              </button>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-sans mt-0.5">
+                      <span className="truncate">{prof.description.split('.')[0]}</span>
+                      <span className="font-mono text-[9px] text-slate-500 shrink-0 ml-1">
+                        {prof.installed ? `${prof.size_mb} MB` : 'No Image'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
+          {/* Uninstalled Profile Terminal Callout & Setup Guide */}
+          {!isProfileInstalled && currentProfile && (
+            <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-amber-200 text-xs font-mono flex flex-col gap-2 animate-in fade-in">
+              <div className="flex items-center gap-2 font-bold text-amber-400">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>Base Image Missing: {currentProfile.name}</span>
+              </div>
+              <p className="text-[11px] text-slate-300 font-sans leading-relaxed">
+                The QEMU/KVM backing disk image is not found at <code className="text-amber-300">{currentProfile.path}</code>. Run this setup script in your terminal to provision it automatically:
+              </p>
+              <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-black/70 border border-amber-500/30 text-emerald-400 font-mono text-[11px]">
+                <span className="truncate select-all">{currentProfile.setup_cmd}</span>
+                <button
+                  type="button"
+                  onClick={() => copySetupCmd(currentProfile.setup_cmd)}
+                  className="flex items-center gap-1 ml-2 text-slate-400 hover:text-white transition-colors shrink-0 text-[10px] uppercase font-bold"
+                  title="Copy command to clipboard"
+                >
+                  {copiedCmd ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-400" />
+                      <span className="text-emerald-400">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Configuration Grid */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 pt-1">
             <div>
-              <label className="block text-xs font-mono text-slate-400 mb-1.5">Countdown Timeout</label>
+              <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">Countdown Timeout</label>
               <select
                 value={timeoutSec}
                 onChange={(e) => setTimeoutSec(Number(e.target.value))}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
               >
-                <option value={60}>60 Seconds</option>
-                <option value={120}>120 Seconds (Default)</option>
-                <option value={180}>180 Seconds</option>
-                <option value={300}>300 Seconds (5 min)</option>
+                <option value={60}>60 Seconds (Express Triage)</option>
+                <option value={120}>120 Seconds (Standard Analysis)</option>
+                <option value={300}>300 Seconds (Deep Persistence Audit)</option>
+                <option value={600}>600 Seconds (Long-running C2 Hunt)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-mono text-slate-400 mb-1.5">Network Boundary</label>
-              <button
-                type="button"
-                onClick={() => setEnableNetwork(!enableNetwork)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-mono transition-colors ${
-                  enableNetwork
-                    ? 'bg-cyan-950/40 border-cyan-500/40 text-cyan-300'
-                    : 'bg-slate-950 border-slate-700 text-slate-400'
-                }`}
-              >
-                <span className="flex items-center gap-1.5">
-                  {enableNetwork ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-                  <span>{enableNetwork ? 'Simulated Sinks' : 'Air-Gapped'}</span>
-                </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-bold">
-                  {enableNetwork ? 'PCAP ON' : 'OFF'}
-                </span>
-              </button>
+              <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">Network Containment</label>
+              <div className="flex items-center gap-2 h-[34px]">
+                <button
+                  type="button"
+                  onClick={() => setEnableNetwork(!enableNetwork)}
+                  className={`flex-1 flex items-center justify-center gap-2 h-full rounded-lg border font-mono text-xs transition-colors ${
+                    enableNetwork
+                      ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+                      : 'bg-red-500/10 border-red-500/40 text-red-400'
+                  }`}
+                >
+                  {enableNetwork ? (
+                    <>
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>FakeNet &amp; Suricata Active</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      <span>Strict Air-Gap (Offline)</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
-
-          {/* Hardware Sandbox Specs */}
-          <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 flex items-center justify-between text-xs font-mono text-slate-400">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <Cpu className="h-3.5 w-3.5" /> Hardware KVM Acceleration
-            </span>
-            <span>
-              {osProfile.startsWith('windows')
-                ? '2 vCPU • 4096 MB RAM • Hyper-V Enlightenments'
-                : '2 vCPU • 2048 MB RAM • Direct Kernel Boot'}
-            </span>
           </div>
 
           {/* Error Message */}
@@ -648,37 +751,51 @@ echo "[+] Exfiltration payload executed."
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-950/60">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            className="px-4 py-2 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={isSubmitting || (detonationMode === 'file' ? !selectedFile : !targetUrl.trim())}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
-              isSubmitting || (detonationMode === 'file' ? !selectedFile : !targetUrl.trim())
-                ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
-                : 'bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white shadow-indigo-500/25 cursor-pointer active:scale-95'
-            }`}
-          >
-            {isSubmitting ? (
-              <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span>Staging & Detonating...</span>
-              </>
+        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-800/80 bg-slate-950/70">
+          <div className="text-[11px] font-mono text-slate-500">
+            {!isProfileInstalled ? (
+              <span className="text-amber-400 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Selected OS base image not found on host
+              </span>
             ) : (
-              <>
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
-              </>
+              <span>Ready to launch on {currentProfile.name.split('(')[0].trim()}</span>
             )}
-          </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={isSubmitting || !isFormValid}
+              title={!isProfileInstalled ? 'Selected OS base image not found on host. Run setup script.' : undefined}
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
+                isSubmitting || !isFormValid
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
+                  : 'bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 shadow-cyan-500/25 cursor-pointer'
+              }`}
+            >
+              {isSubmitting ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Staging &amp; Spawning...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>,
