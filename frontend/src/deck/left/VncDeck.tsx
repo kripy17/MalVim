@@ -182,11 +182,11 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       rfb.addEventListener('disconnect', (e: any) => {
         rfbRef.current = null;
         setRetryAttempt((prev) => {
-          if (prev < 6) {
+          if (prev < 15) {
             setConnectionStatus('connecting');
             retryTimeoutRef.current = window.setTimeout(() => {
               connectRFB(true);
-            }, 1200);
+            }, 500);
             return prev + 1;
           }
           setConnectionStatus('disconnected');
@@ -210,9 +210,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   }, [vncUrl, scaleMode]);
 
   useEffect(() => {
-    if (vncUrl && vncUrl.startsWith('ws')) {
+    if (vncUrl && vncUrl.startsWith('ws') && sessionId && sessionId !== 'standby') {
       connectRFB();
-    } else {
+    } else if (!vncUrl || sessionId === 'standby') {
       setConnectionStatus('disconnected');
     }
 
@@ -229,7 +229,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         rfbRef.current = null;
       }
     };
-  }, [vncUrl, connectRFB]);
+  }, [vncUrl, sessionId, connectRFB]);
 
   // Handle Fullscreen Toggle
   const toggleFullscreen = () => {

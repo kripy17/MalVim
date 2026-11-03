@@ -134,30 +134,42 @@ write_files:
       After=network.target
       [Service]
       Type=simple
-      ExecStart=/bin/sh /usr/local/bin/agent_launcher.sh
+      ExecStart=/bin/bash /usr/local/bin/agent_launcher.sh
       Restart=always
       RestartSec=1
+      StartLimitIntervalSec=0
+      StandardOutput=journal+console
+      StandardError=journal+console
       [Install]
       WantedBy=multi-user.target
   - path: /usr/local/bin/agent_launcher.sh
     permissions: '0755'
     content: |
-      #!/bin/sh
-      set -e
-      modprobe 9pnet_virtio 9p 2>/dev/null || true
+      #!/bin/bash
+      modprobe 9pnet_virtio 9p virtio_console 2>/dev/null || true
       mkdir -p /mnt/guest 2>/dev/null || true
-      if ! mountpoint -q /mnt/guest 2>/dev/null; then
-          mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
-      fi
-      if [ -f /mnt/guest/agent_launcher.sh ]; then
-          exec /bin/sh /mnt/guest/agent_launcher.sh
-      fi
-      PORT=""
-      for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
-          if [ -e "$p" ]; then
-              PORT="$p"
+      for i in $(seq 1 15); do
+          if mountpoint -q /mnt/guest 2>/dev/null; then
               break
           fi
+          mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
+          if mountpoint -q /mnt/guest 2>/dev/null; then
+              break
+          fi
+          sleep 0.5
+      done
+      if [ -f /mnt/guest/agent_launcher.sh ]; then
+          exec /bin/bash /mnt/guest/agent_launcher.sh
+      fi
+      PORT=""
+      for i in $(seq 1 30); do
+          for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
+              if [ -e "$p" ]; then
+                  PORT="$p"
+                  break 2
+              fi
+          done
+          sleep 1
       done
       if [ -n "$PORT" ] && [ -f /mnt/guest/agent.py ]; then
           exec python3 /mnt/guest/agent.py --virtio-port "$PORT"

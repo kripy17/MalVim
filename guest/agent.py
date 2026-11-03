@@ -70,9 +70,10 @@ class VirtIOChannel:
 
         if Path(self.port_path).exists():
             try:
-                f = open(self.port_path, "r+", buffering=1, encoding="utf-8")
-                self._file = f
-                self._read_file = f
+                fd = os.open(self.port_path, os.O_RDWR)
+                fd_r = os.dup(fd)
+                self._file = os.fdopen(fd, "w", buffering=1, encoding="utf-8")
+                self._read_file = os.fdopen(fd_r, "r", buffering=1, encoding="utf-8")
                 logger.info("Opened VirtIO serial port: %s", self.port_path)
                 return True
             except Exception as err:
@@ -89,6 +90,11 @@ class VirtIOChannel:
             return None
         import select
         try:
+            if hasattr(self._read_file, "buffer") and hasattr(self._read_file.buffer, "peek"):
+                if len(self._read_file.buffer.peek()) > 0:
+                    line = self._read_file.readline()
+                    return line.strip() if line else None
+
             rlist, _, _ = select.select([self._read_file], [], [], timeout)
             if rlist:
                 line = self._read_file.readline()
@@ -276,11 +282,27 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
+            # 1. Identify shell scripts and Python files
+            cmd = [str(self.sample_path)]
+            if self.sample_path.suffix in (".sh", ".bash"):
+                cmd = ["/bin/bash", str(self.sample_path)]
+            elif self.sample_path.suffix == ".py":
+                cmd = [sys.executable, str(self.sample_path)]
+
+            # 2. Stream output directly to visible screen (ANY.RUN style)
+            tty_out = None
+            try:
+                tty_out = open("/dev/tty1", "w")
+                tty_out.write(f"\n>>> [OPENWARE] Executing: {self.sample_path.name} <<<\n\n")
+                tty_out.flush()
+            except Exception:
+                pass
+
             # Spawn sample
             proc = subprocess.Popen(
-                [str(self.sample_path)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                cmd,
+                stdout=tty_out or subprocess.DEVNULL,
+                stderr=tty_out or subprocess.DEVNULL,
                 cwd="/tmp",
             )
             self.tracked_pids.add(proc.pid)
@@ -293,8 +315,8 @@ class InGuestAgent:
                 "actor": {
                     "pid": proc.pid,
                     "ppid": os.getpid(),
-                    "exe": str(self.sample_path),
-                    "cmdline": str(self.sample_path),
+                    "exe": cmd[0],
+                    "cmdline": " ".join(cmd),
                 },
                 "target": {"type": "process", "path": str(self.sample_path)},
                 "tags": ["sample_root", "execution:entry"],
@@ -334,10 +356,26 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
+            # 1. Identify shell scripts and Python files
+            cmd = [str(target_path)]
+            if target_path.suffix in (".sh", ".bash"):
+                cmd = ["/bin/bash", str(target_path)]
+            elif target_path.suffix == ".py":
+                cmd = [sys.executable, str(target_path)]
+
+            # 2. Stream output directly to visible screen (ANY.RUN style)
+            tty_out = None
+            try:
+                tty_out = open("/dev/tty1", "w")
+                tty_out.write(f"\n>>> [OPENWARE] Executing: {name} <<<\n\n")
+                tty_out.flush()
+            except Exception:
+                pass
+
             proc = subprocess.Popen(
-                [str(target_path)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                cmd,
+                stdout=tty_out or subprocess.DEVNULL,
+                stderr=tty_out or subprocess.DEVNULL,
                 cwd="/tmp",
             )
             self.tracked_pids.add(proc.pid)
@@ -350,8 +388,8 @@ class InGuestAgent:
                 "actor": {
                     "pid": proc.pid,
                     "ppid": os.getpid(),
-                    "exe": str(target_path),
-                    "cmdline": str(target_path),
+                    "exe": cmd[0],
+                    "cmdline": " ".join(cmd),
                 },
                 "target": {"type": "process", "path": str(target_path)},
                 "tags": ["sample_root", "execution:entry"],

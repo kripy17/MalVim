@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import signal
+import socket
 import time
 import uuid
 from collections.abc import AsyncGenerator
@@ -932,8 +933,17 @@ class SessionManager:
         for offset in range(settings.MAX_CONCURRENT_SESSIONS):
             display = settings.VNC_DISPLAY_START + offset
             if display not in self._allocated_displays:
-                self._allocated_displays.add(display)
+                vnc_port = 5900 + display
                 ws_port = settings.VNC_WS_PORT_START + offset
+                # Avoid allocating ports currently bound by external host processes
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                        s.settimeout(0.05)
+                        if s.connect_ex(("127.0.0.1", vnc_port)) == 0 or s.connect_ex(("127.0.0.1", ws_port)) == 0:
+                            continue
+                except Exception:
+                    pass
+                self._allocated_displays.add(display)
                 return display, ws_port
         raise HypervisorError(
             f"Maximum concurrent sessions ({settings.MAX_CONCURRENT_SESSIONS}) reached."

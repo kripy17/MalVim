@@ -110,6 +110,7 @@ class VirtioReader:
         self._start_time_ns = time.time_ns()
         self._running = False
         self._payload_sent = False
+        self._payload_acknowledged = False
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
 
@@ -181,10 +182,6 @@ class VirtioReader:
 
         assert self._reader is not None
 
-        # Automatically push sample payload upon socket connection
-        if self.sample_payload:
-            await self.send_sample_payload()
-
         try:
             while self._running:
                 line_bytes = await self._reader.readline()
@@ -205,9 +202,13 @@ class VirtioReader:
                     start_time_ns=self._start_time_ns,
                 )
 
-                # Ensure payload was delivered if guest sent ready handshake
-                if event.action in ("ready", "handshake") and not self._payload_sent and self.sample_payload:
+                # Push sample whenever the guest agent signals it is ready and listening
+                if event.action in ("ready", "handshake", "status") and not self._payload_acknowledged and self.sample_payload:
                     await self.send_sample_payload()
+
+                # Mark payload acknowledged once agent reports dropping or executing the sample
+                if any(tag in event.tags for tag in ("payload:dropped", "sample_root", "sample:detonated")):
+                    self._payload_acknowledged = True
 
                 if event.action == "malformed_telemetry":
                     self.malformed_lines_count += 1
