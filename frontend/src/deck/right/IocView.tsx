@@ -42,7 +42,7 @@ export const IocView: React.FC<IocViewProps> = ({
 
   // Fetch IOCs from backend API on mount or sessionId change
   useEffect(() => {
-    if (!sessionId || sessionId === 'demo') {
+    if (!sessionId || sessionId === 'standby') {
       return;
     }
 
@@ -122,7 +122,7 @@ export const IocView: React.FC<IocViewProps> = ({
     });
 
     return {
-      session_id: sessionId || 'sess_demo',
+      session_id: sessionId || 'session',
       network: net,
       files,
       mitre_techniques: [],
@@ -144,7 +144,7 @@ export const IocView: React.FC<IocViewProps> = ({
   };
 
   const handleExport = (format: 'stix2' | 'csv') => {
-    if (sessionId && sessionId !== 'demo') {
+    if (sessionId && sessionId !== 'standby') {
       window.open(`/api/v1/sessions/${sessionId}/iocs/export?format=${format}`, '_blank');
       return;
     }

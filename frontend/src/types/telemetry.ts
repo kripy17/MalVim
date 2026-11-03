@@ -1,4 +1,5 @@
 export type SessionStatus =
+  | 'standby'
   | 'queued'
   | 'initializing'
   | 'running'

@@ -87,7 +87,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   onSelectPid,
   events = [],
   networkSinks = [],
-  connectionMode = 'demo',
+  connectionMode = 'live_ws',
   sessionId,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -288,12 +288,14 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
       {/* Main Dense Tree List (ANY.RUN Style) */}
       {flattenedList.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center font-mono select-none">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-cyan-400 mb-3" />
-          <div className="text-xs text-slate-200 font-semibold mb-1">
-            Awaiting guest execution...
+          <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 text-cyan-400 mb-3 shadow-inner">
+            <Terminal className="h-6 w-6 text-cyan-400 animate-pulse" />
           </div>
-          <div className="text-[11px] text-faint max-w-xs leading-relaxed">
-            VirtIO serial tap is listening for process lifecycle events. Spawned processes will appear in the causality DAG in real time.
+          <div className="text-xs text-slate-200 font-semibold mb-1 font-mono tracking-wide">
+            [i] Hypervisor active. Listening on /dev/virtio-ports/malvim.agent...
+          </div>
+          <div className="text-[11px] text-slate-400 max-w-sm leading-relaxed">
+            Awaiting process execution on VirtIO tap. Real-time process fork, execve, and DLL injection events will stream into this causality DAG instantly.
           </div>
         </div>
       ) : (

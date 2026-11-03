@@ -158,6 +158,40 @@ class ThreatVault:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_os ON sessions(os_profile)")
 
         logger.debug("Initialized Threat Vault SQLite database at %s", self.db_path)
+        self.purge_test_entries()
+
+    def purge_test_entries(self) -> int:
+        """Purge all synthetic test and CI execution records from the vault."""
+        test_patterns = [
+            "sim_%",
+            "sess_api_%",
+            "sess_pipe_%",
+            "sess_init_%",
+            "sess_p1",
+            "sess_p2",
+            "sess_live_%",
+            "sess_pcap_%",
+            "sess_inject_%",
+            "sess_keyframe_%",
+            "sess_playback_%",
+            "sess_teardown_%",
+            "sess_to_delete",
+            "sess_wh_%",
+            "sess_det_1a19%",
+            "cli_1a19%",
+        ]
+        clause = " OR ".join(["session_id LIKE ?" for _ in test_patterns])
+        clause += " OR (sample_name = 'sample.bin' AND events_count = 0)"
+        clause += " OR (sample_name = 'test_malware.elf' AND events_count = 0)"
+        clause += " OR (sample_name = 'test_malware.sh' AND events_count = 0)"
+
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"DELETE FROM sessions WHERE {clause}", test_patterns)
+            purged = cursor.rowcount
+        if purged > 0:
+            logger.info("Purged %d test/synthetic records from Threat Vault at %s", purged, self.db_path)
+        return purged
 
     def _row_to_entry(self, row: sqlite3.Row, include_bundle: bool = True) -> VaultEntry:
         """Convert a sqlite3.Row into a structured VaultEntry dataclass."""

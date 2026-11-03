@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { TopBar } from './topbar/TopBar';
 import { VncDeck } from './left/VncDeck';
-import { CausalityDeck } from './right/CausalityDeck';
+import { CausalityDeck, CausalityTabType } from './right/CausalityDeck';
 import { DetonationFinishModal } from './topbar/DetonationFinishModal';
 import { SampleVaultModal } from './vault/SampleVaultModal';
 import { PlaybackScrubber } from './playback/PlaybackScrubber';
@@ -23,8 +23,6 @@ export const AnalystCockpit: React.FC = () => {
     setSelectedCategory,
     searchQuery,
     setSearchQuery,
-    connectionMode,
-    setConnectionMode,
     wsConnected,
     verdict,
     showNotification,
@@ -44,6 +42,77 @@ export const AnalystCockpit: React.FC = () => {
   const [activeTheme, setActiveTheme] = useState('dark-obsidian');
   const [showDetonateModal, setShowDetonateModal] = useState(false);
   const [showVaultModal, setShowVaultModal] = useState(false);
+  const [activeCausalityTab, setActiveCausalityTab] = useState<CausalityTabType>('dag');
+
+  // Global hotkeys listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger shortcuts if focus is in an input, textarea, or contentEditable element
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      // Detonation modal: Ctrl+U or Ctrl+K or Cmd+U or Cmd+K
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'u' || e.key === 'k')) {
+        e.preventDefault();
+        setShowDetonateModal((prev) => !prev);
+        return;
+      }
+
+      // Vault modal: Ctrl+B or Ctrl+V or Cmd+B
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'v')) {
+        e.preventDefault();
+        setShowVaultModal((prev) => !prev);
+        return;
+      }
+
+      // Escape: dismiss modals or clear selected PID
+      if (e.key === 'Escape') {
+        if (showDetonateModal) {
+          setShowDetonateModal(false);
+          return;
+        }
+        if (showVaultModal) {
+          setShowVaultModal(false);
+          return;
+        }
+        if (isFinishModalOpen) {
+          setIsFinishModalOpen(false);
+          return;
+        }
+        if (selectedPid !== null) {
+          setSelectedPid(null);
+          return;
+        }
+      }
+
+      // Tab shortcuts: 1-6
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (e.key === '1') {
+          setActiveCausalityTab('dag');
+        } else if (e.key === '2') {
+          setActiveCausalityTab('events');
+        } else if (e.key === '3') {
+          setActiveCausalityTab('network');
+        } else if (e.key === '4') {
+          setActiveCausalityTab('registry');
+        } else if (e.key === '5') {
+          setActiveCausalityTab('iocs');
+        } else if (e.key === '6') {
+          setActiveCausalityTab('attack');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showDetonateModal, showVaultModal, isFinishModalOpen, selectedPid]);
 
   // Handle Theme switching
   const handleSelectTheme = (theme: string, palette?: string) => {
@@ -68,8 +137,6 @@ export const AnalystCockpit: React.FC = () => {
         onTerminate={terminateSession}
         onScreenshot={() => {}}
         onRestart={restartScenario}
-        connectionMode={connectionMode}
-        onToggleConnectionMode={setConnectionMode}
         wsConnected={wsConnected}
         activeTheme={activeTheme}
         onSelectTheme={handleSelectTheme}
@@ -102,7 +169,6 @@ export const AnalystCockpit: React.FC = () => {
             timeRemainingSec={session.timeRemainingSec}
             onExtendTime={extendTime}
             sessionId={session.id}
-            connectionMode={connectionMode}
             timeTravelTime={timeTravelTime}
             keyframes={keyframes}
             onReturnToLive={() => setTimeTravelTime(null)}
@@ -122,8 +188,9 @@ export const AnalystCockpit: React.FC = () => {
             onSelectCategory={setSelectedCategory}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
-            connectionMode={connectionMode}
             sessionId={session.id}
+            activeTab={activeCausalityTab}
+            onTabChange={setActiveCausalityTab}
           />
         </div>
       </main>

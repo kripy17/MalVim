@@ -27,8 +27,8 @@ interface TopBarProps {
   onTerminate: () => void;
   onScreenshot: () => void;
   onRestart: () => void;
-  connectionMode: 'demo' | 'live_ws';
-  onToggleConnectionMode: (mode: 'demo' | 'live_ws') => void;
+  connectionMode?: 'demo' | 'live_ws';
+  onToggleConnectionMode?: (mode: 'demo' | 'live_ws') => void;
   wsConnected: boolean;
   activeTheme: string;
   onSelectTheme: (theme: string, palette?: string) => void;
@@ -341,40 +341,35 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Camera className="h-4 w-4" />
         </button>
 
-        {/* Restart Demo Scenario */}
+        {/* Reset Session Timeline */}
         <button
           onClick={onRestart}
           className="press p-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-muted hover:text-primary transition-colors"
-          title="Reset Simulation Scenario to T+0.0s"
+          title="Reset Detonation Timeline to T+0.0s"
         >
           <RotateCcw className="h-4 w-4" />
         </button>
 
-        {/* Connection Mode Toggle */}
-        <div className="flex items-center rounded-lg bg-inset p-0.5 border border-subtle text-xs font-mono">
-          <button
-            onClick={() => onToggleConnectionMode('demo')}
-            className={`px-2 py-1 rounded-md transition-colors ${
-              connectionMode === 'demo'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-muted hover:text-primary'
-            }`}
-          >
-            Demo Stream
-          </button>
-          <button
-            onClick={() => onToggleConnectionMode('live_ws')}
-            className={`px-2 py-1 rounded-md flex items-center gap-1 transition-colors ${
-              connectionMode === 'live_ws'
-                ? 'bg-cyan-600 text-white shadow-sm'
-                : 'text-muted hover:text-primary'
-            }`}
-          >
-            <Radio className="h-3 w-3" />
-            <span>Live WS</span>
-            {wsConnected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />}
-          </button>
-        </div>
+        {/* Real-time Hypervisor VirtIO Tap Status */}
+        {session.status === 'interacting' || session.status === 'running' ? (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-semibold">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            </span>
+            <span>VirtIO Tap Live</span>
+          </div>
+        ) : session.status === 'completed' ? (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[11px] font-semibold">
+            <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />
+            <span>Detonation Archived</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-400 font-mono text-[11px] font-medium">
+            <Cpu className="h-3.5 w-3.5 text-slate-500" />
+            <span>Hypervisor Standby</span>
+          </div>
+        )}
 
         {/* Theme Palette Switcher */}
         <div className="relative">

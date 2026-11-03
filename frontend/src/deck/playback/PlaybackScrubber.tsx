@@ -138,6 +138,29 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
     }
   }, [isPlaying, isLive, currentTime, duration, onSeek]);
 
+  // Spacebar hotkey to toggle Play/Pause
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [togglePlay]);
+
   // Compute key events for the timeline ticks (deduplicated / throttled to avoid DOM bloat)
   const timelineTicks = useMemo(() => {
     const ticks: Array<{

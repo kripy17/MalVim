@@ -43,7 +43,7 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
   );
 
   const handleDownloadPcap = () => {
-    if (sessionId && sessionId !== 'demo') {
+    if (sessionId && sessionId !== 'standby') {
       const a = document.createElement('a');
       a.href = `/api/v1/sessions/${sessionId}/capture.pcap`;
       a.download = `session_${sessionId}.pcap`;
@@ -53,7 +53,7 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
       return;
     }
 
-    // Fallback: Generate synthetic dummy PCAP bytes with valid PCAP magic header (0xa1b2c3d4)
+    // Fallback: Generate empty PCAP bytes with valid PCAP magic header (0xa1b2c3d4)
     const header = new Uint8Array([
       0xd4, 0xc3, 0xb2, 0xa1, // Magic number
       0x02, 0x00, 0x04, 0x00, // Version 2.4
@@ -66,7 +66,7 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `malvim_demo_capture.pcap`;
+    a.download = `malvim_capture.pcap`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

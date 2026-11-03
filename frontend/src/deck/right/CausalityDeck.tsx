@@ -23,6 +23,8 @@ import { AttackMatrixView } from './AttackMatrixView';
 import { IocView } from './IocView';
 import { RegistryView } from './RegistryView';
 
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack';
+
 interface CausalityDeckProps {
   tree: ProcessNode[];
   events: AnalysisEvent[];
@@ -36,9 +38,9 @@ interface CausalityDeckProps {
   onSearchChange: (q: string) => void;
   connectionMode?: 'demo' | 'live_ws';
   sessionId?: string;
+  activeTab?: CausalityTabType;
+  onTabChange?: (tab: CausalityTabType) => void;
 }
-
-type TabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack';
 
 export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   tree,
@@ -51,10 +53,17 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   onSelectCategory,
   searchQuery,
   onSearchChange,
-  connectionMode = 'demo',
+  connectionMode = 'live_ws',
   sessionId,
+  activeTab,
+  onTabChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<TabType>('dag');
+  const [internalTab, setInternalTab] = useState<CausalityTabType>('dag');
+  const currentTab = activeTab !== undefined ? activeTab : internalTab;
+  const handleSelectTab = (t: CausalityTabType) => {
+    if (onTabChange) onTabChange(t);
+    else setInternalTab(t);
+  };
 
   const iocCount = useMemo(() => {
     const netCount = networkSinks.length;
@@ -78,93 +87,99 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   return (
     <div className="panel flex flex-col h-full overflow-hidden bg-base/90 border border-subtle">
       {/* Tabs Header */}
-      <div className="py-2 px-3 border-b border-subtle bg-surface/60 flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-1 font-mono text-xs">
+      <div className="py-1.5 px-2.5 border-b border-subtle bg-surface/60 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 font-mono text-xs whitespace-nowrap">
           <button
-            onClick={() => setActiveTab('dag')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'dag'
+            onClick={() => handleSelectTab('dag')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'dag'
                 ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <GitBranch className="h-3.5 w-3.5" />
             <span>Process DAG</span>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">1</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
               {tree.length > 0 ? (tree[0].children ? tree[0].children.length + 2 : 1) : 0}
             </span>
           </button>
 
           <button
-            onClick={() => setActiveTab('events')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'events'
+            onClick={() => handleSelectTab('events')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'events'
                 ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <ListFilter className="h-3.5 w-3.5" />
-            <span>Telemetry Feed</span>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+            <span>Telemetry</span>
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">2</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
               {events.length}
             </span>
           </button>
 
           <button
-            onClick={() => setActiveTab('network')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'network'
+            onClick={() => handleSelectTab('network')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'network'
                 ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <Globe className="h-3.5 w-3.5" />
-            <span>Network Sinks</span>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+            <span>Network</span>
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">3</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
               {networkSinks.length}
             </span>
           </button>
 
           <button
-            onClick={() => setActiveTab('registry')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'registry'
+            onClick={() => handleSelectTab('registry')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'registry'
                 ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <Database className="h-3.5 w-3.5 text-indigo-400" />
             <span>Registry</span>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">4</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
               {registryCount}
             </span>
           </button>
 
           <button
-            onClick={() => setActiveTab('iocs')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'iocs'
+            onClick={() => handleSelectTab('iocs')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'iocs'
                 ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <Fingerprint className="h-3.5 w-3.5 text-cyan-400" />
             <span>IOCs</span>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/30 opacity-80">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">5</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
               {iocCount}
             </span>
           </button>
 
           <button
-            onClick={() => setActiveTab('attack')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'attack'
+            onClick={() => handleSelectTab('attack')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+              currentTab === 'attack'
                 ? 'bg-red-600 text-white font-semibold shadow-sm'
                 : 'text-muted hover:text-primary hover:bg-elevated'
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" />
-            <span>MITRE &amp; Verdict</span>
+            <span>MITRE</span>
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">6</kbd>
             <span
               className={`text-[10px] px-1 py-0.2 rounded font-bold ${
                 verdict.verdict === 'MALICIOUS'
@@ -178,15 +193,15 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         </div>
 
         {/* Live Event Stream Indicator */}
-        <div className="hidden lg:flex items-center gap-1.5 text-[11px] font-mono text-faint">
+        <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-mono text-faint">
           <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-          <span className="text-cyan-400 font-medium">VirtIO Tap Active</span>
+          <span className="text-cyan-400 font-medium">VirtIO Tap</span>
         </div>
       </div>
 
       {/* Tab Body */}
       <div className="flex-1 overflow-hidden">
-        {activeTab === 'dag' && (
+        {currentTab === 'dag' && (
           <ProcessTreeDag
             tree={tree}
             selectedPid={selectedPid}
@@ -197,7 +212,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             sessionId={sessionId}
           />
         )}
-        {activeTab === 'events' && (
+        {currentTab === 'events' && (
           <EventTimeline
             events={events}
             selectedCategory={selectedCategory}
@@ -208,20 +223,20 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             onClearPidFilter={() => onSelectPid(null)}
           />
         )}
-        {activeTab === 'network' && (
+        {currentTab === 'network' && (
           <NetworkSinksView sinks={networkSinks} sessionId={sessionId} />
         )}
-        {activeTab === 'registry' && (
+        {currentTab === 'registry' && (
           <RegistryView events={events} sessionId={sessionId} />
         )}
-        {activeTab === 'iocs' && (
+        {currentTab === 'iocs' && (
           <IocView
             sessionId={sessionId}
             events={events}
             networkSinks={networkSinks}
           />
         )}
-        {activeTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}
+        {currentTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}
       </div>
     </div>
   );
