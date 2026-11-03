@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .capa_engine import CapaAnalysisResult, analyze_binary
 from .decoders.manager import run_family_decoders
 
 logger = logging.getLogger("malvim.analysis.static_pipeline")
@@ -42,9 +43,13 @@ class StaticAnalysisResult:
     extracted_configs: list[dict[str, Any]] = field(default_factory=list)
     initial_risk: str = "clean"  # clean, suspicious, malicious
     tags: list[str] = field(default_factory=list)
+    capa_results: CapaAnalysisResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if self.capa_results:
+            d["capa_results"] = self.capa_results.to_dict()
+        return d
 
 
 def detect_architecture(data: bytes) -> tuple[str, str]:
@@ -165,7 +170,10 @@ def analyze_sample(
     metadata = {"filename": name, "hashes": hashes}
     extracted_configs = run_family_decoders(data, metadata=metadata)
 
-    # 3. Determine initial risk and tags
+    # 3. Run Mandiant capa capability detection
+    capa_results = analyze_binary(data, filename=name)
+
+    # 4. Determine initial risk and tags
     tags: list[str] = []
     initial_risk = "clean"
 
@@ -186,6 +194,14 @@ def analyze_sample(
             tags.append(f"malware:{family.lower()}")
             tags.append("T1071.001")
 
+    for cap in capa_results.capabilities:
+        tags.extend(cap.attack_ids)
+        if any(ns in cap.namespace for ns in ("anti-analysis", "execution", "credential-access", "impact")):
+            if initial_risk == "clean":
+                initial_risk = "suspicious"
+        if any(ns in cap.namespace for ns in ("impact/ransomware", "execution/injection", "credential-access")):
+            initial_risk = "malicious"
+
     return StaticAnalysisResult(
         name=name,
         size_bytes=size,
@@ -196,4 +212,5 @@ def analyze_sample(
         extracted_configs=extracted_configs,
         initial_risk=initial_risk,
         tags=list(set(tags)),
+        capa_results=capa_results,
     )

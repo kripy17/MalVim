@@ -48,6 +48,28 @@ MITRE_TACTIC_MAP = {
     "T1568": ("Dynamic Resolution", "Command and Control", 20),
     "T1568.001": ("Dynamic DNS / Fast Flux", "Command and Control", 20),
     "T1568.002": ("Domain Generation Algorithms", "Command and Control", 25),
+    "T1055": ("Process Injection", "Defense Evasion", 30),
+    "T1055.002": ("Process Injection: Portable Executable Injection", "Defense Evasion", 30),
+    "T1055.012": ("Process Injection: Process Hollowing", "Defense Evasion", 35),
+    "T1620": ("Reflective Code Loading", "Defense Evasion", 30),
+    "T1543": ("Create or Modify System Process", "Persistence", 25),
+    "T1543.003": ("Windows Service", "Persistence", 25),
+    "T1053": ("Scheduled Task/Job", "Execution", 20),
+    "T1053.003": ("Cron", "Execution", 20),
+    "T1053.005": ("Scheduled Task", "Execution", 20),
+    "T1003.001": ("LSASS Memory", "Credential Access", 35),
+    "T1003.008": ("/etc/passwd and /etc/shadow", "Credential Access", 30),
+    "T1555": ("Credentials from Password Stores", "Credential Access", 25),
+    "T1555.003": ("Credentials from Web Browsers", "Credential Access", 25),
+    "T1095": ("Non-Application Layer Protocol", "Command and Control", 20),
+    "T1562": ("Impair Defenses", "Defense Evasion", 25),
+    "T1562.001": ("Disable or Modify Tools", "Defense Evasion", 25),
+    "T1490": ("Inhibit System Recovery", "Impact", 30),
+    "T1497": ("Virtualization/Sandbox Evasion", "Defense Evasion", 20),
+    "T1497.001": ("System Checks", "Defense Evasion", 20),
+    "T1497.003": ("Time Based Evasion", "Defense Evasion", 20),
+    "T1012": ("Query Registry", "Discovery", 15),
+    "T1124": ("System Time Discovery", "Discovery", 15),
 }
 
 
@@ -75,6 +97,7 @@ class VerdictSummary:
     detectedSignatures: list[str] = field(default_factory=list)
     mitreTechniques: list[dict[str, Any]] = field(default_factory=list)
     extractedConfigs: dict[str, Any] | None = None
+    capa: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -91,6 +114,10 @@ def calculate_verdict(
     detected_signatures: set[str] = set()
     technique_counts: dict[str, int] = {}
     extracted_configs: dict[str, Any] | None = None
+    dynamic_techniques: set[str] = set()
+    static_techniques: set[str] = set()
+    capa_attack_mapping: dict[str, list[str]] = {}
+    capa_dict: dict[str, Any] | None = None
 
     # 1. Process static analysis findings
     if static_result:
@@ -106,6 +133,7 @@ def calculate_verdict(
             tech = rule_info.get("mitre_technique")
             if tech:
                 technique_counts[tech] = technique_counts.get(tech, 0) + 1
+                static_techniques.add(tech)
 
         if static_result.extracted_configs:
             cfg = static_result.extracted_configs[0]
@@ -121,6 +149,44 @@ def calculate_verdict(
                 "installPath": cfg.get("install_path", ""),
             }
 
+        # Process Mandiant capa static capabilities
+        if getattr(static_result, "capa_results", None):
+            cr = static_result.capa_results
+            capa_dict = cr.to_dict() if hasattr(cr, "to_dict") else cr
+            caps = getattr(cr, "capabilities", [])
+            if isinstance(cr, dict):
+                caps = cr.get("capabilities", [])
+                capa_attack_mapping = cr.get("attack_mapping", {})
+            else:
+                capa_attack_mapping = cr.attack_mapping
+
+            has_injection = False
+            has_c2_or_ransom = False
+            has_anti_analysis = False
+
+            for cap in caps:
+                c_name = getattr(cap, "name", None) or (cap.get("name") if isinstance(cap, dict) else "")
+                c_ns = getattr(cap, "namespace", None) or (cap.get("namespace") if isinstance(cap, dict) else "")
+                c_attacks = getattr(cap, "attack_ids", None) or (cap.get("attack_ids") if isinstance(cap, dict) else [])
+
+                detected_signatures.add(f"capa: {c_name}")
+                for att in c_attacks:
+                    technique_counts[att] = technique_counts.get(att, 0) + 1
+
+                if "injection" in c_ns:
+                    has_injection = True
+                if "c2" in c_ns or "ransomware" in c_ns or "miner" in c_ns:
+                    has_c2_or_ransom = True
+                if "anti-analysis" in c_ns:
+                    has_anti_analysis = True
+
+            if has_injection and has_c2_or_ransom:
+                score += 35
+            elif has_injection or has_c2_or_ransom:
+                score += 20
+            if has_anti_analysis:
+                score += 15
+
     # 2. Process dynamic runtime events
     for ev in events:
         sev = ev.severity.lower()
@@ -134,6 +200,7 @@ def calculate_verdict(
             tag_clean = tag.strip().upper()
             if tag_clean.startswith("T1"):
                 technique_counts[tag_clean] = technique_counts.get(tag_clean, 0) + 1
+                dynamic_techniques.add(tag_clean)
             elif tag_clean.startswith("MALWARE:"):
                 detected_signatures.add(tag)
 
@@ -144,9 +211,11 @@ def calculate_verdict(
                 if sink.type in ("https", "raw_tcp"):
                     score += 10
                     technique_counts["T1071.001"] = technique_counts.get("T1071.001", 0) + 1
+                    dynamic_techniques.add("T1071.001")
                 elif sink.type == "dns" and "duckdns" in sink.request:
                     score += 15
                     technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
+                    dynamic_techniques.add("T1071.004")
 
             # Process Suricata-style Network IDS alerts on the flow
             sink_alerts = getattr(sink, "ids_alerts", None) or []
@@ -172,6 +241,7 @@ def calculate_verdict(
 
                 if a_tech:
                     technique_counts[a_tech] = technique_counts.get(a_tech, 0) + 1
+                    dynamic_techniques.add(a_tech)
 
     # 4. Apply technique weights
     for tech_id in technique_counts:
@@ -224,6 +294,8 @@ def calculate_verdict(
 
     # 6. Build MITRE techniques list
     mitre_list: list[dict[str, Any]] = []
+    capa_tech_set = set(capa_attack_mapping.keys())
+
     for tech_id, count in technique_counts.items():
         base_id = tech_id.split(".")[0]
         meta = MITRE_TACTIC_MAP.get(tech_id) or MITRE_TACTIC_MAP.get(base_id)
@@ -232,12 +304,26 @@ def calculate_verdict(
         else:
             name, tactic = "Unknown Technique", "Execution"
 
+        # Attribute sources and capa flag
+        sources: list[str] = []
+        is_capa = tech_id in capa_tech_set or base_id in capa_tech_set
+        if tech_id in dynamic_techniques or base_id in dynamic_techniques:
+            sources.append("dynamic")
+        if is_capa:
+            sources.append("capa")
+        if (tech_id in static_techniques or base_id in static_techniques) and "capa" not in sources:
+            sources.append("static")
+        if not sources:
+            sources.append("dynamic")
+
         mitre_list.append({
             "id": tech_id,
             "name": name,
             "tactic": tactic,
             "confidence": 0.9 if count > 1 else 0.8,
             "count": count,
+            "is_capa": is_capa,
+            "sources": sources,
         })
 
     mitre_list.sort(key=lambda x: x["count"], reverse=True)
@@ -249,4 +335,5 @@ def calculate_verdict(
         detectedSignatures=sorted(list(detected_signatures)),
         mitreTechniques=mitre_list,
         extractedConfigs=extracted_configs,
+        capa=capa_dict,
     )

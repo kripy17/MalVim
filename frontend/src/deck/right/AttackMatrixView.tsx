@@ -12,8 +12,11 @@ import {
   Activity,
   Terminal,
   FileCode,
+  Cpu,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { VerdictSummary, AnalysisEvent } from '../../types/telemetry';
+import { VerdictSummary, AnalysisEvent, CapaCapabilityMatch } from '../../types/telemetry';
 
 interface AttackMatrixViewProps {
   verdict: VerdictSummary;
@@ -165,6 +168,8 @@ const MITRE_TACTICS: MatrixTacticDef[] = [
 export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, events = [] }) => {
   const [filterText, setFilterText] = useState('');
   const [onlyTriggered, setOnlyTriggered] = useState(false);
+  const [capaExpanded, setCapaExpanded] = useState(true);
+  const [selectedCapa, setSelectedCapa] = useState<CapaCapabilityMatch | null>(null);
   const [selectedTechnique, setSelectedTechnique] = useState<{
     def: MatrixTechniqueDef;
     observed?: {
@@ -173,6 +178,8 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
       tactic: string;
       confidence: number;
       count: number;
+      is_capa?: boolean;
+      sources?: string[];
     };
   } | null>(null);
   const [copiedId, setCopiedId] = useState(false);
@@ -182,7 +189,7 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
 
   // Build map of observed techniques
   const observedMap = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; tactic: string; confidence: number; count: number }>();
+    const map = new Map<string, { id: string; name: string; tactic: string; confidence: number; count: number; is_capa?: boolean; sources?: string[] }>();
     for (const t of verdict.mitreTechniques) {
       map.set(t.id, t);
       // Also map base id (e.g. T1059 from T1059.004) if not already present
@@ -283,6 +290,16 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
     });
   }, [selectedTechnique, events]);
 
+  // Find capa capabilities matching selected technique
+  const matchedCapaCaps = useMemo(() => {
+    if (!selectedTechnique || !verdict.capa?.capabilities) return [];
+    const techId = selectedTechnique.def.id;
+    const baseId = techId.split('.')[0];
+    return verdict.capa.capabilities.filter(
+      (c) => c.attack_ids?.includes(techId) || c.attack_ids?.includes(baseId)
+    );
+  }, [selectedTechnique, verdict.capa]);
+
   return (
     <div className="flex flex-col h-full overflow-hidden font-sans bg-surface select-none relative">
       {/* Dynamic Verdict Banner */}
@@ -358,6 +375,68 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
           </div>
         )}
       </div>
+
+      {/* Collapsible Mandiant capa Static Capabilities Bar */}
+      {verdict.capa && verdict.capa.capabilities && verdict.capa.capabilities.length > 0 && (
+        <div className="border-b border-subtle bg-slate-900/60 shrink-0">
+          <div
+            onClick={() => setCapaExpanded(!capaExpanded)}
+            className="px-3 py-2 flex items-center justify-between cursor-pointer hover:bg-slate-800/40 transition-colors"
+          >
+            <div className="flex items-center gap-2">
+              <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="text-xs font-mono font-bold text-slate-200">
+                Static Binary Capabilities (capa)
+              </span>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold">
+                {verdict.capa.total_capabilities} Latent
+              </span>
+              {verdict.capa.namespaces?.map((ns) => (
+                <span
+                  key={ns}
+                  className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700 hidden sm:inline"
+                >
+                  {ns}
+                </span>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5 text-muted hover:text-primary">
+              <span className="text-[10px] font-mono text-faint">
+                {capaExpanded ? 'Hide' : 'Show Details'}
+              </span>
+              {capaExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </div>
+          </div>
+
+          {capaExpanded && (
+            <div className="px-3 pb-2.5 pt-0.5 flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+              {verdict.capa.capabilities.map((cap) => (
+                <button
+                  key={cap.name}
+                  onClick={() => setSelectedCapa(cap)}
+                  className="group px-2 py-1 rounded bg-slate-800/80 hover:bg-slate-700/80 border border-cyan-500/30 hover:border-cyan-400 text-left transition-colors flex items-center gap-1.5"
+                >
+                  <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-600/40 font-semibold uppercase">
+                    {cap.namespace.split('/')[0]}
+                  </span>
+                  <span className="text-xs font-mono text-slate-200 group-hover:text-cyan-200">
+                    {cap.name}
+                  </span>
+                  {cap.attack_ids?.length > 0 && (
+                    <span className="text-[9px] font-mono text-amber-400/90 font-bold">
+                      {cap.attack_ids[0]}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Navigator Matrix Control Bar */}
       <div className="px-3 py-2 border-b border-subtle bg-surface flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -440,6 +519,14 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
                     const obs = observedMap.get(tech.id);
                     const isObserved = !!obs;
                     const isThreatHigh = isObserved && (isMalicious || (obs?.count || 0) > 1);
+                    const isCapaMatched =
+                      obs?.is_capa ||
+                      obs?.sources?.includes('capa') ||
+                      Boolean(
+                        verdict.capa?.attack_mapping &&
+                          (verdict.capa.attack_mapping[tech.id] ||
+                            verdict.capa.attack_mapping[tech.id.split('.')[0]])
+                      );
 
                     return (
                       <div
@@ -450,28 +537,46 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
                             ? isThreatHigh
                               ? 'bg-red-950/40 hover:bg-red-900/50 border-red-500/60 text-red-200 shadow-sm shadow-red-500/20 ring-1 ring-red-500/30'
                               : 'bg-amber-950/40 hover:bg-amber-900/50 border-amber-500/60 text-amber-200 shadow-sm shadow-amber-500/20 ring-1 ring-amber-500/30'
-                            : 'bg-surface/60 hover:bg-surface border-subtle/60 text-muted hover:text-primary hover:border-subtle opacity-70 hover:opacity-100'
+                            : isCapaMatched
+                              ? 'bg-cyan-950/30 hover:bg-cyan-900/40 border-cyan-500/50 text-cyan-200 shadow-sm shadow-cyan-500/10 ring-1 ring-cyan-500/30'
+                              : 'bg-surface/60 hover:bg-surface border-subtle/60 text-muted hover:text-primary hover:border-subtle opacity-70 hover:opacity-100'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1 mb-1">
                           <span
                             className={`font-mono text-[10px] font-bold ${
-                              isObserved ? (isThreatHigh ? 'text-red-400' : 'text-amber-400') : 'text-faint'
+                              isObserved
+                                ? isThreatHigh
+                                  ? 'text-red-400'
+                                  : 'text-amber-400'
+                                : isCapaMatched
+                                  ? 'text-cyan-400'
+                                  : 'text-faint'
                             }`}
                           >
                             {tech.id}
                           </span>
-                          {isObserved && (
-                            <span
-                              className={`text-[9px] font-mono px-1 py-0.2 rounded font-bold ${
-                                isThreatHigh
-                                  ? 'bg-red-500/25 text-red-300 border border-red-500/40'
-                                  : 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
-                              }`}
-                            >
-                              {obs.count} ev
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1">
+                            {isCapaMatched && (
+                              <span
+                                className="text-[8px] font-mono px-1 py-0.2 rounded font-bold bg-cyan-500/25 text-cyan-300 border border-cyan-500/40"
+                                title="Attributed via Mandiant capa static capability analysis"
+                              >
+                                CAPA
+                              </span>
+                            )}
+                            {isObserved && (
+                              <span
+                                className={`text-[9px] font-mono px-1 py-0.2 rounded font-bold ${
+                                  isThreatHigh
+                                    ? 'bg-red-500/25 text-red-300 border border-red-500/40'
+                                    : 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                                }`}
+                              >
+                                {obs.count} ev
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="text-[11px] font-medium leading-snug line-clamp-2">
                           {tech.name}
@@ -562,6 +667,53 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
               </a>
             </div>
 
+            {/* Matched Static Capabilities (capa) */}
+            {matchedCapaCaps.length > 0 && (
+              <div className="p-3 rounded-xl bg-cyan-950/20 border border-cyan-500/30 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-cyan-300">
+                  <div className="flex items-center gap-1.5">
+                    <Cpu className="h-3.5 w-3.5" />
+                    <span>Static Capabilities (capa)</span>
+                  </div>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-500/30">
+                    {matchedCapaCaps.length}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {matchedCapaCaps.map((c) => (
+                    <div
+                      key={c.name}
+                      onClick={() => setSelectedCapa(c)}
+                      className="p-2 rounded-lg bg-inset border border-subtle hover:border-cyan-500/50 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-200">
+                        <span>{c.name}</span>
+                        <span className="text-[9px] font-mono text-cyan-400">{c.namespace}</span>
+                      </div>
+                      <p className="text-[10px] text-muted mt-0.5 line-clamp-2">{c.description}</p>
+                      {c.matched_features?.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {c.matched_features.slice(0, 3).map((f) => (
+                            <span
+                              key={f}
+                              className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-cyan-300 border border-slate-700"
+                            >
+                              {f}
+                            </span>
+                          ))}
+                          {c.matched_features.length > 3 && (
+                            <span className="text-[9px] font-mono text-faint">
+                              +{c.matched_features.length - 3} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Evidence & Attributed Processes */}
             <div className="space-y-2">
               <div className="text-[11px] font-bold text-faint uppercase tracking-wider flex items-center justify-between">
@@ -636,6 +788,86 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Capa Capability Details Modal */}
+      {selectedCapa && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-surface border border-cyan-500/40 rounded-xl shadow-2xl max-w-lg w-full p-4 font-mono space-y-3 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between gap-2 border-b border-subtle pb-3">
+              <div>
+                <div className="text-[10px] text-cyan-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5" />
+                  Mandiant capa Capability Rule
+                </div>
+                <h3 className="text-base font-bold text-white mt-0.5">{selectedCapa.name}</h3>
+                <div className="text-xs text-muted mt-0.5">{selectedCapa.namespace}</div>
+              </div>
+              <button
+                onClick={() => setSelectedCapa(null)}
+                className="p-1 rounded-lg hover:bg-inset text-muted hover:text-primary transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <div className="text-faint text-[10px] uppercase font-bold mb-1">Description</div>
+                <div className="text-slate-300 bg-inset p-2.5 rounded-lg border border-subtle leading-relaxed">
+                  {selectedCapa.description}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-faint text-[10px] uppercase font-bold mb-1">MITRE ATT&amp;CK Mapping</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedCapa.attack_ids?.length > 0 ? (
+                    selectedCapa.attack_ids.map((att) => (
+                      <span
+                        key={att}
+                        className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold"
+                      >
+                        {att}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-faint italic">No ATT&amp;CK techniques mapped</span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-faint text-[10px] uppercase font-bold mb-1">
+                  Matched Indicators &amp; API Symbols ({selectedCapa.matched_features?.length || 0})
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-inset rounded-lg border border-subtle">
+                  {selectedCapa.matched_features?.length > 0 ? (
+                    selectedCapa.matched_features.map((feat) => (
+                      <span
+                        key={feat}
+                        className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[11px]"
+                      >
+                        {feat}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-faint italic">Heuristic / Rule match</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-subtle flex justify-end">
+              <button
+                onClick={() => setSelectedCapa(null)}
+                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

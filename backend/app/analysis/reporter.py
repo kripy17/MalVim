@@ -310,6 +310,51 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         </div>
         """
 
+    # Mandiant capa Static Capability Inventory section
+    capa_info = report_data.get("capa") or report_data.get("verdict", {}).get("capa") or {}
+    capa_section = ""
+    capabilities = capa_info.get("capabilities", []) if isinstance(capa_info, dict) else []
+    if capabilities:
+        capa_rows = []
+        for c in capabilities:
+            name = html.escape(str(c.get("name", "")))
+            ns = html.escape(str(c.get("namespace", "")))
+            desc = html.escape(str(c.get("description", "")))
+            attacks = c.get("attack_ids", [])
+            attack_badges = "".join(f'<span class="tag" style="color: var(--color-suspicious); font-weight: 600;">{html.escape(att)}</span> ' for att in attacks) or '<span style="color: var(--text-muted);">-</span>'
+            features = c.get("matched_features", [])
+            features_html = html.escape(", ".join(features)) if features else '<span style="color: var(--text-muted);">-</span>'
+
+            capa_rows.append(f"""
+            <tr>
+              <td class="mono" style="color: var(--color-info);"><strong>{name}</strong></td>
+              <td><span class="tag">{ns}</span></td>
+              <td>{desc}</td>
+              <td>{attack_badges}</td>
+              <td class="mono" style="font-size: 11px;">{features_html}</td>
+            </tr>
+            """)
+        capa_table = "".join(capa_rows)
+        capa_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-info);">
+          <h2>🔍 Mandiant capa Static Capability Inventory ({len(capabilities)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 220px;">Capability</th>
+                <th style="width: 160px;">Namespace</th>
+                <th>Description</th>
+                <th style="width: 140px;">ATT&amp;CK Mapping</th>
+                <th>Matched Features</th>
+              </tr>
+            </thead>
+            <tbody>
+              {capa_table}
+            </tbody>
+          </table>
+        </div>
+        """
+
     # Suricata-Style Network IDS Alerts section
     ids_alert_rows = []
     for sink in report_data.get("network_sinks", []):
@@ -524,6 +569,8 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
       </table>
     </div>
 
+    {capa_section}
+
     <div class="card">
       <h2>Dropped File Artifacts (In-Flight Static Scans)</h2>
       <table>
@@ -703,6 +750,14 @@ def generate_forensic_report(
                 "relative_sec": ev.relative_sec,
             })
 
+    # 7. Mandiant capa static capabilities
+    capa_dict = {}
+    if static_result and getattr(static_result, "capa_results", None):
+        cr = static_result.capa_results
+        capa_dict = cr.to_dict() if hasattr(cr, "to_dict") else cr
+    elif verdict and verdict.capa:
+        capa_dict = verdict.capa
+
     report_data: dict[str, Any] = {
         "session_id": session_id,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -710,6 +765,7 @@ def generate_forensic_report(
         "sample": sample_meta,
         "static_analysis": static_dict,
         "verdict": verdict.to_dict(),
+        "capa": capa_dict,
         "process_tree": process_tree_dicts,
         "network_sinks": [s.to_dict() for s in network_sinks],
         "dropped_artifacts": dropped_artifacts or [],

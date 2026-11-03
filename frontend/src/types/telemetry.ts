@@ -121,12 +121,30 @@ export interface NetworkSinkEntry {
   ids_alerts?: IdsAlert[];
 }
 
+export interface CapaCapabilityMatch {
+  name: string;
+  namespace: string;
+  description: string;
+  attack_ids: string[];
+  scope?: string;
+  matched_features: string[];
+}
+
+export interface CapaAnalysisResult {
+  capabilities: CapaCapabilityMatch[];
+  attack_mapping: Record<string, string[]>;
+  total_capabilities: number;
+  namespaces: string[];
+}
+
 export interface MitreTechnique {
   id: string;
   name: string;
   tactic: string;
   confidence: number;
   count: number;
+  is_capa?: boolean;
+  sources?: string[];
 }
 
 export interface VerdictSummary {
@@ -142,6 +160,7 @@ export interface VerdictSummary {
     encryptionKey?: string;
     installPath?: string;
   };
+  capa?: CapaAnalysisResult;
 }
 
 export interface NetworkIoc {
