@@ -95,14 +95,7 @@ if [[ "${DRY_RUN}" == true ]]; then
   exit 0
 fi
 
-# 2. Check existing image
-if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
-  echo "[i] Existing base image found at: ${IMAGE_PATH}"
-  echo "    Use --force to rebuild. Exiting cleanly."
-  exit 0
-fi
-
-# 3. Create Cloud-Init Seed ISO (cidata) for automated agent execution
+# 2. Create Cloud-Init Seed ISO (cidata) for automated root auto-login and agent service
 echo "[+] Generating Cloud-Init cidata seed configuration..."
 SEED_TMP=$(mktemp -d /tmp/malvim_cidata_XXXXXX)
 
@@ -124,18 +117,73 @@ chpasswd:
   list: |
     root:root
   expire: false
+write_files:
+  - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=-/sbin/agetty --autologin root --noclear %I 38400 linux
+  - path: /etc/systemd/system/malvim-agent.service
+    content: |
+      [Unit]
+      Description=MalVim Telemetry Agent
+      After=network.target
+      [Service]
+      Type=simple
+      ExecStart=/bin/sh /usr/local/bin/agent_launcher.sh
+      Restart=always
+      RestartSec=1
+      [Install]
+      WantedBy=multi-user.target
+  - path: /usr/local/bin/agent_launcher.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -e
+      mkdir -p /mnt/guest 2>/dev/null || true
+      if ! mountpoint -q /mnt/guest 2>/dev/null; then
+          mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
+      fi
+      if [ -f /mnt/guest/agent_launcher.sh ]; then
+          exec /bin/sh /mnt/guest/agent_launcher.sh
+      fi
+      PORT=""
+      for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
+          if [ -e "$p" ]; then
+              PORT="$p"
+              break
+          fi
+      done
+      if [ -n "$PORT" ] && [ -f /mnt/guest/agent.py ]; then
+          exec python3 /mnt/guest/agent.py --virtio-port "$PORT"
+      fi
+      exit 1
 runcmd:
   - mkdir -p /mnt/guest
   - mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest || true
-  - /mnt/guest/agent_launcher.sh &
+  - chmod +x /usr/local/bin/agent_launcher.sh || true
+  - systemctl daemon-reload
+  - systemctl enable --now malvim-agent.service
 EOF
 
-if command -v genisoimage &>/dev/null; then
+if command -v python3 &>/dev/null && [ -f "${SCRIPT_DIR}/make_cidata_iso.py" ]; then
+  python3 "${SCRIPT_DIR}/make_cidata_iso.py" "${CIDATA_PATH}" "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
+elif command -v genisoimage &>/dev/null; then
   genisoimage -output "${CIDATA_PATH}" -volid cidata -joliet -rock "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
 elif command -v mkisofs &>/dev/null; then
   mkisofs -output "${CIDATA_PATH}" -volid cidata -joliet -rock "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
+elif command -v xorrisofs &>/dev/null; then
+  xorrisofs -output "${CIDATA_PATH}" -volid cidata -joliet -rock "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
 fi
 rm -rf "${SEED_TMP}"
+echo "[✓] Cloud-Init automated cidata seed generated at: ${CIDATA_PATH}"
+
+# 3. Check existing image
+if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
+  echo "[i] Existing base image found at: ${IMAGE_PATH}"
+  echo "    Use --force to rebuild. Exiting cleanly."
+  exit 0
+fi
 
 # 4. Fetch or generate base image
 if [[ "${OFFLINE}" == true ]]; then

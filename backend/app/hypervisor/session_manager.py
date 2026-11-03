@@ -181,9 +181,21 @@ class HypervisorSession:
                     "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
                 ])
 
-        # Cloud-init cidata seed for Ubuntu if present
+        # Cloud-init cidata seed for Ubuntu if present (auto-build if missing)
         if self.config.os_profile == OSProfile.LINUX_UBUNTU:
             cidata_path = Path("guest/images/cidata_ubuntu.iso")
+            if not cidata_path.exists():
+                try:
+                    import importlib.util
+                    builder_path = Path("guest/make_cidata_iso.py")
+                    if builder_path.exists():
+                        spec = importlib.util.spec_from_file_location("make_cidata_iso", builder_path)
+                        if spec and spec.loader:
+                            mod = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(mod)
+                            mod.build_cidata_iso(cidata_path)
+                except Exception as exc:
+                    logger.warning("Could not auto-generate cidata_ubuntu.iso: %s", exc)
             if cidata_path.exists():
                 args.extend(["-cdrom", str(cidata_path.resolve())])
 

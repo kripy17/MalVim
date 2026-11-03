@@ -61,6 +61,7 @@ export const AnalystCockpit: React.FC = () => {
   });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rafIdRef = useRef<number | null>(null);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -80,14 +81,23 @@ export const AnalystCockpit: React.FC = () => {
     if (!isDragging) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (!containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
-      const clamped = Math.min(70, Math.max(30, rawPct));
-      setLeftWidthPct(clamped);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+      }
+      rafIdRef.current = requestAnimationFrame(() => {
+        if (!containerRef.current) return;
+        const rect = containerRef.current.getBoundingClientRect();
+        const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+        const clamped = Math.min(70, Math.max(30, rawPct));
+        setLeftWidthPct(clamped);
+      });
     };
 
     const handleMouseUp = () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
       setIsDragging(false);
       setLeftWidthPct((latest) => {
         try {
@@ -99,10 +109,13 @@ export const AnalystCockpit: React.FC = () => {
       });
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
     window.addEventListener('mouseup', handleMouseUp);
 
     return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
@@ -223,6 +236,14 @@ export const AnalystCockpit: React.FC = () => {
         }}
       />
 
+      {/* Invisible Full-Screen Drag Shield Overlay to prevent iframe/canvas pointer swallow */}
+      {isDragging && (
+        <div
+          className="fixed inset-0 z-50 cursor-col-resize select-none pointer-events-auto bg-transparent"
+          aria-hidden="true"
+        />
+      )}
+
       {/* Main Dual-Deck Operational Cockpit with Draggable Resizable Splitter */}
       <main
         ref={containerRef}
@@ -233,7 +254,9 @@ export const AnalystCockpit: React.FC = () => {
         {/* Left Deck: In-Browser Interactive Desktop Viewport */}
         <div
           style={{ width: `${leftWidthPct}%` }}
-          className="h-full min-h-0 flex flex-col pr-0.5 max-md:!w-full"
+          className={`h-full min-h-0 flex flex-col pr-0.5 max-md:!w-full ${
+            isDragging ? 'pointer-events-none select-none' : ''
+          }`}
         >
           <VncDeck
             vncUrl={session.vncUrl}
@@ -266,7 +289,9 @@ export const AnalystCockpit: React.FC = () => {
         {/* Right Deck: Live Causality DAG & Behavioral Telemetry Stream */}
         <div
           style={{ width: `${100 - leftWidthPct}%` }}
-          className="h-full min-h-0 flex flex-col pl-0.5 max-md:!w-full"
+          className={`h-full min-h-0 flex flex-col pl-0.5 max-md:!w-full ${
+            isDragging ? 'pointer-events-none select-none' : ''
+          }`}
         >
           <CausalityDeck
             tree={processTree}

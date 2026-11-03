@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""MalVim Cloud-Init CIDATA ISO Builder.
+
+Builds an ISO9660 volume labeled 'cidata' containing user-data and meta-data
+for automated hands-free Ubuntu 24.04 detonation with root auto-login on tty1
+and systemd malvim-agent.service auto-launch.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+DEFAULT_USER_DATA = """#cloud-config
+preserve_hostname: false
+manage_etc_hosts: true
+users:
+  - name: root
+    lock_passwd: false
+    plain_text_passwd: root
+    shell: /bin/bash
+chpasswd:
+  list: |
+    root:root
+  expire: false
+write_files:
+  - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=-/sbin/agetty --autologin root --noclear %I 38400 linux
+  - path: /etc/systemd/system/malvim-agent.service
+    content: |
+      [Unit]
+      Description=MalVim Telemetry Agent
+      After=network.target
+      [Service]
+      Type=simple
+      ExecStart=/bin/sh /usr/local/bin/agent_launcher.sh
+      Restart=always
+      RestartSec=1
+      [Install]
+      WantedBy=multi-user.target
+  - path: /usr/local/bin/agent_launcher.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -e
+      mkdir -p /mnt/guest 2>/dev/null || true
+      if ! mountpoint -q /mnt/guest 2>/dev/null; then
+          mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
+      fi
+      if [ -f /mnt/guest/agent_launcher.sh ]; then
+          exec /bin/sh /mnt/guest/agent_launcher.sh
+      fi
+      PORT=""
+      for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
+          if [ -e "$p" ]; then
+              PORT="$p"
+              break
+          fi
+      done
+      if [ -n "$PORT" ] && [ -f /mnt/guest/agent.py ]; then
+          exec python3 /mnt/guest/agent.py --virtio-port "$PORT"
+      fi
+      exit 1
+runcmd:
+  - mkdir -p /mnt/guest
+  - mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest || true
+  - chmod +x /usr/local/bin/agent_launcher.sh || true
+  - systemctl daemon-reload
+  - systemctl enable --now malvim-agent.service
+"""
+
+DEFAULT_META_DATA = """instance-id: malvim-ubuntu-2404
+local-hostname: malvim-ubuntu
+"""
+
+
+def build_cidata_iso(
+    output_iso: Path | str,
+    user_data: str | bytes | None = None,
+    meta_data: str | bytes | None = None,
+) -> Path:
+    """Build a cidata ISO9660 image with user-data and meta-data."""
+    output_path = Path(output_iso).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    ud_bytes = (
+        user_data.encode("utf-8")
+        if isinstance(user_data, str)
+        else (user_data if user_data is not None else DEFAULT_USER_DATA.encode("utf-8"))
+    )
+    md_bytes = (
+        meta_data.encode("utf-8")
+        if isinstance(meta_data, str)
+        else (meta_data if meta_data is not None else DEFAULT_META_DATA.encode("utf-8"))
+    )
+
+    # 1. Try pycdlib if available (pure Python, compliant Joliet + Rock Ridge)
+    try:
+        import pycdlib  # type: ignore
+
+        iso = pycdlib.PyCdlib()
+        iso.new(interchange_level=3, joliet=3, rock_ridge="1.09", vol_ident="cidata")
+        iso.add_fp(
+            io.BytesIO(md_bytes),
+            len(md_bytes),
+            "/META_DATA.;1",
+            rr_name="meta-data",
+            joliet_path="/meta-data",
+        )
+        iso.add_fp(
+            io.BytesIO(ud_bytes),
+            len(ud_bytes),
+            "/USER_DATA.;1",
+            rr_name="user-data",
+            joliet_path="/user-data",
+        )
+        iso.write(str(output_path))
+        iso.close()
+        return output_path
+    except ImportError:
+        pass
+    except Exception as exc:
+        print(f"pycdlib failed: {exc}, falling back to CLI tools...", file=sys.stderr)
+
+    # 2. Fallback to host CLI tools if pycdlib is not present
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="malvim_cidata_") as tmpdir:
+        tmp_p = Path(tmpdir)
+        (tmp_p / "user-data").write_bytes(ud_bytes)
+        (tmp_p / "meta-data").write_bytes(md_bytes)
+
+        for cmd in ("genisoimage", "mkisofs", "xorrisofs"):
+            try:
+                res = subprocess.run(
+                    [
+                        cmd,
+                        "-output",
+                        str(output_path),
+                        "-volid",
+                        "cidata",
+                        "-joliet",
+                        "-rock",
+                        str(tmp_p / "user-data"),
+                        str(tmp_p / "meta-data"),
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+                if res.returncode == 0 and output_path.exists():
+                    return output_path
+            except FileNotFoundError:
+                continue
+
+    raise RuntimeError(
+        "Failed to generate cidata ISO: pycdlib and iso utilities (genisoimage, mkisofs) are missing."
+    )
+
+
+def main():
+    if len(sys.argv) < 2:
+        output = Path("guest/images/cidata_ubuntu.iso")
+    else:
+        output = Path(sys.argv[1])
+
+    user_data = None
+    meta_data = None
+    if len(sys.argv) >= 3 and Path(sys.argv[2]).exists():
+        user_data = Path(sys.argv[2]).read_bytes()
+    if len(sys.argv) >= 4 and Path(sys.argv[3]).exists():
+        meta_data = Path(sys.argv[3]).read_bytes()
+
+    path = build_cidata_iso(output, user_data=user_data, meta_data=meta_data)
+    print(f"[✓] Successfully built cidata ISO at {path}")
+
+
+if __name__ == "__main__":
+    main()

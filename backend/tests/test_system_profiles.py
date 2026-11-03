@@ -67,3 +67,31 @@ def test_build_ubuntu_script_executable_and_dry_run():
     assert res_dry.returncode == 0
     assert "Dry-run complete" in res_dry.stdout
     assert "base_ubuntu.qcow2" in res_dry.stdout
+
+
+def test_cidata_iso_generation_and_cloud_init_content(tmp_path: Path):
+    """Verify guest/make_cidata_iso.py generates compliant ISO with tty1 autologin and agent service."""
+    import sys
+    guest_dir = str(Path(__file__).resolve().parent.parent.parent / "guest")
+    if guest_dir not in sys.path:
+        sys.path.insert(0, guest_dir)
+
+    from make_cidata_iso import build_cidata_iso, DEFAULT_USER_DATA, DEFAULT_META_DATA
+
+    # Verify cloud-init user-data contents
+    assert "/etc/systemd/system/getty@tty1.service.d/autologin.conf" in DEFAULT_USER_DATA
+    assert "--autologin root" in DEFAULT_USER_DATA
+    assert "malvim-agent.service" in DEFAULT_USER_DATA
+    assert "systemctl enable --now malvim-agent.service" in DEFAULT_USER_DATA
+    assert "/usr/local/bin/agent_launcher.sh" in DEFAULT_USER_DATA
+
+    # Build ISO into tmp_path
+    iso_out = tmp_path / "test_cidata.iso"
+    res_path = build_cidata_iso(iso_out)
+    assert res_path.exists()
+    assert res_path.stat().st_size > 0
+
+    # Verify ISO has CD001 identifier
+    content = iso_out.read_bytes()
+    assert b"CD001" in content
+    assert b"cidata" in content.lower()
