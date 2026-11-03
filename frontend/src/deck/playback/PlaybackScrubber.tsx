@@ -21,6 +21,7 @@ export interface KeyframeEntry {
   label?: string;
   data_uri?: string;
   data_url?: string;
+  ocr_text?: string;
 }
 
 export interface PlaybackScrubberProps {
@@ -32,6 +33,7 @@ export interface PlaybackScrubberProps {
   events: AnalysisEvent[];
   networkSinks: NetworkSinkEntry[];
   keyframes?: KeyframeEntry[];
+  searchQuery?: string;
 }
 
 const SPEED_OPTIONS = [0.5, 1.0, 2.0, 4.0];
@@ -54,6 +56,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   events,
   networkSinks,
   keyframes = [],
+  searchQuery = '',
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1.0);
@@ -62,6 +65,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
     category: string;
     time: number;
     xPct: number;
+    isOcrMatch?: boolean;
   } | null>(null);
 
   const animFrameRef = useRef<number | null>(null);
@@ -169,6 +173,9 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
       pct: number;
       category: 'process' | 'network' | 'registry' | 'keyframe' | 'other';
       label: string;
+      isOcrMatch?: boolean;
+      ocrText?: string;
+      matchedSnippet?: string;
     }> = [];
 
     // Sample events
@@ -197,23 +204,41 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
       });
     }
 
+    const cleanQuery = searchQuery ? searchQuery.trim().toLowerCase() : '';
+
     // Keyframes
     for (let i = 0; i < keyframes.length; i++) {
       const kf = keyframes[i];
       const t = kf.relative_sec;
       if (t < 0 || t > duration) continue;
       const pct = (t / duration) * 100;
+      const ocr = kf.ocr_text || '';
+      const isOcrMatch = Boolean(cleanQuery && ocr.toLowerCase().includes(cleanQuery));
+
+      let matchedSnippet = '';
+      if (isOcrMatch && cleanQuery) {
+        const pos = ocr.toLowerCase().indexOf(cleanQuery);
+        const start = Math.max(0, pos - 20);
+        const end = Math.min(ocr.length, pos + cleanQuery.length + 20);
+        matchedSnippet = ocr.slice(start, end).replace(/\n/g, ' ').trim();
+      }
+
       ticks.push({
         id: `kf_${i}_${t}`,
         time: t,
         pct,
         category: 'keyframe',
-        label: `Snapshot: ${kf.label || `T+${t.toFixed(1)}s`}`,
+        label: isOcrMatch
+          ? `📸 Keyframe T+${t.toFixed(1)}s: Matched text: "...${matchedSnippet}..."`
+          : `Snapshot: ${kf.label || `T+${t.toFixed(1)}s`}`,
+        isOcrMatch,
+        ocrText: ocr,
+        matchedSnippet,
       });
     }
 
     return ticks;
-  }, [events, keyframes, duration]);
+  }, [events, keyframes, duration, searchQuery]);
 
   // Count sliced events at current time
   const slicedEventsCount = useMemo(() => {
@@ -238,12 +263,18 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
         {/* Hover Popover Tooltip */}
         {hoveredEvent && (
           <div
-            className="absolute -top-7 -translate-x-1/2 z-30 pointer-events-none px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-200 shadow-xl whitespace-nowrap flex items-center gap-1.5"
+            className={`absolute -top-7 -translate-x-1/2 z-30 pointer-events-none px-2 py-0.5 rounded border text-[10px] shadow-xl whitespace-nowrap flex items-center gap-1.5 ${
+              hoveredEvent.isOcrMatch
+                ? 'bg-amber-950/95 border-amber-400 text-amber-200 ring-1 ring-amber-500/50 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                : 'bg-slate-900 border-slate-700 text-slate-200'
+            }`}
             style={{ left: `${hoveredEvent.xPct}%` }}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                hoveredEvent.category === 'process'
+                hoveredEvent.isOcrMatch
+                  ? 'bg-amber-400 animate-pulse'
+                  : hoveredEvent.category === 'process'
                   ? 'bg-rose-500'
                   : hoveredEvent.category === 'network'
                   ? 'bg-cyan-400'
@@ -254,8 +285,14 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
                   : 'bg-slate-400'
               }`}
             />
-            <span className="text-cyan-300 font-bold">T+{hoveredEvent.time.toFixed(1)}s:</span>
-            <span>{hoveredEvent.text}</span>
+            {hoveredEvent.isOcrMatch ? (
+              <span className="font-mono font-medium">{hoveredEvent.text}</span>
+            ) : (
+              <>
+                <span className="text-cyan-300 font-bold">T+{hoveredEvent.time.toFixed(1)}s:</span>
+                <span>{hoveredEvent.text}</span>
+              </>
+            )}
           </div>
         )}
 
@@ -276,7 +313,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
 
           {/* Event Tick Overlay */}
           <div className="absolute inset-0 pointer-events-none">
-            {timelineTicks.map((tick) => (
+            {timelineTicks.map((tick: any) => (
               <div
                 key={tick.id}
                 className={`absolute top-0 bottom-0 w-1 -translate-x-1/2 flex items-center justify-center opacity-85 hover:opacity-100 transition-opacity`}
@@ -287,12 +324,31 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
                     category: tick.category,
                     time: tick.time,
                     xPct: tick.pct,
+                    isOcrMatch: tick.isOcrMatch,
                   })
                 }
                 onMouseLeave={() => setHoveredEvent(null)}
               >
                 {tick.category === 'keyframe' ? (
-                  <div className="h-2 w-2 rounded-full bg-purple-400 ring-2 ring-purple-900/60 shadow-[0_0_8px_rgba(192,132,252,0.8)]" />
+                  tick.isOcrMatch ? (
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSeek(tick.time);
+                      }}
+                      className="h-3 w-3 rounded-full bg-amber-400 ring-2 ring-amber-300 shadow-[0_0_12px_rgba(251,191,36,1)] scale-125 animate-pulse cursor-pointer pointer-events-auto"
+                      title={tick.label}
+                    />
+                  ) : (
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSeek(tick.time);
+                      }}
+                      className="h-2 w-2 rounded-full bg-purple-400 ring-2 ring-purple-900/60 shadow-[0_0_8px_rgba(192,132,252,0.8)] cursor-pointer pointer-events-auto"
+                      title={tick.label}
+                    />
+                  )
                 ) : (
                   <div
                     className={`h-2.5 w-1 rounded-full ${

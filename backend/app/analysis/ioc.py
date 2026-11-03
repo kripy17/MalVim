@@ -335,6 +335,21 @@ def extract_iocs_from_session(session: Any) -> IocBundle:
                 threat=getattr(static_res, "initial_risk", "suspicious"),
             ))
 
+        # Extracted C2 servers from RAT / Beacon Configs
+        if getattr(static_res, "extracted_configs", None):
+            for cfg in static_res.extracted_configs:
+                c2_list = cfg.get("c2_servers", [])
+                if not c2_list and cfg.get("c2_server"):
+                    c2_list = [cfg.get("c2_server")]
+                for c2 in c2_list:
+                    c2_clean = c2.split(":")[0].strip()
+                    if c2_clean:
+                        is_ip = c2_clean.replace(".", "").isdigit()
+                        ioc_t = "ipv4" if is_ip else "domain"
+                        if (ioc_t, c2_clean) not in seen_net:
+                            seen_net.add((ioc_t, c2_clean))
+                            bundle.network.append(NetworkIoc(type=ioc_t, value=c2_clean, protocol="TCP", first_seen=0.0))
+
     # 4. In-Flight Dropped Artifacts
     dropped_dict = getattr(session, "dropped_artifacts", {})
     for art in dropped_dict.values():

@@ -179,6 +179,23 @@ export interface EvasionScorecard {
   cloaking_features: EvasionCloakingFeature[];
 }
 
+export interface ScoreBreakdownItem {
+  rule: string;
+  technique_id: string;
+  points: number;
+  reason: string;
+  category: string;
+}
+
+export interface BlindSpotItem {
+  type: string;
+  title: string;
+  description: string;
+  impact?: string;
+  mitre_id?: string;
+  remediation?: string;
+}
+
 export interface VerdictSummary {
   verdict: 'CLEAN' | 'SUSPICIOUS' | 'MALICIOUS';
   confidence: number;
@@ -194,6 +211,8 @@ export interface VerdictSummary {
   };
   capa?: CapaAnalysisResult;
   evasionScorecard?: EvasionScorecard;
+  score_breakdown?: ScoreBreakdownItem[];
+  blind_spots?: BlindSpotItem[];
 }
 
 export interface NetworkIoc {

@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from .blind_spots import BlindSpotDetector
 from .static_pipeline import StaticAnalysisResult
 
 logger = logging.getLogger("malvim.analysis.verdict")
@@ -100,6 +101,8 @@ class VerdictSummary:
     extractedConfigs: dict[str, Any] | None = None
     capa: dict[str, Any] | None = None
     evasionScorecard: dict[str, Any] | None = None
+    score_breakdown: list[dict[str, Any]] = field(default_factory=list)
+    blind_spots: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,9 +113,12 @@ def calculate_verdict(
     network_sinks: list[NetworkSinkEntry] | None = None,
     static_result: StaticAnalysisResult | None = None,
     phishing_result: Any | None = None,
+    session_duration_sec: float | None = None,
+    is_fast_forwarded: bool = False,
 ) -> VerdictSummary:
     """Evaluate static and dynamic behaviors to compute score and verdict."""
     score = 0
+    score_candidates: list[dict[str, Any]] = []
     detected_signatures: set[str] = set()
     technique_counts: dict[str, int] = {}
     extracted_configs: dict[str, Any] | None = None
@@ -127,12 +133,16 @@ def calculate_verdict(
             rule_name = rule_info.get("rule", "UnknownRule")
             detected_signatures.add(rule_name)
             sev = rule_info.get("severity", "medium").lower()
-            if sev in ("high", "critical"):
-                score += 30
-            elif sev == "medium":
-                score += 15
-
+            pts = 30 if sev in ("high", "critical") else 15
+            score += pts
             tech = rule_info.get("mitre_technique")
+            score_candidates.append({
+                "rule": f"YARA: {rule_name}",
+                "technique_id": tech or "N/A",
+                "points": pts,
+                "reason": f"Matched static rule '{rule_name}' with {sev} severity",
+                "category": "static",
+            })
             if tech:
                 technique_counts[tech] = technique_counts.get(tech, 0) + 1
                 static_techniques.add(tech)
@@ -142,6 +152,13 @@ def calculate_verdict(
             family = cfg.get("family", "UnknownRAT")
             detected_signatures.add(f"Extracted Config: {family}")
             score += 50
+            score_candidates.append({
+                "rule": f"Config Extraction: {family}",
+                "technique_id": "T1105",
+                "points": 50,
+                "reason": f"Extracted plaintext/decoded C2 config for {family}",
+                "category": "rat_config",
+            })
             # Extract formatted config block
             extracted_configs = {
                 "family": family,
@@ -184,18 +201,53 @@ def calculate_verdict(
 
             if has_injection and has_c2_or_ransom:
                 score += 35
+                score_candidates.append({
+                    "rule": "Capa: Process Injection & C2/Ransom",
+                    "technique_id": "T1055",
+                    "points": 35,
+                    "reason": "Static capabilities indicate process injection combined with C2 or ransomware routines",
+                    "category": "capa",
+                })
             elif has_injection or has_c2_or_ransom:
                 score += 20
+                score_candidates.append({
+                    "rule": "Capa: High-Risk Capability",
+                    "technique_id": "T1055" if has_injection else "T1071",
+                    "points": 20,
+                    "reason": "Static capabilities indicate process injection or C2 routine",
+                    "category": "capa",
+                })
             if has_anti_analysis:
                 score += 15
+                score_candidates.append({
+                    "rule": "Capa: Anti-Analysis",
+                    "technique_id": "T1497",
+                    "points": 15,
+                    "reason": "Static capabilities indicate sandbox or virtualization evasion checks",
+                    "category": "capa",
+                })
 
     # 2. Process dynamic runtime events
     for ev in events:
         sev = ev.severity.lower()
         if sev == "malicious":
             score += 20
+            score_candidates.append({
+                "rule": f"Process Behavior: {ev.action}",
+                "technique_id": next((t for t in ev.tags if t.startswith("T1")), "T1059"),
+                "points": 20,
+                "reason": f"Observed malicious {ev.category} action '{ev.action}' by PID {getattr(ev.actor, 'pid', '?')}",
+                "category": "execution",
+            })
         elif sev == "suspicious":
             score += 10
+            score_candidates.append({
+                "rule": f"Suspicious Activity: {ev.action}",
+                "technique_id": next((t for t in ev.tags if t.startswith("T1")), "T1059"),
+                "points": 10,
+                "reason": f"Observed suspicious {ev.category} action '{ev.action}'",
+                "category": "execution",
+            })
 
         # Check tags for ATT&CK techniques
         for tag in ev.tags:
@@ -212,10 +264,24 @@ def calculate_verdict(
             if sink.status == "sinked":
                 if sink.type in ("https", "raw_tcp"):
                     score += 10
+                    score_candidates.append({
+                        "rule": "C2 Network Sink",
+                        "technique_id": "T1071.001",
+                        "points": 10,
+                        "reason": f"Intercepted outbound {sink.type} connection to {sink.target or sink.request}",
+                        "category": "command_and_control",
+                    })
                     technique_counts["T1071.001"] = technique_counts.get("T1071.001", 0) + 1
                     dynamic_techniques.add("T1071.001")
                 elif sink.type == "dns" and "duckdns" in sink.request:
                     score += 15
+                    score_candidates.append({
+                        "rule": "Dynamic DNS Resolution",
+                        "technique_id": "T1071.004",
+                        "points": 15,
+                        "reason": f"Intercepted dynamic DNS sink for {sink.request}",
+                        "category": "command_and_control",
+                    })
                     technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
                     dynamic_techniques.add("T1071.004")
 
@@ -234,12 +300,15 @@ def calculate_verdict(
                 a_tech = alert.get("mitre_technique", "")
 
                 detected_signatures.add(f"IDS: {a_name}")
-                if a_sev in ("critical", "high"):
-                    score += 25
-                elif a_sev == "medium":
-                    score += 10
-                else:
-                    score += 5
+                pts = 25 if a_sev in ("critical", "high") else (10 if a_sev == "medium" else 5)
+                score += pts
+                score_candidates.append({
+                    "rule": f"IDS: {a_name}",
+                    "technique_id": a_tech or "T1071",
+                    "points": pts,
+                    "reason": f"Suricata IDS alert: {a_name} ({a_sev} severity)",
+                    "category": "network",
+                })
 
                 if a_tech:
                     technique_counts[a_tech] = technique_counts.get(a_tech, 0) + 1
@@ -248,6 +317,17 @@ def calculate_verdict(
     # 4. Apply technique weights
     for tech_id in technique_counts:
         # Base technique or subtechnique lookup
+        lookup_id = tech_id.split(".")[0] if tech_id not in MITRE_TACTIC_MAP else tech_id
+        if lookup_id in MITRE_TACTIC_MAP:
+            name, tactic, weight = MITRE_TACTIC_MAP[lookup_id]
+            score += weight
+            score_candidates.append({
+                "rule": f"MITRE {tech_id}: {name}",
+                "technique_id": tech_id,
+                "points": weight,
+                "reason": f"Attributed technique {tech_id} ({tactic}) based on behavior",
+                "category": tactic.lower().replace(" ", "_"),
+            })
         lookup_id = tech_id.split(".")[0] if tech_id not in MITRE_TACTIC_MAP else tech_id
         if lookup_id in MITRE_TACTIC_MAP:
             _, _, weight = MITRE_TACTIC_MAP[lookup_id]
@@ -276,10 +356,24 @@ def calculate_verdict(
             if isinstance(phishing_result, dict):
                 p_score = phishing_result.get("score", 75)
             score = max(score, p_score)
+            score_candidates.append({
+                "rule": "Web Threat / Phishing",
+                "technique_id": "T1566.002",
+                "points": p_score,
+                "reason": f"Web threat detected: {', '.join(p_tags) if p_tags else 'Phishing indicators'}",
+                "category": "initial_access",
+            })
 
     # Force minimum score of 75 if RAT config was successfully extracted
     if extracted_configs:
         score = max(score, 75)
+        score_candidates.insert(0, {
+            "rule": f"Extracted RAT Config: {extracted_configs.get('family', 'RAT')}",
+            "technique_id": "T1105",
+            "points": 75,
+            "reason": f"Extracted plaintext/decoded C2 config for {extracted_configs.get('family')}",
+            "category": "rat_config",
+        })
 
     # Honeytoken and Canary tripwires
     has_honeytoken_trip = any(
@@ -290,6 +384,13 @@ def calculate_verdict(
         technique_counts["T1555"] = technique_counts.get("T1555", 0) + 1
         technique_counts["T1048"] = technique_counts.get("T1048", 0) + 1
         score = 100
+        score_candidates.insert(0, {
+            "rule": "Conclusive Infostealer Exfiltration",
+            "technique_id": "T1555",
+            "points": 100,
+            "reason": "Trap credential / honeytoken exfiltration detected",
+            "category": "credential_access",
+        })
 
     has_ransomware_trip = any(
         e.action == "ransomware_canary_tripped" or "data_encrypted" in e.tags for e in events
@@ -299,6 +400,13 @@ def calculate_verdict(
         technique_counts["T1486"] = technique_counts.get("T1486", 0) + 1
         technique_counts["T1490"] = technique_counts.get("T1490", 0) + 1
         score = max(score, 95)
+        score_candidates.insert(0, {
+            "rule": "Ransomware Canary Tampered",
+            "technique_id": "T1486",
+            "points": 95,
+            "reason": "Decoy document modified with high entropy (>=7.5)",
+            "category": "impact",
+        })
 
     # Anti-Analysis & Evasion Diagnostics Scorecard (Phase 9)
     detected_probes: list[dict[str, Any]] = []
@@ -309,6 +417,13 @@ def calculate_verdict(
         technique_counts["T1497.003"] = technique_counts.get("T1497.003", 0) + 1
         technique_counts["T1497"] = technique_counts.get("T1497", 0) + 1
         score = max(score, 45)
+        score_candidates.append({
+            "rule": "Sleep-Bomb Timing Evasion",
+            "technique_id": "T1497.003",
+            "points": 45,
+            "reason": "Process delayed execution (>30s) to outlast sandbox timeouts",
+            "category": "defense_evasion",
+        })
         detected_probes.append({
             "probe_type": "sleep_bomb",
             "description": "Process delayed execution (>30s) to outlast sandbox timeouts",
@@ -327,6 +442,13 @@ def calculate_verdict(
         technique_counts["T1497.001"] = technique_counts.get("T1497.001", 0) + 1
         technique_counts["T1497"] = technique_counts.get("T1497", 0) + 1
         score = max(score, 40)
+        score_candidates.append({
+            "rule": "Virtualization Registry Discovery",
+            "technique_id": "T1497.001",
+            "points": 40,
+            "reason": "Querying system hardware & hypervisor BIOS registry keys",
+            "category": "defense_evasion",
+        })
         detected_probes.append({
             "probe_type": "registry_vm_keys",
             "description": "Querying system hardware & hypervisor BIOS registry keys",
@@ -344,6 +466,13 @@ def calculate_verdict(
         detected_signatures.add("Debugger Presence Discovery (T1622)")
         technique_counts["T1622"] = technique_counts.get("T1622", 0) + 1
         score = max(score, 45)
+        score_candidates.append({
+            "rule": "Debugger Presence Discovery",
+            "technique_id": "T1622",
+            "points": 45,
+            "reason": "Inspecting process environment for active debugging flags",
+            "category": "defense_evasion",
+        })
         detected_probes.append({
             "probe_type": "debugger_probes",
             "description": "Inspecting process environment for active debugging flags",
@@ -361,6 +490,13 @@ def calculate_verdict(
         technique_counts["T1497.001"] = technique_counts.get("T1497.001", 0) + 1
         technique_counts["T1497"] = technique_counts.get("T1497", 0) + 1
         score = max(score, 35)
+        score_candidates.append({
+            "rule": "Sandbox Environment Heuristics Probe",
+            "technique_id": "T1497.001",
+            "points": 35,
+            "reason": "Checking display resolution, core count, or boot uptime",
+            "category": "defense_evasion",
+        })
         detected_probes.append({
             "probe_type": "environment_checks",
             "description": "Checking display resolution, core count, or boot uptime",
@@ -386,6 +522,45 @@ def calculate_verdict(
     }
 
     score = max(0, min(100, score))
+
+    # Construct itemized score breakdown ensuring sum(points) == score
+    remaining_points = score
+    score_breakdown: list[dict[str, Any]] = []
+    seen_rules: set[tuple[str, str]] = set()
+
+    for c in score_candidates:
+        if remaining_points <= 0:
+            break
+        rule_key = (c["rule"], str(c.get("technique_id")))
+        if rule_key in seen_rules:
+            continue
+        seen_rules.add(rule_key)
+        pts = min(c["points"], remaining_points)
+        if pts > 0:
+            item = dict(c)
+            item["points"] = pts
+            score_breakdown.append(item)
+            remaining_points -= pts
+
+    if remaining_points > 0:
+        if score_breakdown:
+            score_breakdown[0]["points"] += remaining_points
+        else:
+            score_breakdown.append({
+                "rule": "Behavioral Threat Signature",
+                "technique_id": "T1059",
+                "points": remaining_points,
+                "reason": "Anomalous execution activity observed",
+                "category": "execution",
+            })
+
+    # Detect blind spots
+    blind_spots = BlindSpotDetector.detect_blind_spots(
+        events=events,
+        network_sinks=network_sinks,
+        session_duration_sec=session_duration_sec,
+        is_fast_forwarded=is_fast_forwarded,
+    )
 
     # 5. Classify final verdict
     if score >= 60:
@@ -443,4 +618,6 @@ def calculate_verdict(
         extractedConfigs=extracted_configs,
         capa=capa_dict,
         evasionScorecard=evasion_scorecard,
+        score_breakdown=score_breakdown,
+        blind_spots=blind_spots,
     )

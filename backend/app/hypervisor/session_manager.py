@@ -142,6 +142,7 @@ class HypervisorSession:
         self.vm_uuid = str(uuid.uuid4())
         self.asset_tag = f"Asset-{random.randint(100000, 999999)}"
         self.smbios_serial = f"CN0G{random.randint(10000000, 99999999)}"
+        self._is_fast_forwarded: bool = False
 
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -568,6 +569,7 @@ class HypervisorSession:
 
     async def fast_forward(self, seconds: int = 60) -> bool:
         """Skip active sleep cycles and advance guest clock by N seconds."""
+        self._is_fast_forwarded = True
         if not self._virtio_reader:
             return False
         return await self._virtio_reader.send_command({"action": "fast_forward", "seconds": seconds})
@@ -704,6 +706,14 @@ class HypervisorSession:
             except Exception:
                 pass
 
+        ocr_text = ""
+        if png_path.exists():
+            try:
+                from ..analysis.ocr_engine import KeyframeOcrEngine
+                ocr_text = await KeyframeOcrEngine.ocr_image(png_path)
+            except Exception as ocr_err:
+                logger.debug("OCR error for keyframe %d: %s", frame_idx, ocr_err)
+
         entry = {
             "index": frame_idx,
             "timestamp": time.time(),
@@ -711,6 +721,7 @@ class HypervisorSession:
             "label": label,
             "path": str(png_path),
             "data_uri": data_uri,
+            "ocr_text": ocr_text,
         }
         self.keyframes.append(entry)
         logger.info("Captured keyframe [%s] for session %s (T+%ss)", label, self.session_id, t_sec)
@@ -775,12 +786,16 @@ class HypervisorSession:
 
     def get_verdict(self) -> VerdictSummary:
         """Compute live ATT&CK score and authoritative forensic verdict."""
-        return calculate_verdict(
+        verdict = calculate_verdict(
             events=self.events_history,
             network_sinks=self.network_sinks,
             static_result=self.static_result,
             phishing_result=self.phishing_result,
+            session_duration_sec=float(self.status.duration_sec),
+            is_fast_forwarded=self._is_fast_forwarded,
         )
+        self.status.blind_spots = verdict.blind_spots
+        return verdict
 
     def get_process_tree(self) -> list[ProcessNodeData]:
         """Assemble hierarchical process causality DAG."""
@@ -792,6 +807,20 @@ class HypervisorSession:
     def get_iocs(self) -> IocBundle:
         """Aggregate and return real-time session IOC bundle."""
         return extract_iocs_from_session(self)
+
+    @property
+    def static_report(self) -> dict[str, Any]:
+        """Convenience property exposing static analysis findings and extracted configs."""
+        configs: dict[str, Any] = {}
+        if self.static_result and self.static_result.extracted_configs:
+            for cfg in self.static_result.extracted_configs:
+                fam = cfg.get("family", "unknown").lower()
+                configs[fam] = cfg
+        return {
+            "hashes": self.static_result.hashes if self.static_result else {},
+            "extracted_configs": configs,
+            "matched_rules": self.static_result.matched_rules if self.static_result else [],
+        }
 
     def generate_report(self) -> tuple[dict[str, Any], str]:
         """Generate full JSON and self-contained HTML forensic reports."""

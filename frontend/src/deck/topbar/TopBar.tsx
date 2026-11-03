@@ -20,11 +20,13 @@ import {
   AlertOctagon,
   Binary,
 } from 'lucide-react';
-import { SessionInfo } from '../../types/telemetry';
+import { SessionInfo, VerdictSummary } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
+import { ScoreProvenancePopover } from './ScoreProvenancePopover';
 
 interface TopBarProps {
   session: SessionInfo;
+  verdict?: VerdictSummary;
   onExtendTime: () => void;
   onTerminate: () => void;
   onPanic?: () => void;
@@ -58,6 +60,7 @@ const THEME_OPTIONS = [
 
 export const TopBar: React.FC<TopBarProps> = ({
   session,
+  verdict,
   onExtendTime,
   onTerminate,
   onPanic,
@@ -77,6 +80,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenCyberChef,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [showScorePopover, setShowScorePopover] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
   const [localShowDetonateModal, setLocalShowDetonateModal] = useState(false);
   const [isFastForwarding, setIsFastForwarding] = useState(false);
@@ -245,6 +249,25 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
             <span className="hidden sm:inline">Standby</span>
           </div>
+        )}
+
+        {/* Clickable Threat Verdict & Score Badge */}
+        {verdict && (
+          <button
+            onClick={() => setShowScorePopover(true)}
+            className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-bold transition-all cursor-pointer shadow-sm ${
+              verdict.verdict === 'MALICIOUS'
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25 hover:border-rose-500/60'
+                : verdict.verdict === 'SUSPICIOUS'
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 hover:border-amber-500/60'
+                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 hover:border-emerald-500/60'
+            }`}
+            title="Click to view full mathematical score provenance and itemized triggers"
+          >
+            <ShieldAlert className="h-3 w-3 shrink-0" />
+            <span>{verdict.verdict}</span>
+            <span className="opacity-90">{verdict.score}/100</span>
+          </button>
         )}
 
         {/* Digital Countdown Clock */}
@@ -448,6 +471,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           }
         }}
       />
+
+      {/* Itemized Threat Score Provenance Popover */}
+      {verdict && (
+        <ScoreProvenancePopover
+          verdict={verdict}
+          isOpen={showScorePopover}
+          onClose={() => setShowScorePopover(false)}
+        />
+      )}
     </header>
   );
 };

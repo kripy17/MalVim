@@ -231,6 +231,7 @@ export const AnalystCockpit: React.FC = () => {
       {/* Top Navigation Chrome */}
       <TopBar
         session={session}
+        verdict={verdict}
         onExtendTime={extendTime}
         onTerminate={terminateSession}
         onPanic={panicSession}
@@ -357,6 +358,7 @@ export const AnalystCockpit: React.FC = () => {
         events={rawEvents}
         networkSinks={rawNetworkSinks}
         keyframes={keyframes}
+        searchQuery={searchQuery}
       />
 
       {/* Floating Status Notification Toast */}

@@ -88,3 +88,4 @@ class SessionStatus:
     overlay_creation_time_ms: float = 0.0
     error_message: str | None = None
     os_profile: OSProfile = OSProfile.LINUX_ALPINE
+    blind_spots: list[dict[str, str]] = field(default_factory=list)

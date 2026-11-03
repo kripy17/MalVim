@@ -24,6 +24,8 @@ const CLEAN_BASELINE_VERDICT: VerdictSummary = {
   detectedSignatures: [],
   mitreTechniques: [],
   extractedConfigs: undefined,
+  score_breakdown: [],
+  blind_spots: [],
 };
 
 const STANDBY_SESSION: SessionInfo = {
@@ -107,6 +109,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
                     detectedSignatures: v.detectedSignatures || [],
                     mitreTechniques: v.mitreTechniques || [],
                     extractedConfigs: v.extractedConfigs,
+                    score_breakdown: v.score_breakdown || [],
+                    blind_spots: v.blind_spots || [],
+                    capa: v.capa,
+                    evasionScorecard: v.evasionScorecard,
                   });
                 }
               })
@@ -210,6 +216,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
               detectedSignatures: v.detectedSignatures || [],
               mitreTechniques: v.mitreTechniques || [],
               extractedConfigs: v.extractedConfigs,
+              score_breakdown: v.score_breakdown || [],
+              blind_spots: v.blind_spots || [],
+              capa: v.capa,
+              evasionScorecard: v.evasionScorecard,
             });
           }
         })
@@ -321,6 +331,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
           detectedSignatures: bundle.verdict.detectedSignatures || vaultEntry.detected_signatures || [],
           mitreTechniques: bundle.verdict.mitreTechniques || vaultEntry.mitre_techniques || [],
           extractedConfigs: bundle.verdict.extractedConfigs,
+          score_breakdown: bundle.verdict.score_breakdown || [],
+          blind_spots: bundle.verdict.blind_spots || [],
+          capa: bundle.verdict.capa,
+          evasionScorecard: bundle.verdict.evasionScorecard,
         });
       }
 
@@ -394,6 +408,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
               detectedSignatures: v.detectedSignatures || [],
               mitreTechniques: v.mitreTechniques || [],
               extractedConfigs: v.extractedConfigs,
+              score_breakdown: v.score_breakdown || [],
+              blind_spots: v.blind_spots || [],
+              capa: v.capa,
+              evasionScorecard: v.evasionScorecard,
             });
           }
         })
@@ -428,6 +446,10 @@ export function useTelemetryFeed(initialSessionId?: string) {
               detectedSignatures: v.detectedSignatures || [],
               mitreTechniques: v.mitreTechniques || [],
               extractedConfigs: v.extractedConfigs,
+              score_breakdown: v.score_breakdown || [],
+              blind_spots: v.blind_spots || [],
+              capa: v.capa,
+              evasionScorecard: v.evasionScorecard,
             });
           }
         })

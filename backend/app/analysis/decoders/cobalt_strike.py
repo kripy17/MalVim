@@ -94,5 +94,7 @@ class CobaltStrikeDecoder(FamilyConfigDecoder):
                     result[name] = struct.unpack(">H", val_bytes[:2])[0]
                 elif kind == "int" and len(val_bytes) >= 4:
                     result[name] = struct.unpack(">I", val_bytes[:4])[0]
+                elif kind == "bytes":
+                    result[name] = val_bytes.hex()
 
         return result

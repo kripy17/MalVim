@@ -779,6 +779,25 @@ async def get_session_keyframes(session_id: str) -> dict[str, Any]:
     }
 
 
+@router.get("/{session_id}/keyframes/search")
+async def search_session_keyframes(session_id: str, q: str = "") -> dict[str, Any]:
+    """Search visual keyframes via OCR text index and labels."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..analysis.ocr_engine import KeyframeOcrEngine
+    matches = KeyframeOcrEngine.search_keyframes(session.keyframes, query=q)
+    return {
+        "session_id": session_id,
+        "query": q,
+        "count": len(matches),
+        "total_matches": len(matches),
+        "matches": matches,
+    }
+
+
 @router.get("/{session_id}/playback")
 async def get_session_playback_slice(session_id: str, t: float = 0.0) -> dict[str, Any]:
     """Retrieve time-travel sliced forensic events, network sinks, and nearest keyframe for timestamp t."""
