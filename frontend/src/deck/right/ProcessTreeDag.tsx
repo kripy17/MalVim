@@ -478,7 +478,6 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
           <div
             onClick={() => onSelectPid(null)}
             className="absolute inset-0 bg-black/40 backdrop-blur-[2px] z-20 transition-opacity cursor-pointer"
-            title="Click to dismiss inspector (Esc)"
           />
 
           {/* Full-Height Slide-Over Inspector Drawer (420px width) */}

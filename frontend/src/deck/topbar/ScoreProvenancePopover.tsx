@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -43,15 +44,15 @@ export const ScoreProvenancePopover: React.FC<ScoreProvenancePopoverProps> = ({
   const calculatedSum = breakdown.reduce((acc, item) => acc + item.points, 0);
   const isMathValid = calculatedSum === verdict.score;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-palette-in">
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
       {/* Backdrop click to close */}
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* Popover Card */}
       <div
         ref={popoverRef}
-        className="relative z-10 w-full max-w-2xl max-h-[85vh] flex flex-col rounded-xl bg-[#0B0F17] border border-slate-800 shadow-2xl overflow-hidden font-mono"
+        className="relative z-10 w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl bg-[#0B0F17] border border-slate-800 shadow-2xl overflow-hidden font-mono"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -204,6 +205,7 @@ export const ScoreProvenancePopover: React.FC<ScoreProvenancePopoverProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

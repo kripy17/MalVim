@@ -1,18 +1,14 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ShieldAlert,
   Clock,
-  PlusCircle,
   FastForward,
   Camera,
   PowerOff,
   RotateCcw,
-  Cpu,
-  WifiOff,
   Palette,
-  Terminal,
   FileCode,
-  Radio,
   CheckCircle2,
   Upload,
   Globe,
@@ -124,51 +120,23 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isLowTime = session.timeRemainingSec <= 30;
   const isCriticalTime = session.timeRemainingSec <= 10;
 
-  const getOsBadge = (osProfile?: string) => {
+  const getOsShortLabel = (osProfile?: string) => {
     switch (osProfile) {
       case 'windows_10':
-        return (
-          <span
-            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold"
-            title="Target Guest: Windows 10 Pro x64"
-          >
-            <span>🪟</span> Win10 x64
-          </span>
-        );
+        return { icon: '🪟', label: 'Win10', title: 'Target Guest: Windows 10 Pro x64' };
       case 'windows_11':
-        return (
-          <span
-            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold"
-            title="Target Guest: Windows 11 Enterprise x64"
-          >
-            <span>🪟</span> Win11 x64
-          </span>
-        );
+        return { icon: '🪟', label: 'Win11', title: 'Target Guest: Windows 11 Enterprise x64' };
       case 'linux_ubuntu':
-        return (
-          <span
-            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-orange-500/15 text-orange-300 border border-orange-500/30 font-semibold"
-            title="Target Guest: Ubuntu 24.04 LTS"
-          >
-            <span>🐧</span> Ubuntu 24.04
-          </span>
-        );
+        return { icon: '🐧', label: 'Ubuntu', title: 'Target Guest: Ubuntu 24.04 LTS' };
       case 'linux_alpine':
       default:
-        return (
-          <span
-            className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-semibold"
-            title="Target Guest: Alpine Linux 3.19 Minimal"
-          >
-            <span>🐧</span> Alpine 3.19
-          </span>
-        );
+        return { icon: '🐧', label: 'Alpine', title: 'Target Guest: Alpine Linux 3.19 Minimal' };
     }
   };
 
   return (
     <header className="h-11 max-h-11 px-3 border-b border-slate-800 bg-[#080C14] flex items-center justify-between gap-2.5 z-30 select-none overflow-hidden">
-      {/* Brand & Session Identifiers */}
+      {/* 1. Left Cluster: Brand & Unified Target Capsule */}
       <div className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="h-6 w-6 rounded-md bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center">
@@ -186,83 +154,101 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <span className="w-px h-3.5 bg-slate-800 shrink-0 mx-0.5" />
 
-        {/* Monospace Session ID Chip */}
-        <span className="font-mono text-[10px] text-slate-300 px-2 py-0.5 rounded bg-slate-900 border border-slate-800 shrink-0 font-medium">
-          {session.id}
-        </span>
+        {/* Unified Target Capsule (Single cohesive pill replacing 3 loose chips) */}
+        {(() => {
+          const osInfo = getOsShortLabel(session.osProfile);
+          const isUrl =
+            session.sample.name.startsWith('http://') ||
+            session.sample.name.startsWith('https://') ||
+            session.sample.architecture === 'URL' ||
+            session.sample.architecture === 'Web URL';
+          const isStandby =
+            session.id === 'standby' ||
+            !session.sample.name ||
+            session.sample.name === 'Awaiting Detonation';
 
-        {/* OS Environment Badge */}
-        {getOsBadge(session.osProfile)}
+          return (
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900/90 border border-slate-800 text-xs font-mono shrink-0">
+              {/* Left: OS Icon + Short Label */}
+              <span className="flex items-center gap-1 font-semibold text-slate-300 shrink-0" title={osInfo.title}>
+                <span>{osInfo.icon}</span>
+                <span>{osInfo.label}</span>
+              </span>
 
-        {/* Target Sample Chip */}
-        {session.sample.name.startsWith('http://') ||
-        session.sample.name.startsWith('https://') ||
-        session.sample.architecture === 'URL' ||
-        session.sample.architecture === 'Web URL' ? (
-          <div
-            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-900 border border-cyan-500/30 text-[10px] font-mono shrink-0"
-            title={`Target URL: ${session.sample.name}`}
-          >
-            <Globe className="h-3 w-3 text-cyan-400 shrink-0" />
-            <span className="font-semibold text-cyan-300 truncate max-w-[140px]">
-              {session.sample.name}
-            </span>
-            <span className="text-[8px] px-1 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
-              URL
-            </span>
-          </div>
-        ) : (
-          <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono shrink-0">
-            <FileCode className="h-3 w-3 text-indigo-400 shrink-0" />
-            <span className="font-medium text-slate-200 truncate max-w-[130px]" title={session.sample.name}>
-              {session.sample.name}
-            </span>
-            <span className="text-[9px] text-slate-500">
-              ({(session.sample.sizeBytes / 1024).toFixed(1)}K)
-            </span>
-          </div>
-        )}
+              <span className="w-px h-3 bg-slate-800 shrink-0" />
+
+              {/* Center: Target Sample Name / URL */}
+              {isUrl ? (
+                <div className="flex items-center gap-1.5 min-w-0" title={`Target URL: ${session.sample.name}`}>
+                  <Globe className="h-3 w-3 text-cyan-400 shrink-0" />
+                  <span className="font-semibold text-cyan-300 truncate max-w-[160px]">
+                    {session.sample.name}
+                  </span>
+                </div>
+              ) : isStandby ? (
+                <span className="text-slate-500 italic">Awaiting Sample</span>
+              ) : (
+                <div className="flex items-center gap-1.5 min-w-0" title={session.sample.name}>
+                  <FileCode className="h-3 w-3 text-indigo-400 shrink-0" />
+                  <span className="font-medium text-slate-200 truncate max-w-[140px]">
+                    {session.sample.name}
+                  </span>
+                </div>
+              )}
+
+              <span className="w-px h-3 bg-slate-800 shrink-0" />
+
+              {/* Right: Dimmed Short Session ID */}
+              <span
+                className="text-slate-500 hover:text-slate-400 text-[10px] cursor-help transition-colors shrink-0"
+                title={`Session ID: ${session.id}`}
+              >
+                #{session.id.slice(0, 7)}
+              </span>
+            </div>
+          );
+        })()}
       </div>
 
-      {/* Middle: Live Hypervisor Status & Precision Countdown Timer */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* Status Badge */}
+      {/* 2. Center Cluster: Unified Forensic HUD Capsule */}
+      <div className="flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5 shadow-sm divide-x divide-slate-800/80 font-mono text-xs shrink-0">
+        {/* Segment A (Hypervisor Status) */}
         {session.status === 'interacting' || session.status === 'running' ? (
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[9px] font-semibold">
+          <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-emerald-400 font-semibold text-[10px]">
             <span className="relative flex h-1.5 w-1.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
             </span>
-            <span className="hidden sm:inline">VirtIO Active</span>
+            <span>VirtIO</span>
           </div>
         ) : session.status === 'completed' ? (
-          <div
+          <button
             onClick={onOpenFinishModal}
-            className="cursor-pointer flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[9px] font-semibold hover:bg-indigo-500/20 transition-colors"
+            className="flex items-center gap-1 px-2.5 py-0.5 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 font-semibold text-[10px] transition-colors cursor-pointer"
             title="Click to view full forensic verdict and report"
           >
-            <CheckCircle2 className="h-3 w-3 text-indigo-400" />
-            <span className="hidden sm:inline">Archived</span>
-          </div>
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Archived</span>
+          </button>
         ) : (
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono text-[9px] font-medium">
+          <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-amber-400/80 text-[10px]">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
-            <span className="hidden sm:inline">Standby</span>
+            <span>Standby</span>
           </div>
         )}
 
-        {/* Clickable Threat Verdict & Score Badge */}
+        {/* Segment B (Threat Score Trigger) */}
         {verdict && (
           <button
             onClick={() => setShowScorePopover(true)}
-            className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-bold transition-all cursor-pointer shadow-sm ${
+            className={`px-2.5 py-0.5 font-bold text-[10px] flex items-center gap-1 transition-colors cursor-pointer ${
               verdict.verdict === 'MALICIOUS'
-                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25 hover:border-rose-500/60'
+                ? 'text-rose-300 bg-rose-500/10 hover:bg-rose-500/20'
                 : verdict.verdict === 'SUSPICIOUS'
-                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 hover:border-amber-500/60'
-                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 hover:border-emerald-500/60'
+                ? 'text-amber-300 bg-amber-500/10 hover:bg-amber-500/20'
+                : 'text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20'
             }`}
-            title="Click to view full mathematical score provenance and itemized triggers"
+            title="Click to inspect mathematical score provenance ledger"
           >
             <ShieldAlert className="h-3 w-3 shrink-0" />
             <span>{verdict.verdict}</span>
@@ -270,107 +256,114 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {/* Digital Countdown Clock */}
-        <div
-          className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-xs font-mono transition-all ${
-            isCriticalTime
-              ? 'bg-rose-950/40 border-rose-500/50 text-rose-400 animate-pulse'
-              : isLowTime
-              ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
-              : 'bg-slate-900 border-slate-800 text-slate-200'
-          }`}
-        >
-          <Clock className={`h-3 w-3 ${isLowTime ? 'text-amber-400' : 'text-cyan-400'}`} />
-          <span className="font-bold tracking-wider">{timeFormatted}</span>
-        </div>
-
-        {/* Quick +60s Button */}
-        <button
-          onClick={onExtendTime}
-          className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 active:bg-slate-700 border border-slate-800 text-slate-200 font-mono text-[10px] font-medium transition-colors cursor-pointer"
-          title="Extend analysis countdown (+60s)"
-        >
-          <PlusCircle className="h-3 w-3 text-cyan-400" />
-          <span>+60s</span>
-        </button>
-
-        {/* Skip Sleep Button */}
-        <button
-          onClick={handleFastForward}
-          disabled={isFastForwarding}
-          className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 active:bg-slate-700 border border-slate-800 text-slate-200 font-mono text-[10px] font-medium transition-colors disabled:opacity-50 cursor-pointer"
-          title="Skip active sleep loops & accelerate guest clock by 60s"
-        >
-          <FastForward className="h-3 w-3 text-amber-400" />
-          <span>Skip Sleep</span>
-        </button>
-
-        {showFastForwardFlash && (
-          <span className="text-[10px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-1.5 py-0.2 rounded border border-amber-500/40">
-            ⏩ +60s
+        {/* Segment C (Clock & Micro-Actions) */}
+        <div className="flex items-center gap-1.5 px-2 py-0.5">
+          <Clock
+            className={`h-3 w-3 ${
+              isCriticalTime ? 'text-rose-400' : isLowTime ? 'text-amber-400' : 'text-cyan-400'
+            }`}
+          />
+          <span
+            className={`font-bold tracking-wider ${
+              isCriticalTime
+                ? 'text-rose-400 animate-pulse'
+                : isLowTime
+                ? 'text-amber-300'
+                : 'text-slate-200'
+            }`}
+          >
+            {timeFormatted}
           </span>
-        )}
+
+          {/* Docked Micro-Button 1 (+60s) */}
+          <button
+            onClick={onExtendTime}
+            className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-cyan-400 text-[10px] font-bold transition-colors cursor-pointer"
+            title="Add 60 seconds"
+          >
+            +60s
+          </button>
+
+          {/* Docked Micro-Button 2 (Fast-Forward / Skip Sleep) */}
+          <button
+            onClick={handleFastForward}
+            disabled={isFastForwarding}
+            className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-amber-400 text-[10px] transition-colors cursor-pointer disabled:opacity-40"
+            title="Skip sleep loops & advance guest clock by 60s"
+          >
+            <FastForward className="h-3 w-3" />
+          </button>
+
+          {showFastForwardFlash && (
+            <span className="text-[10px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-1 py-0.2 rounded border border-amber-500/40">
+              ⏩ +60s
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Right: Global Actions & Tooling */}
+      {/* 3. Right Cluster: Action Toolbar & Utilities */}
       <div className="flex items-center gap-2 shrink-0">
-        {/* Threat Vault Historical Archive Button */}
-        {onOpenVaultModal && (
-          <button
-            onClick={onOpenVaultModal}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-mono font-medium transition-colors cursor-pointer"
-            title="Open Persistent Threat Vault Archive (Ctrl+B)"
-          >
-            <Database className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Threat Vault</span>
-          </button>
+        {/* Analyst Tools Segmented Group */}
+        {(onOpenVaultModal || onOpenCyberChef) && (
+          <div className="flex items-center rounded-md border border-slate-800 bg-slate-900/90 divide-x divide-slate-800 overflow-hidden text-xs font-mono">
+            {onOpenVaultModal && (
+              <button
+                onClick={onOpenVaultModal}
+                className="flex items-center gap-1 px-2.5 py-1 text-slate-300 hover:text-cyan-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                title="Open Persistent Threat Vault Archive (Ctrl+B)"
+              >
+                <Database className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Vault</span>
+              </button>
+            )}
+
+            {onOpenCyberChef && (
+              <button
+                onClick={onOpenCyberChef}
+                className="flex items-center gap-1 px-2.5 py-1 text-purple-300 hover:text-purple-200 hover:bg-purple-950/40 transition-colors cursor-pointer"
+                title="Open CyberChef Decoder Workbench (Ctrl+Shift+C)"
+              >
+                <Binary className="h-3.5 w-3.5 text-purple-400" />
+                <span>CyberChef</span>
+              </button>
+            )}
+          </div>
         )}
 
-        {/* CyberChef Analyst Decoder Workbench Button */}
-        {onOpenCyberChef && (
-          <button
-            onClick={onOpenCyberChef}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-purple-500/15 hover:bg-purple-500/25 active:bg-purple-500/35 border border-purple-500/40 text-purple-300 text-xs font-mono font-medium transition-colors cursor-pointer"
-            title="Open CyberChef Decoder Workbench (Ctrl+Shift+C)"
-          >
-            <Binary className="h-3.5 w-3.5 text-purple-400" />
-            <span className="hidden xl:inline">CYBERCHEF</span>
-          </button>
-        )}
-
-        {/* Detonate New Sample Button */}
+        {/* Primary Action Button (Detonate) */}
         <button
           onClick={() => setShowDetonateModal(true)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 active:bg-cyan-500/35 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-colors shadow-sm cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 active:bg-cyan-500/40 border border-cyan-500/50 text-cyan-200 text-xs font-mono font-bold transition-all shadow-sm shadow-cyan-950/50 cursor-pointer"
           title="Upload and Detonate New Malware Sample (Ctrl+U)"
         >
           <Upload className="h-3.5 w-3.5" />
           <span>Detonate</span>
         </button>
 
-        {/* Terminate Session Button (Ruby Red) */}
+        {/* Teardown Controls */}
         <button
           onClick={() => setShowConfirmTerminate(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/35 text-rose-300 border border-rose-500/40 text-xs font-mono font-medium transition-colors cursor-pointer"
-          title="Instantly terminate VM & discard COW overlay"
+          className="flex items-center gap-1 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-mono font-medium transition-colors cursor-pointer"
+          title="Teardown session"
         >
           <PowerOff className="h-3.5 w-3.5 text-rose-400" />
-          <span className="hidden md:inline">Terminate</span>
+          <span>Terminate</span>
         </button>
 
         {/* Emergency Panic Kill Switch (<10ms SIGKILL) */}
         {onPanic && (
           <button
             onClick={onPanic}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-600/25 hover:bg-red-600/40 active:bg-red-600/60 text-red-200 border border-red-500/60 text-xs font-mono font-bold transition-colors cursor-pointer shadow-[0_0_12px_rgba(239,68,68,0.25)] hover:shadow-[0_0_16px_rgba(239,68,68,0.4)]"
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-red-600/20 hover:bg-red-600/35 border border-red-500/50 text-red-300 text-xs font-mono font-bold transition-all shadow-[0_0_8px_rgba(239,68,68,0.2)] cursor-pointer"
             title="EMERGENCY PANIC KILL: Forcefully terminate QEMU in <10ms via SIGKILL (Ctrl+Shift+K)"
           >
             <AlertOctagon className="h-3.5 w-3.5 text-red-400 animate-pulse" />
-            <span className="hidden lg:inline">PANIC KILL</span>
+            <span>PANIC</span>
           </button>
         )}
 
-        {/* Secondary Connected Utility Group */}
+        {/* Utility Cluster: [ 📷 | ↺ | 🎨 ] */}
         <div className="flex items-center rounded-md border border-slate-800 bg-slate-900 divide-x divide-slate-800 overflow-hidden">
           {/* Screenshot Button */}
           <button
@@ -428,37 +421,40 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Confirmation Modal for Terminate */}
-      {showConfirmTerminate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="bg-[#0F172A] border border-rose-500/40 rounded-xl max-w-md w-full p-6 animate-palette-in shadow-2xl">
-            <div className="flex items-center gap-3 text-rose-400 mb-3">
-              <PowerOff className="h-6 w-6" />
-              <h3 className="text-base font-bold font-mono">Terminate Analysis Session?</h3>
+      {/* Confirmation Modal for Terminate (createPortal) */}
+      {showConfirmTerminate &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
+            <div className="bg-[#0B0F17] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl animate-in fade-in duration-150">
+              <div className="flex items-center gap-3 text-rose-400 mb-3">
+                <PowerOff className="h-6 w-6" />
+                <h3 className="text-base font-bold font-mono">Terminate Analysis Session?</h3>
+              </div>
+              <p className="text-xs text-slate-300 mb-4 leading-relaxed font-sans">
+                This action will issue an immediate <code className="text-rose-300 font-mono font-bold">SIGKILL</code> to the QEMU/KVM hypervisor, flush PCAP captures, and permanently discard the ephemeral <code className="text-rose-300 font-mono font-bold">overlay.qcow2</code> copy-on-write snapshot.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setShowConfirmTerminate(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono text-slate-300 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    setShowConfirmTerminate(false);
+                    onTerminate();
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white text-xs font-mono font-bold shadow-md shadow-rose-600/30 cursor-pointer"
+                >
+                  Confirm Teardown
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-300 mb-4 leading-relaxed font-sans">
-              This action will issue an immediate <code className="text-rose-300 font-mono font-bold">SIGKILL</code> to the QEMU/KVM hypervisor, flush PCAP captures, and permanently discard the ephemeral <code className="text-rose-300 font-mono font-bold">overlay.qcow2</code> copy-on-write snapshot.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setShowConfirmTerminate(false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono text-slate-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  setShowConfirmTerminate(false);
-                  onTerminate();
-                }}
-                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white text-xs font-mono font-bold shadow-md shadow-rose-600/30 cursor-pointer"
-              >
-                Confirm Teardown
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
+
       {/* Sample Upload & Detonation Modal */}
       <SampleUploadModal
         isOpen={showDetonateModal}

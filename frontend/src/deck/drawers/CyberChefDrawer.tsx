@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Binary,
@@ -410,7 +411,7 @@ export const CyberChefDrawer: React.FC<CyberChefDrawerProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <>
       {/* Backdrop */}
       <div
@@ -676,6 +677,7 @@ export const CyberChefDrawer: React.FC<CyberChefDrawerProps> = ({
           </div>
         </div>
       </div>
-    </>
+    </>,
+    document.body
   );
 };
