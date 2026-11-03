@@ -31,6 +31,9 @@ chpasswd:
     root:root
   expire: false
 write_files:
+  - path: /root/.hushlogin
+    permissions: '0644'
+    content: ''
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |
       [Service]

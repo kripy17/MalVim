@@ -292,6 +292,7 @@ class InGuestAgent:
                 cmd = ["/bin/bash", "-c", wrapped]
 
             # 2. Stream output directly to visible screen (ANY.RUN style)
+            time.sleep(1.0)
             tty_out = None
             try:
                 tty_out = open("/dev/tty1", "w")
@@ -311,8 +312,9 @@ class InGuestAgent:
             if tty_out:
                 try:
                     tty_out.write(
-                        "\n\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING SAMPLE: {self.sample_path.name} (PID: {proc.pid}) <<<\033[0m\n"
+                        "\033[2J\033[H"
+                        "\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} (PID: {proc.pid}) <<<\033[0m\n"
                         "\033[1;36m===================================================================\033[0m\n\n"
                     )
                     tty_out.flush()
@@ -377,6 +379,7 @@ class InGuestAgent:
                 cmd = ["/bin/bash", "-c", wrapped]
 
             # 2. Stream output directly to visible screen (ANY.RUN style)
+            time.sleep(1.0)
             tty_out = None
             try:
                 tty_out = open("/dev/tty1", "w")
@@ -395,8 +398,9 @@ class InGuestAgent:
             if tty_out:
                 try:
                     tty_out.write(
-                        "\n\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING SAMPLE: {name} (PID: {proc.pid}) <<<\033[0m\n"
+                        "\033[2J\033[H"
+                        "\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING: {name} (PID: {proc.pid}) <<<\033[0m\n"
                         "\033[1;36m===================================================================\033[0m\n\n"
                     )
                     tty_out.flush()
