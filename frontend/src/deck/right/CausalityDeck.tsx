@@ -85,106 +85,108 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   }, [events]);
 
   return (
-    <div className="panel flex flex-col h-full overflow-hidden bg-base/90 border border-subtle">
+    <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Tabs Header */}
-      <div className="py-1.5 px-2.5 border-b border-subtle bg-surface/60 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+      <div className="py-1.5 px-2.5 border-b border-slate-800 bg-[#080C14]/90 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1 font-mono text-xs whitespace-nowrap">
           <button
             onClick={() => handleSelectTab('dag')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'dag'
-                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
-            <GitBranch className="h-3.5 w-3.5" />
+            <GitBranch className="h-3.5 w-3.5 text-cyan-400" />
             <span>Process DAG</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">1</kbd>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">1</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
               {tree.length > 0 ? (tree[0].children ? tree[0].children.length + 2 : 1) : 0}
             </span>
           </button>
 
           <button
             onClick={() => handleSelectTab('events')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'events'
-                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
-            <ListFilter className="h-3.5 w-3.5" />
+            <ListFilter className="h-3.5 w-3.5 text-indigo-400" />
             <span>Telemetry</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">2</kbd>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">2</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
               {events.length}
             </span>
           </button>
 
           <button
             onClick={() => handleSelectTab('network')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'network'
-                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
-            <Globe className="h-3.5 w-3.5" />
+            <Globe className="h-3.5 w-3.5 text-cyan-400" />
             <span>Network</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">3</kbd>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">3</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
               {networkSinks.length}
             </span>
           </button>
 
           <button
             onClick={() => handleSelectTab('registry')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'registry'
-                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
-            <Database className="h-3.5 w-3.5 text-indigo-400" />
+            <Database className="h-3.5 w-3.5 text-amber-400" />
             <span>Registry</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">4</kbd>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">4</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
               {registryCount}
             </span>
           </button>
 
           <button
             onClick={() => handleSelectTab('iocs')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'iocs'
-                ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
             <Fingerprint className="h-3.5 w-3.5 text-cyan-400" />
             <span>IOCs</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">5</kbd>
-            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-faint">
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">5</kbd>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-black/40 text-slate-400">
               {iocCount}
             </span>
           </button>
 
           <button
             onClick={() => handleSelectTab('attack')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all text-xs cursor-pointer ${
               currentTab === 'attack'
-                ? 'bg-red-600 text-white font-semibold shadow-sm'
-                : 'text-muted hover:text-primary hover:bg-elevated'
+                ? 'bg-slate-800 text-rose-300 font-semibold border border-rose-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
             }`}
           >
-            <ShieldAlert className="h-3.5 w-3.5" />
+            <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
             <span>MITRE</span>
-            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/30 opacity-70">6</kbd>
+            <kbd className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-400">6</kbd>
             <span
-              className={`text-[10px] px-1 py-0.2 rounded font-bold ${
+              className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
                 verdict.verdict === 'MALICIOUS'
-                  ? 'bg-red-950 text-red-200'
-                  : 'bg-amber-950 text-amber-200'
+                  ? 'bg-rose-950/80 text-rose-300 border border-rose-800/80'
+                  : verdict.verdict === 'SUSPICIOUS'
+                  ? 'bg-amber-950/80 text-amber-300 border border-amber-800/80'
+                  : 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/80'
               }`}
             >
               {verdict.score}

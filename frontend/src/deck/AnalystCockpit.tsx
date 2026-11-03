@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TopBar } from './topbar/TopBar';
 import { VncDeck } from './left/VncDeck';
 import { CausalityDeck, CausalityTabType } from './right/CausalityDeck';
@@ -43,6 +43,70 @@ export const AnalystCockpit: React.FC = () => {
   const [showDetonateModal, setShowDetonateModal] = useState(false);
   const [showVaultModal, setShowVaultModal] = useState(false);
   const [activeCausalityTab, setActiveCausalityTab] = useState<CausalityTabType>('dag');
+
+  // Draggable Splitter State (30% to 70% bounds, persisted to localStorage)
+  const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('malvim_deck_split_pct');
+      if (saved) {
+        const parsed = parseFloat(saved);
+        if (!isNaN(parsed) && parsed >= 30 && parsed <= 70) {
+          return parsed;
+        }
+      }
+    } catch {
+      // fallback to default
+    }
+    return 55;
+  });
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  const handleDoubleClickSplitter = useCallback(() => {
+    setLeftWidthPct(55);
+    try {
+      localStorage.setItem('malvim_deck_split_pct', '55');
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(70, Math.max(30, rawPct));
+      setLeftWidthPct(clamped);
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+      setLeftWidthPct((latest) => {
+        try {
+          localStorage.setItem('malvim_deck_split_pct', latest.toFixed(1));
+        } catch {
+          // ignore
+        }
+        return latest;
+      });
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDragging]);
 
   // Global hotkeys listener
   useEffect(() => {
@@ -159,10 +223,18 @@ export const AnalystCockpit: React.FC = () => {
         }}
       />
 
-      {/* Main Dual-Deck Operational Cockpit */}
-      <main className="flex-1 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0 overflow-hidden">
+      {/* Main Dual-Deck Operational Cockpit with Draggable Resizable Splitter */}
+      <main
+        ref={containerRef}
+        className={`flex-1 p-2 flex flex-col md:flex-row min-h-0 overflow-hidden bg-[#080C14] ${
+          isDragging ? 'select-none cursor-col-resize' : ''
+        }`}
+      >
         {/* Left Deck: In-Browser Interactive Desktop Viewport */}
-        <div className="lg:col-span-7 h-full min-h-0 flex flex-col">
+        <div
+          style={{ width: `${leftWidthPct}%` }}
+          className="h-full min-h-0 flex flex-col pr-0.5 max-md:!w-full"
+        >
           <VncDeck
             vncUrl={session.vncUrl}
             isAirGapped={session.isAirGapped}
@@ -175,8 +247,27 @@ export const AnalystCockpit: React.FC = () => {
           />
         </div>
 
+        {/* Draggable Divider Splitter Bar (30% to 70% bounds) */}
+        <div
+          onMouseDown={handleMouseDown}
+          onDoubleClick={handleDoubleClickSplitter}
+          className="hidden md:flex w-2.5 -mx-1 relative z-20 cursor-col-resize items-center justify-center group shrink-0 transition-colors"
+          title="Drag to resize decks (30% - 70%) • Double-click to reset (55/45)"
+        >
+          <div
+            className={`w-1 h-12 rounded-full transition-all duration-150 ${
+              isDragging
+                ? 'bg-cyan-400 w-1.5 shadow-[0_0_8px_rgba(6,182,212,0.6)]'
+                : 'bg-slate-700/80 group-hover:bg-cyan-400/90'
+            }`}
+          />
+        </div>
+
         {/* Right Deck: Live Causality DAG & Behavioral Telemetry Stream */}
-        <div className="lg:col-span-5 h-full min-h-0 flex flex-col">
+        <div
+          style={{ width: `${100 - leftWidthPct}%` }}
+          className="h-full min-h-0 flex flex-col pl-0.5 max-md:!w-full"
+        >
           <CausalityDeck
             tree={processTree}
             events={filteredEvents}

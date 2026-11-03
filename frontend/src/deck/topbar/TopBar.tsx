@@ -157,12 +157,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="h-12 max-h-12 px-3 border-b border-slate-800 bg-[#0B0F17]/95 backdrop-blur-md flex items-center justify-between gap-2.5 z-30 select-none overflow-hidden">
+    <header className="h-11 max-h-11 px-3 border-b border-slate-800 bg-[#080C14] flex items-center justify-between gap-2.5 z-30 select-none overflow-hidden">
       {/* Brand & Session Identifiers */}
       <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="h-7 w-7 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center shadow-sm">
-            <ShieldAlert className="h-4 w-4 text-cyan-400" />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="h-6 w-6 rounded-md bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center">
+            <ShieldAlert className="h-3.5 w-3.5 text-cyan-400" />
           </div>
           <div className="flex items-center gap-1.5">
             <span className="font-bold tracking-tight text-xs font-mono text-slate-100">
@@ -177,7 +177,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <span className="w-px h-3.5 bg-slate-800 shrink-0 mx-0.5" />
 
         {/* Monospace Session ID Chip */}
-        <span className="font-mono text-[11px] text-slate-300 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 shrink-0 font-medium">
+        <span className="font-mono text-[10px] text-slate-300 px-2 py-0.5 rounded bg-slate-900 border border-slate-800 shrink-0 font-medium">
           {session.id}
         </span>
 
@@ -190,24 +190,24 @@ export const TopBar: React.FC<TopBarProps> = ({
         session.sample.architecture === 'URL' ||
         session.sample.architecture === 'Web URL' ? (
           <div
-            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-cyan-500/30 text-xs font-mono shrink-0"
+            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-900 border border-cyan-500/30 text-[10px] font-mono shrink-0"
             title={`Target URL: ${session.sample.name}`}
           >
             <Globe className="h-3 w-3 text-cyan-400 shrink-0" />
-            <span className="font-semibold text-cyan-300 truncate max-w-[150px]">
+            <span className="font-semibold text-cyan-300 truncate max-w-[140px]">
               {session.sample.name}
             </span>
-            <span className="text-[9px] px-1 py-0.2 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
+            <span className="text-[8px] px-1 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 uppercase font-bold">
               URL
             </span>
           </div>
         ) : (
-          <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-xs font-mono shrink-0">
+          <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono shrink-0">
             <FileCode className="h-3 w-3 text-indigo-400 shrink-0" />
             <span className="font-medium text-slate-200 truncate max-w-[130px]" title={session.sample.name}>
               {session.sample.name}
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-[9px] text-slate-500">
               ({(session.sample.sizeBytes / 1024).toFixed(1)}K)
             </span>
           </div>
@@ -215,37 +215,37 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Middle: Live Hypervisor Status & Precision Countdown Timer */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         {/* Status Badge */}
         {session.status === 'interacting' || session.status === 'running' ? (
-          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[10px] font-semibold">
-            <span className="relative flex h-2 w-2">
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[9px] font-semibold">
+            <span className="relative flex h-1.5 w-1.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
             </span>
-            <span>VirtIO Active</span>
+            <span className="hidden sm:inline">VirtIO Active</span>
           </div>
         ) : session.status === 'completed' ? (
           <div
             onClick={onOpenFinishModal}
-            className="cursor-pointer flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[10px] font-semibold hover:bg-indigo-500/20 transition-colors"
+            className="cursor-pointer flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[9px] font-semibold hover:bg-indigo-500/20 transition-colors"
             title="Click to view full forensic verdict and report"
           >
             <CheckCircle2 className="h-3 w-3 text-indigo-400" />
-            <span>Archived</span>
+            <span className="hidden sm:inline">Archived</span>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono text-[10px] font-medium">
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono text-[9px] font-medium">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
-            <span>Standby</span>
+            <span className="hidden sm:inline">Standby</span>
           </div>
         )}
 
         {/* Digital Countdown Clock */}
         <div
-          className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-mono transition-all ${
+          className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-xs font-mono transition-all ${
             isCriticalTime
-              ? 'bg-red-950/40 border-red-500/50 text-red-400 animate-pulse'
+              ? 'bg-rose-950/40 border-rose-500/50 text-rose-400 animate-pulse'
               : isLowTime
               ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
               : 'bg-slate-900 border-slate-800 text-slate-200'
@@ -258,10 +258,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Quick +60s Button */}
         <button
           onClick={onExtendTime}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-mono text-[10px] font-semibold shadow-sm transition-colors"
+          className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 active:bg-slate-700 border border-slate-800 text-slate-200 font-mono text-[10px] font-medium transition-colors cursor-pointer"
           title="Extend analysis countdown (+60s)"
         >
-          <PlusCircle className="h-3 w-3" />
+          <PlusCircle className="h-3 w-3 text-cyan-400" />
           <span>+60s</span>
         </button>
 
@@ -269,7 +269,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           onClick={handleFastForward}
           disabled={isFastForwarding}
-          className="hidden md:flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/30 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-semibold transition-all disabled:opacity-50"
+          className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 active:bg-slate-700 border border-slate-800 text-slate-200 font-mono text-[10px] font-medium transition-colors disabled:opacity-50 cursor-pointer"
           title="Skip active sleep loops & accelerate guest clock by 60s"
         >
           <FastForward className="h-3 w-3 text-amber-400" />
@@ -284,15 +284,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Right: Global Actions & Tooling */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         {/* Threat Vault Historical Archive Button */}
         {onOpenVaultModal && (
           <button
             onClick={onOpenVaultModal}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-mono font-medium transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-mono font-medium transition-colors cursor-pointer"
             title="Open Persistent Threat Vault Archive (Ctrl+B)"
           >
-            <Database className="h-3 w-3" />
+            <Database className="h-3.5 w-3.5" />
             <span className="hidden xl:inline">Threat Vault</span>
           </button>
         )}
@@ -300,93 +300,96 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Detonate New Sample Button */}
         <button
           onClick={() => setShowDetonateModal(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 active:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-colors shadow-sm"
+          className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 active:bg-cyan-500/35 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-colors shadow-sm cursor-pointer"
           title="Upload and Detonate New Malware Sample (Ctrl+U)"
         >
-          <Upload className="h-3 w-3" />
+          <Upload className="h-3.5 w-3.5" />
           <span>Detonate</span>
         </button>
 
-        {/* Screenshot Button */}
-        <button
-          onClick={onScreenshot}
-          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-          title="Take Desktop Canvas Screenshot"
-        >
-          <Camera className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Reset Session Timeline */}
-        <button
-          onClick={onRestart}
-          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-          title="Reset Detonation Timeline to T+0.0s"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Theme Palette Switcher */}
-        <div className="relative">
-          <button
-            onClick={() => setShowThemeMenu(!showThemeMenu)}
-            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-            title="Switch Forensic Theme & Visual Palette"
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </button>
-
-          {showThemeMenu && (
-            <div className="absolute right-0 mt-2 w-56 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-50 animate-palette-in">
-              <div className="px-2.5 py-1 text-[10px] font-mono text-slate-400 uppercase tracking-wider">
-                Theme Lab Palettes
-              </div>
-              {THEME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  onClick={() => {
-                    onSelectTheme(opt.theme, opt.palette);
-                    setShowThemeMenu(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono text-left transition-colors ${
-                    activeTheme === opt.id
-                      ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
-                  }`}
-                >
-                  <span>{opt.name}</span>
-                  {activeTheme === opt.id && <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Terminate Session Button */}
+        {/* Terminate Session Button (Ruby Red) */}
         <button
           onClick={() => setShowConfirmTerminate(true)}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 active:bg-red-500/30 text-red-400 border border-red-500/30 text-xs font-mono font-medium transition-colors"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/35 text-rose-300 border border-rose-500/40 text-xs font-mono font-medium transition-colors cursor-pointer"
           title="Instantly terminate VM & discard COW overlay"
         >
-          <PowerOff className="h-3 w-3" />
+          <PowerOff className="h-3.5 w-3.5 text-rose-400" />
           <span className="hidden md:inline">Terminate</span>
         </button>
+
+        {/* Secondary Connected Utility Group */}
+        <div className="flex items-center rounded-md border border-slate-800 bg-slate-900 divide-x divide-slate-800 overflow-hidden">
+          {/* Screenshot Button */}
+          <button
+            onClick={onScreenshot}
+            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+            title="Take Desktop Canvas Screenshot"
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Reset Session Timeline */}
+          <button
+            onClick={onRestart}
+            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+            title="Reset Detonation Timeline to T+0.0s"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Theme Palette Switcher */}
+          <div className="relative">
+            <button
+              onClick={() => setShowThemeMenu(!showThemeMenu)}
+              className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer block"
+              title="Switch Forensic Theme & Visual Palette"
+            >
+              <Palette className="h-3.5 w-3.5" />
+            </button>
+
+            {showThemeMenu && (
+              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-50 animate-palette-in">
+                <div className="px-2.5 py-1 text-[10px] font-mono text-slate-400 uppercase tracking-wider">
+                  Theme Lab Palettes
+                </div>
+                {THEME_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => {
+                      onSelectTheme(opt.theme, opt.palette);
+                      setShowThemeMenu(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono text-left transition-colors cursor-pointer ${
+                      activeTheme === opt.id
+                        ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{opt.name}</span>
+                    {activeTheme === opt.id && <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Confirmation Modal for Terminate */}
       {showConfirmTerminate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="panel max-w-md w-full p-6 animate-palette-in border-red-500/40">
-            <div className="flex items-center gap-3 text-red-400 mb-3">
+          <div className="bg-[#0F172A] border border-rose-500/40 rounded-xl max-w-md w-full p-6 animate-palette-in shadow-2xl">
+            <div className="flex items-center gap-3 text-rose-400 mb-3">
               <PowerOff className="h-6 w-6" />
-              <h3 className="text-base font-bold">Terminate Analysis Session?</h3>
+              <h3 className="text-base font-bold font-mono">Terminate Analysis Session?</h3>
             </div>
-            <p className="text-xs text-muted mb-4 leading-relaxed font-sans">
-              This action will issue an immediate <code className="text-red-300 font-mono">SIGKILL</code> to the QEMU/KVM hypervisor, flush PCAP captures, and permanently discard the ephemeral <code className="text-red-300 font-mono">overlay.qcow2</code> copy-on-write snapshot.
+            <p className="text-xs text-slate-300 mb-4 leading-relaxed font-sans">
+              This action will issue an immediate <code className="text-rose-300 font-mono font-bold">SIGKILL</code> to the QEMU/KVM hypervisor, flush PCAP captures, and permanently discard the ephemeral <code className="text-rose-300 font-mono font-bold">overlay.qcow2</code> copy-on-write snapshot.
             </p>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setShowConfirmTerminate(false)}
-                className="px-3 py-1.5 rounded-lg bg-surface hover:bg-elevated border border-subtle text-xs font-mono text-muted hover:text-primary"
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono text-slate-300 hover:text-white cursor-pointer"
               >
                 Cancel
               </button>
@@ -395,7 +398,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setShowConfirmTerminate(false);
                   onTerminate();
                 }}
-                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 active:bg-red-700 text-white text-xs font-mono font-bold shadow-md shadow-red-600/30"
+                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white text-xs font-mono font-bold shadow-md shadow-rose-600/30 cursor-pointer"
               >
                 Confirm Teardown
               </button>

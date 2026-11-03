@@ -303,7 +303,7 @@ export const RegistryView: React.FC<RegistryViewProps> = ({ events, sessionId })
                 return (
                   <div
                     key={`carve-${idx}`}
-                    className="p-3 rounded-lg bg-surface/90 border border-cyan-800/60 shadow-sm flex flex-col justify-between space-y-2"
+                    className="p-3 rounded-lg bg-[#0F172A] border border-slate-800 shadow-sm flex flex-col justify-between space-y-2"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">

@@ -289,9 +289,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   };
 
   return (
-    <div className="panel flex flex-col h-full overflow-hidden bg-base/90 border border-subtle">
+    <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Deck Header */}
-      <div className="panel-header py-2.5 px-3 border-b border-subtle flex items-center justify-between bg-surface/60">
+      <div className="py-2 px-3 border-b border-slate-800 flex items-center justify-between bg-[#080C14]/90">
         <div className="flex items-center gap-2">
           <div className="p-1 rounded bg-indigo-500/10 text-indigo-400">
             <Monitor className="h-4 w-4" />

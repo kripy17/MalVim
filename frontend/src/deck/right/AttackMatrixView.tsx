@@ -796,7 +796,7 @@ export const AttackMatrixView: React.FC<AttackMatrixViewProps> = ({ verdict, eve
       {/* Capa Capability Details Modal */}
       {selectedCapa && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface border border-cyan-500/40 rounded-xl shadow-2xl max-w-lg w-full p-4 font-mono space-y-3 animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-[#0F172A] border border-slate-700 rounded-xl shadow-2xl max-w-lg w-full p-4 font-mono space-y-3 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-start justify-between gap-2 border-b border-subtle pb-3">
               <div>
                 <div className="text-[10px] text-cyan-400 font-bold uppercase tracking-wider flex items-center gap-1.5">

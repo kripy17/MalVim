@@ -261,7 +261,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-base/95 font-sans">
+    <div className="relative flex flex-col h-full overflow-hidden bg-[#080C14] font-sans">
       {/* Top Header / Instructions */}
       <div className="px-3 py-2 border-b border-subtle bg-surface/40 flex items-center justify-between text-xs font-mono">
         <div className="flex items-center gap-2 text-faint">
@@ -405,210 +405,274 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
         </div>
       )}
 
-      {/* ANY.RUN-Style Process Inspector Drawer (Bottom Panel) */}
+      {/* ANY.RUN-Style Process Inspector Slide-Over Panel */}
       {selectedNode && (
-        <div className="border-t border-subtle bg-surface/95 flex flex-col max-h-[46%] min-h-[220px] shadow-2xl animate-fade-up">
-          {/* Drawer Header */}
-          <div className="py-2 px-3 border-b border-subtle flex items-center justify-between bg-base/80">
-            <div className="flex items-center gap-2">
-              <div className="p-1 rounded bg-indigo-500/15 text-indigo-400">
-                <Cpu className="h-4 w-4" />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-xs text-primary font-mono">
-                  {selectedNode.name}
-                </span>
-                <span className="text-[11px] font-mono text-faint">
-                  PID {selectedNode.pid} {selectedNode.ppid ? `(PPID ${selectedNode.ppid})` : ''}
-                </span>
-                {getRiskBadge(selectedNode.risk)}
+        <>
+          {/* Dark Backdrop Overlay */}
+          <div
+            onClick={() => onSelectPid(null)}
+            className="absolute inset-0 bg-black/40 backdrop-blur-[2px] z-20 transition-opacity cursor-pointer"
+            title="Click to dismiss inspector (Esc)"
+          />
 
+          {/* Full-Height Slide-Over Inspector Drawer (420px width) */}
+          <div className="absolute top-0 right-0 bottom-0 w-full max-w-[420px] bg-[#0F172A] border-l border-slate-800 shadow-2xl flex flex-col z-30 animate-slide-in">
+            {/* Drawer Header */}
+            <div className="py-2.5 px-3 border-b border-slate-800 flex items-center justify-between bg-[#080C14]">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="p-1 rounded bg-indigo-500/15 text-indigo-400 shrink-0">
+                  {selectedNode.name.includes('sh') ||
+                  selectedNode.name.includes('bash') ||
+                  selectedNode.name.includes('python') ? (
+                    <Terminal className="h-4 w-4 text-cyan-400" />
+                  ) : (
+                    <Cpu className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-xs text-slate-100 font-mono truncate" title={selectedNode.name}>
+                    {selectedNode.name}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    PID {selectedNode.pid}
+                  </span>
+                  <div className="shrink-0">
+                    {getRiskBadge(selectedNode.risk)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 {/* In-Flight Process Control: Kill Process Action / Terminated Badge */}
                 {killedPids.has(selectedNode.pid) || selectedNode.status === 'terminated' ? (
-                  <span className="flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold uppercase tracking-wider">
-                    <XCircle className="h-2.5 w-2.5 text-red-400" /> TERMINATED
+                  <span className="flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold uppercase tracking-wider">
+                    <XCircle className="h-2.5 w-2.5 text-rose-400" /> KILLED
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => handleKillProcess(selectedNode.pid)}
                     disabled={isKillingPid}
-                    className="flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-300 hover:text-red-100 border border-red-500/40 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
+                    className="flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/35 text-rose-300 border border-rose-500/40 transition-colors cursor-pointer disabled:opacity-50"
                     title="Send in-flight SIGKILL over VirtIO channel"
                   >
                     {isKillingPid ? (
-                      <RefreshCw className="h-2.5 w-2.5 animate-spin text-red-400" />
+                      <RefreshCw className="h-2.5 w-2.5 animate-spin text-rose-400" />
                     ) : (
-                      <XCircle className="h-2.5 w-2.5 text-red-400" />
+                      <XCircle className="h-2.5 w-2.5 text-rose-400" />
                     )}
-                    <span>{isKillingPid ? 'Killing...' : 'Kill Process'}</span>
+                    <span>{isKillingPid ? 'Killing...' : 'Kill'}</span>
                   </button>
                 )}
+
+                <button
+                  onClick={() => onSelectPid(null)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  title="Close Inspector (Esc)"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Command Line Bar with One-Click Copy */}
+            <div className="px-3 py-1.5 bg-[#080C14]/90 border-b border-slate-800 flex items-center justify-between gap-2 font-mono text-xs">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <span className="text-cyan-400 font-bold select-none text-[11px]">$</span>
+                <span className="text-slate-200 truncate select-all text-[11px]" title={selectedNode.cmdline || selectedNode.exe}>
+                  {selectedNode.cmdline || selectedNode.exe}
+                </span>
+              </div>
               <button
-                onClick={() => onSelectPid(null)}
-                className="p-1 rounded hover:bg-elevated text-faint hover:text-white transition-colors"
-                title="Close Process Inspector"
+                onClick={() => copyToClipboard(selectedNode.cmdline || selectedNode.exe)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+                title="Copy Command Line"
               >
-                <X className="h-4 w-4" />
+                {copiedCmd ? (
+                  <>
+                    <Check className="h-2.5 w-2.5 text-emerald-400" />
+                    <span className="text-emerald-400 font-semibold">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-2.5 w-2.5 text-cyan-400" />
+                    <span>Copy</span>
+                  </>
+                )}
               </button>
             </div>
-          </div>
 
-          {/* Command Line Bar with One-Click Copy */}
-          <div className="px-3 py-1.5 bg-inset/70 border-b border-subtle flex items-center justify-between gap-2 font-mono text-xs">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <span className="text-indigo-400 font-bold select-none">$</span>
-              <span className="text-slate-200 truncate select-all">
-                {selectedNode.cmdline || selectedNode.exe}
-              </span>
+            {/* Inspector Navigation Tabs */}
+            <div className="flex items-center border-b border-slate-800 bg-[#080C14] px-2 py-1 gap-1 text-[11px] font-mono overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => setActiveInspectorTab('info')}
+                className={`px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'info'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                onClick={() => setActiveInspectorTab('network')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'network'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Globe className="h-3 w-3" />
+                <span>Sockets</span>
+                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                  {processNetworkSinks.length + processSocketEvents.length}
+                </span>
+              </button>
+              <button
+                onClick={() => setActiveInspectorTab('files')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'files'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <FileText className="h-3 w-3" />
+                <span>Files</span>
+                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                  {processFileEvents.length}
+                </span>
+              </button>
+              <button
+                onClick={() => setActiveInspectorTab('registry')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'registry'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Database className="h-3 w-3" />
+                <span>Registry</span>
+                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                  {processRegistryEvents.length}
+                </span>
+              </button>
+              <button
+                onClick={() => {
+                  setActiveInspectorTab('strings');
+                  if (selectedNode && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0)) {
+                    fetchStrings(selectedNode.pid);
+                  }
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'strings'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Binary className="h-3 w-3" />
+                <span>Memory</span>
+                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                  {stringsCache[selectedNode.pid]?.length || 0}
+                </span>
+              </button>
+              <button
+                onClick={() => setActiveInspectorTab('mitre')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspectorTab === 'mitre'
+                    ? 'bg-slate-800 text-cyan-300 font-semibold border border-slate-700'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <ShieldAlert className="h-3 w-3" />
+                <span>ATT&amp;CK</span>
+                <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300">
+                  {selectedNode.tags.length}
+                </span>
+              </button>
             </div>
-            <button
-              onClick={() => copyToClipboard(selectedNode.cmdline || selectedNode.exe)}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-surface hover:bg-elevated border border-subtle text-[11px] text-muted hover:text-white transition-colors shrink-0"
-              title="Copy Command Line"
-            >
-              {copiedCmd ? (
-                <>
-                  <Check className="h-3 w-3 text-emerald-400" />
-                  <span className="text-emerald-400">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3 text-indigo-400" />
-                  <span>Copy</span>
-                </>
+
+            {/* Inspector Tab Content */}
+            <div className="p-3 flex-1 overflow-y-auto text-xs font-mono">
+              {/* Tab: Overview (High-Density 2-Column Key-Value List) */}
+              {activeInspectorTab === 'info' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                    <div className="p-2.5 rounded bg-slate-900/90 border border-slate-800">
+                      <span className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
+                        Executable
+                      </span>
+                      <span
+                        className="text-slate-200 truncate block font-medium text-[11px]"
+                        title={selectedNode.exe || selectedNode.name}
+                      >
+                        {selectedNode.exe || selectedNode.name}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded bg-slate-900/90 border border-slate-800">
+                      <span className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
+                        PID / PPID
+                      </span>
+                      <span className="text-slate-200 block font-medium text-[11px]">
+                        {selectedNode.pid} / {selectedNode.ppid ?? 'None'}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded bg-slate-900/90 border border-slate-800">
+                      <span className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
+                        Lifecycle
+                      </span>
+                      <span className="text-slate-200 block font-medium text-[11px]">
+                        +{selectedNode.startTimeSec.toFixed(2)}s →{' '}
+                        {selectedNode.endTimeSec ? `+${selectedNode.endTimeSec.toFixed(2)}s` : 'Active'}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded bg-slate-900/90 border border-slate-800">
+                      <span className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
+                        Threat Signatures
+                      </span>
+                      <span className="text-slate-200 block font-medium text-[11px]">
+                        {selectedNode.tags.length} ATT&amp;CK / Signals
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Context and Ancestry Information */}
+                  <div className="p-2.5 rounded bg-slate-900/90 border border-slate-800 space-y-2">
+                    <div className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">
+                      Process Context &amp; Ancestry
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Execution Status</span>
+                      <span className="text-slate-200 capitalize font-medium">
+                        {selectedNode.status} ({selectedNode.eventCount} events intercepted)
+                      </span>
+                    </div>
+                    {selectedNode.ppid && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Parent Process</span>
+                        <button
+                          type="button"
+                          onClick={() => onSelectPid(selectedNode.ppid!)}
+                          className="text-cyan-400 hover:text-cyan-300 hover:underline cursor-pointer flex items-center gap-1"
+                        >
+                          <span>Inspect PID {selectedNode.ppid}</span>
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                    {selectedNode.children && selectedNode.children.length > 0 && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Spawned Children</span>
+                        <span className="text-slate-200 font-medium">
+                          {selectedNode.children.length} sub-processes
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
-            </button>
-          </div>
-
-          {/* Inspector Navigation Tabs */}
-          <div className="flex items-center border-b border-subtle bg-surface/50 px-3 py-1 gap-1 text-[11px] font-mono">
-            <button
-              onClick={() => setActiveInspectorTab('info')}
-              className={`px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'info'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              Overview
-            </button>
-            <button
-              onClick={() => setActiveInspectorTab('network')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'network'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              <Globe className="h-3 w-3" />
-              <span>Sockets &amp; Sinks</span>
-              <span className="text-[9px] px-1 rounded bg-black/30">
-                {processNetworkSinks.length + processSocketEvents.length}
-              </span>
-            </button>
-            <button
-              onClick={() => setActiveInspectorTab('files')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'files'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              <FileText className="h-3 w-3" />
-              <span>Files</span>
-              <span className="text-[9px] px-1 rounded bg-black/30">
-                {processFileEvents.length}
-              </span>
-            </button>
-            <button
-              onClick={() => setActiveInspectorTab('registry')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'registry'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              <Database className="h-3 w-3" />
-              <span>Registry</span>
-              <span className="text-[9px] px-1 rounded bg-black/30">
-                {processRegistryEvents.length}
-              </span>
-            </button>
-            <button
-              onClick={() => {
-                setActiveInspectorTab('strings');
-                if (selectedNode && (!stringsCache[selectedNode.pid] || stringsCache[selectedNode.pid].length === 0)) {
-                  fetchStrings(selectedNode.pid);
-                }
-              }}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'strings'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              <Binary className="h-3 w-3" />
-              <span>Memory &amp; Strings</span>
-              <span className="text-[9px] px-1 rounded bg-black/30">
-                {stringsCache[selectedNode.pid]?.length || 0}
-              </span>
-            </button>
-            <button
-              onClick={() => setActiveInspectorTab('mitre')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded transition-colors ${
-                activeInspectorTab === 'mitre'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-muted hover:text-primary hover:bg-elevated'
-              }`}
-            >
-              <ShieldAlert className="h-3 w-3" />
-              <span>ATT&CK</span>
-              <span className="text-[9px] px-1 rounded bg-black/30">
-                {selectedNode.tags.length}
-              </span>
-            </button>
-          </div>
-
-          {/* Inspector Tab Content */}
-          <div className="p-3 flex-1 overflow-y-auto text-xs font-mono">
-            {/* Tab: Overview */}
-            {activeInspectorTab === 'info' && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <div className="p-2 rounded bg-inset border border-subtle">
-                  <div className="text-[10px] text-faint uppercase mb-0.5">Executable</div>
-                  <div className="text-slate-200 truncate" title={selectedNode.exe}>
-                    {selectedNode.exe || selectedNode.name}
-                  </div>
-                </div>
-
-                <div className="p-2 rounded bg-inset border border-subtle">
-                  <div className="text-[10px] text-faint uppercase mb-0.5">Process Lifecycle</div>
-                  <div className="text-slate-200">
-                    +{selectedNode.startTimeSec.toFixed(2)}s →{' '}
-                    {selectedNode.endTimeSec ? `+${selectedNode.endTimeSec.toFixed(2)}s` : 'Active'}
-                  </div>
-                </div>
-
-                <div className="p-2 rounded bg-inset border border-subtle">
-                  <div className="text-[10px] text-faint uppercase mb-0.5">Status</div>
-                  <div className="text-slate-200 capitalize">
-                    {selectedNode.status} ({selectedNode.eventCount} total events)
-                  </div>
-                </div>
-
-                <div className="p-2 rounded bg-inset border border-subtle">
-                  <div className="text-[10px] text-faint uppercase mb-0.5">Parent PID</div>
-                  <div className="text-slate-200">
-                    {selectedNode.ppid ? selectedNode.ppid : 'None (Root Node)'}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* Tab: Network Sinks & Sockets */}
             {activeInspectorTab === 'network' && (
@@ -885,7 +949,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             )}
           </div>
         </div>
-      )}
-    </div>
-  );
+      </>
+    )}
+  </div>
+);
 };

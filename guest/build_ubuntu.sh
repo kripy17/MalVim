@@ -84,18 +84,21 @@ fi
 
 mkdir -p "${OUTPUT_DIR}"
 
-# 2. Check existing image
-if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
-  echo "[i] Existing base image found at: ${IMAGE_PATH}"
-  echo "    Use --force to rebuild. Exiting cleanly."
-  exit 0
-fi
-
 if [[ "${DRY_RUN}" == true ]]; then
   echo "[dry-run] Target image path: ${IMAGE_PATH}"
   echo "[dry-run] Target disk size:  ${DISK_SIZE}"
   echo "[dry-run] Download source:   ${UBUNTU_MINIMAL_URL}"
+  if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
+    echo "[dry-run] Existing base image present (would skip without --force)."
+  fi
   echo "[dry-run] Dry-run complete. No changes made."
+  exit 0
+fi
+
+# 2. Check existing image
+if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
+  echo "[i] Existing base image found at: ${IMAGE_PATH}"
+  echo "    Use --force to rebuild. Exiting cleanly."
   exit 0
 fi
 
