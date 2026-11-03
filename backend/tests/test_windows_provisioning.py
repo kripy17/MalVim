@@ -84,9 +84,8 @@ def test_autounattend_xml_schema_and_drivers(repo_root: Path):
     assert "vioserial" in xml_text
     assert "balloon" in xml_text
 
-    # Verify Disk Partitioning (EFI, MSR, Primary)
+    # Verify Disk Partitioning (MBR / Primary partitions)
     assert "<WillWipeDisk>true</WillWipeDisk>" in xml_text
-    assert "<Type>EFI</Type>" in xml_text
     assert "<Type>Primary</Type>" in xml_text
 
     # Verify Automated Account & AutoLogon
@@ -177,6 +176,7 @@ async def test_windows_offline_fallback(tmp_path: Path):
     cfg = SessionConfig(
         session_id="win-fallback-01",
         os_profile=OSProfile.WINDOWS_10,
+        custom_base_image=tmp_path / "nonexistent_base_win10.qcow2",
         custom_sessions_dir=tmp_path,
     )
     session = HypervisorSession(config=cfg, vnc_display=8, ws_port=6088)
