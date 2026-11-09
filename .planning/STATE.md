@@ -1,8 +1,8 @@
 # Project State
 
-**Current Milestone**: v1.5 Windows 10 In-Guest Telemetry & Memory Carving Live Validation  
-**Current Phase**: Phase 16 (Windows 10 Telemetry & Memory Carving Live Validation)  
-**Status**: Milestone v1.5 Executed & Verified ✓  
+**Current Milestone**: v1.6 Headless Server-Side PDF Dossier Generation & Export Integration  
+**Current Phase**: Phase 17 (Headless Server-Side PDF Dossier Generation & Export Integration)  
+**Status**: Milestone v1.6 Executed & Verified ✓  
 **Last Updated**: 2026-11-09  
 
 ## Summary
@@ -18,6 +18,11 @@
   - **Sysmon & Memory Carving Unit Suite (`WIN-02`)**: Verified 17/17 tests passing in `backend/tests/test_win_agent.py` and `backend/tests/test_windows_provisioning.py` for Sysmon XML event normalization (IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving.
   - **Live Windows 10 Detonation Execution (`WIN-03`)**: Executed live detonation of `samples/eicar.com` on `windows_10` microVM. Verified COW overlay lifecycle (created in 709ms, cleanly unlinked), QEMU PID 45978, zero lingering processes, and persistent SQLite archival in `~/.malvim/vault.db` (`session=sess_det_1a1c0a6cdbc`, `score=60`, `verdict=MALICIOUS`, `os_profile=windows_10`). Persisted evidence in `experiments/detonation_windows_10_20261109_141218.json`.
   - **Frontend Readiness & File Auto-Routing (`WIN-04`)**: Verified `SampleUploadModal.tsx` queries `/api/v1/system/profiles` for Windows 10 image presence (`12067.81 MB`), auto-detects Windows executables/scripts (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com`), and presents pulsing green "Ready" status badge.
+- **Milestone v1.6 (Headless Server-Side PDF Dossier Generation & Export Integration)**:
+  - **PDF Generation Engine (`PDF-01`)**: Built clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` consuming `report.json` to compile executive forensic dossiers (Verdict banner with score/severity, Section 1 process tree & causality hierarchy, Section 2 MITRE ATT&CK mapping, Section 3 network IOCs & dropped artifact hashes, Section 4 deterministic verdict scoring provenance). Compiles headlessly via Chromium with pure-python ReportLab fallback.
+  - **FastAPI Endpoint Wiring (`PDF-02`)**: Wired `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, `Content-Disposition: attachment; filename="OpenWare_Dossier_{session_id}.pdf"`, and transparent session directory caching at `sessions_dir/{session_id}/report.pdf`.
+  - **Frontend Export Integration (`PDF-03`)**: Updated `frontend/src/components/modals/ExportReportModal.tsx` to directly download server-compiled PDF via `/api/v1/sessions/${activeSessionId}/report.pdf`, with automatic fallback to `window.print()` if offline or unreachable.
   - **Verification Gate**:
-    - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 2.94s).
-    - `pytest backend/tests/` -> 181/181 tests passed (100% pass across all 37 test modules in 10.83s).
+    - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 3.38s).
+    - `pytest backend/tests/` -> 183/183 tests passed (100% pass across all 37 test modules in 13.42s).
+    - `curl -sI http://127.0.0.1:8000/api/v1/sessions/{id}/report.pdf` -> HTTP 200 OK (`application/pdf`, 124KB `%PDF-1.4%`).

@@ -919,7 +919,7 @@ async def get_session_report(session_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
 
-@router.get("/{session_id}/report.json")
+@router.api_route("/{session_id}/report.json", methods=["GET", "HEAD"])
 async def download_session_report_json(session_id: str) -> FileResponse:
     """Download forensic JSON bundle as an attachment."""
     manager = get_manager()
@@ -939,7 +939,7 @@ async def download_session_report_json(session_id: str) -> FileResponse:
     )
 
 
-@router.get("/{session_id}/report.html")
+@router.api_route("/{session_id}/report.html", methods=["GET", "HEAD"])
 async def get_session_html_report(session_id: str, download: bool = False) -> Response:
     """Serve standalone, self-contained HTML forensic report."""
     manager = get_manager()
@@ -958,6 +958,49 @@ async def get_session_html_report(session_id: str, download: bool = False) -> Re
         headers["Content-Disposition"] = f'attachment; filename="malvim_report_{session_id}.html"'
 
     return Response(content=html_content, media_type="text/html", headers=headers)
+
+
+@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])
+async def download_session_report_pdf(session_id: str, force: bool = False) -> FileResponse:
+    """Download executive forensic PDF dossier as an attachment."""
+    from ..reporting.pdf_generator import generate_session_pdf
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+
+    if not session_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    report_json_path = session_dir / "report.json"
+    report_data = None
+    if not report_json_path.exists():
+        if session:
+            report_data, _ = session.generate_report()
+        else:
+            raise HTTPException(status_code=404, detail=f"Report data for session {session_id} not found")
+    else:
+        try:
+            report_data = json.loads(report_json_path.read_text(encoding="utf-8"))
+        except Exception:
+            if session:
+                report_data, _ = session.generate_report()
+
+    pdf_path = generate_session_pdf(
+        session_dir=session_dir,
+        session_id=session_id,
+        report_data=report_data,
+        force_regenerate=force,
+    )
+
+    if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+        raise HTTPException(status_code=500, detail="Failed to compile PDF dossier")
+
+    return FileResponse(
+        path=str(pdf_path.resolve()),
+        media_type="application/pdf",
+        filename=f"OpenWare_Dossier_{session_id}.pdf",
+    )
 
 
 @router.get("/{session_id}/sample")

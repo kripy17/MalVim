@@ -1,7 +1,7 @@
-# Requirements: OpenWare Milestones v1.1, v1.2, v1.3, v1.4 & v1.5
+# Requirements: OpenWare Milestones v1.1, v1.2, v1.3, v1.4, v1.5 & v1.6
 
 **Defined:** 2026-11-08  
-**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, genuine forensic artifact export, and validated Windows 10 Sysmon/pe-sieve hypervisor integration.
+**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, genuine forensic artifact export, validated Windows 10 Sysmon/pe-sieve hypervisor integration, and server-side executive PDF dossier compilation.
 
 ## Milestone v1.1 Requirements (UI Parity - Validated)
 
@@ -67,6 +67,13 @@
 - [x] **WIN-03**: Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
 - [x] **WIN-04**: Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
 
+## Milestone v1.6 Requirements (Headless Server-Side PDF Dossier Generation - Validated)
+
+### 11. Headless Server-Side PDF Dossier Generation & Export Integration
+- [x] **PDF-01**: Clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` with executive verdict banner, process causality hierarchy, MITRE ATT&CK mapping, network IOCs, and verdict provenance breakdown. Headless Chromium execution with pure-python ReportLab fallback.
+- [x] **PDF-02**: FastAPI endpoint `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, attachment header, and on-disk caching at `sessions_dir/{session_id}/report.pdf`.
+- [x] **PDF-03**: `ExportReportModal.tsx` directly downloads the compiled server PDF with `window.print()` fallback on offline failure.
+
 ## Traceability Matrix
 
 | Requirement | Phase | Status |
@@ -81,3 +88,4 @@
 | ENG-01..ENG-04 | Phase 14 | Validated |
 | EXP-01..EXP-03 | Phase 15 | Validated |
 | WIN-01..WIN-04 | Phase 16 | Validated |
+| PDF-01..PDF-03 | Phase 17 | Validated |

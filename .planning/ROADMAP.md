@@ -20,7 +20,11 @@
   - Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
   - Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
   - Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
+- **Phase 17 (Milestone v1.6)**: Headless Server-Side PDF Dossier Generation & Export Integration (Completed ✓)
+  - Clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` with executive verdict banner, process causality hierarchy, MITRE ATT&CK mapping, network IOCs, and verdict provenance breakdown. Headless Chromium execution with pure-python ReportLab fallback.
+  - FastAPI endpoint `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, attachment header, and on-disk caching at `sessions_dir/{session_id}/report.pdf`.
+  - `ExportReportModal.tsx` directly downloads the compiled server PDF with `window.print()` fallback on offline failure.
 
 ---
 
-## Active Milestone: None (All Current Phases 1–16 Completed & Verified)
+## Active Milestone: None (All Current Phases 1–17 Completed & Verified)

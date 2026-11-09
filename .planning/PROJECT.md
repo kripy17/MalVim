@@ -8,9 +8,9 @@ OpenWare is a local-first, air-gapped malware analysis workbench built on Linux 
 
 100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox).
 
-## Current Milestone: v1.5 Windows 10 In-Guest Telemetry & Memory Carving Live Validation (Archived ✓)
+## Current Milestone: v1.6 Headless Server-Side PDF Dossier Generation & Export Integration (Archived ✓)
 
-Validate live QEMU/KVM Windows 10 Pro guest execution, VirtIO serial pipe IPC, Sysmon event normalization, pe-sieve memory carving, COW overlay lifecycle, and UI environment integration.
+Deliver an air-gapped server-side PDF dossier compilation engine (`report.pdf`), FastAPI endpoint wiring (`GET /api/v1/sessions/{session_id}/report.pdf`), on-disk caching, and frontend modal export integration.
 
 ## Requirements
 
@@ -41,10 +41,14 @@ Validate live QEMU/KVM Windows 10 Pro guest execution, VirtIO serial pipe IPC, S
   - [x] **WIN-02**: Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
   - [x] **WIN-03**: Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
   - [x] **WIN-04**: Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
-- [x] 181 passing backend tests in `pytest backend/tests/`.
+- [x] Phase 17 (Milestone v1.6 Headless Server-Side PDF Dossier Generation):
+  - [x] **PDF-01**: Clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` with executive verdict banner, process causality hierarchy, MITRE ATT&CK mapping, network IOCs, and verdict provenance breakdown. Headless Chromium execution with pure-python ReportLab fallback.
+  - [x] **PDF-02**: FastAPI endpoint `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, attachment header, and on-disk caching at `sessions_dir/{session_id}/report.pdf`.
+  - [x] **PDF-03**: `ExportReportModal.tsx` directly downloads the compiled server PDF with `window.print()` fallback on offline failure.
+- [x] 183 passing backend tests in `pytest backend/tests/`.
 
 ### Active
-- None (All milestones v1.1 through v1.5 validated).
+- None (All milestones v1.1 through v1.6 validated).
 
 ### Out of Scope
 - Cloud telemetry streaming or SaaS reliance (OpenWare remains 100% air-gapped and local-first).

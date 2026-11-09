@@ -84,3 +84,158 @@ def test_generate_json_and_html_reports():
         assert "Network Interceptions & Sinks" in html_content
         assert "evil.org" in html_content
         assert "var(--bg-primary)" in html_content  # Verifies zero-CDN dark tokens
+
+
+def test_generate_pdf_report_and_fallback():
+    """Verify clean-room server-side executive PDF generation and ReportLab fallback."""
+    from app.reporting.pdf_generator import generate_pdf_report, _generate_reportlab_pdf
+
+    sample_report = {
+        "session_id": "sess_pdf_unit",
+        "generated_at": "2026-11-09T14:00:00Z",
+        "duration_sec": 45,
+        "sample": {
+            "name": "trojan_stealer.exe",
+            "size_bytes": 10240,
+            "architecture": "PE32+ x86_64",
+            "mime_type": "application/x-dosexec",
+            "hashes": {
+                "sha256": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+                "md5": "0123456789abcdef0123456789abcdef",
+                "sha1": "0123456789abcdef0123456789abcdef01234567",
+            },
+        },
+        "verdict": {
+            "verdict": "MALICIOUS",
+            "score": 85,
+            "confidence": 0.95,
+            "mitreTechniques": [
+                {"id": "T1059.004", "name": "Unix Shell", "tactic": "Execution", "count": 2},
+                {"id": "T1003.008", "name": "/etc/passwd Stealer", "tactic": "Credential Access", "count": 1},
+            ],
+            "score_breakdown": [
+                {
+                    "rule": "YARA: Infostealer_Memory_Pattern",
+                    "technique_id": "T1003.008",
+                    "points": 50,
+                    "category": "memory",
+                    "reason": "Dumped unbacked executable memory segment",
+                },
+                {
+                    "rule": "C2 Domain Exfiltration",
+                    "technique_id": "T1071.001",
+                    "points": 35,
+                    "category": "network",
+                    "reason": "Outbound HTTP POST to fake sink gate",
+                },
+            ],
+        },
+        "process_tree": [
+            {
+                "pid": 101,
+                "ppid": 1,
+                "name": "trojan_stealer.exe",
+                "cmdline": "./trojan_stealer.exe --daemon",
+                "spawn_time": 0.5,
+                "severity": "malicious",
+            }
+        ],
+        "network_sinks": [
+            {
+                "type": "http",
+                "request": "POST /gate.php HTTP/1.1",
+                "response": "HTTP/1.1 200 OK",
+                "relative_sec": 1.2,
+                "bytes": 512,
+                "status": "sinked",
+            }
+        ],
+        "dropped_artifacts": [
+            {
+                "path": "C:\\Windows\\Temp\\payload.bin",
+                "sha256": "1122334455667788990011223344556677889900112233445566778899001122",
+                "size_bytes": 2048,
+                "threat_verdict": "malicious",
+            }
+        ],
+    }
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_pdf = Path(tmpdir) / "report.pdf"
+
+        # 1. Primary PDF generation (Chromium or fallback)
+        pdf_bytes = generate_pdf_report(sample_report, output_path=out_pdf, force_regenerate=True)
+        assert out_pdf.exists()
+        assert out_pdf.stat().st_size > 0
+        assert pdf_bytes.startswith(b"%PDF-")
+
+        # 2. Verify caching returns identical bytes
+        cached_bytes = generate_pdf_report(sample_report, output_path=out_pdf, force_regenerate=False)
+        assert cached_bytes == pdf_bytes
+
+        # 3. Explicit pure-python ReportLab fallback
+        rl_pdf = Path(tmpdir) / "reportlab.pdf"
+        rl_bytes = _generate_reportlab_pdf(sample_report, output_path=rl_pdf)
+        assert rl_pdf.exists()
+        assert rl_pdf.stat().st_size > 0
+        assert rl_bytes.startswith(b"%PDF-")
+
+
+def test_api_download_session_report_pdf():
+    """Verify GET /api/v1/sessions/{session_id}/report.pdf returns FileResponse attachment."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.api.sessions import get_manager
+
+    manager = get_manager()
+    session_id = "sess_pdf_api_test"
+    session_dir = manager.sessions_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+
+    report_file = session_dir / "report.json"
+    report_data = {
+        "session_id": session_id,
+        "generated_at": "2026-11-09T14:30:00Z",
+        "duration_sec": 60,
+        "sample": {
+            "name": "miner.sh",
+            "size_bytes": 512,
+            "hashes": {
+                "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            },
+        },
+        "verdict": {
+            "verdict": "MALICIOUS",
+            "score": 90,
+            "mitreTechniques": [{"id": "T1496", "name": "Resource Hijacking", "tactic": "Impact", "count": 1}],
+            "score_breakdown": [
+                {"rule": "XMRig Miner", "technique_id": "T1496", "points": 90, "category": "execution", "reason": "Miner loop"}
+            ],
+        },
+        "process_tree": [
+            {"pid": 200, "ppid": 1, "name": "miner.sh", "cmdline": "/bin/sh miner.sh", "spawn_time": 0.2, "severity": "malicious"}
+        ],
+        "network_sinks": [
+            {"type": "dns", "request": "pool.supportxmr.com", "response": "192.168.100.2", "relative_sec": 0.5, "bytes": 64, "status": "sinked"}
+        ],
+    }
+    report_file.write_text(json.dumps(report_data), encoding="utf-8")
+
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/v1/sessions/{session_id}/report.pdf")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert f"OpenWare_Dossier_{session_id}.pdf" in response.headers["content-disposition"]
+        assert response.content.startswith(b"%PDF-")
+        assert len(response.content) > 1000
+
+        # Verify cached report.pdf was created in session directory
+        cached_pdf = session_dir / "report.pdf"
+        assert cached_pdf.exists()
+        assert cached_pdf.stat().st_size > 0
+    finally:
+        import shutil
+        if session_dir.exists():
+            shutil.rmtree(session_dir, ignore_errors=True)
+

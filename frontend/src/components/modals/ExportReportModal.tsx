@@ -48,20 +48,45 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleExport = (key: string, label: string, action: () => void) => {
+  const handleExport = (key: string, label: string, action: () => void | Promise<void>) => {
     setExportingKey(key);
     setToastMsg(`Preparing ${label}...`);
-    try {
-      action();
-      setTimeout(() => {
+    Promise.resolve()
+      .then(() => action())
+      .then(() => {
+        setTimeout(() => {
+          setExportingKey(null);
+          setToastMsg(`✓ ${label} exported successfully`);
+          setTimeout(() => setToastMsg(null), 3000);
+        }, 700);
+      })
+      .catch((err) => {
+        console.warn(`Export error for ${label}:`, err);
         setExportingKey(null);
-        setToastMsg(`✓ ${label} exported successfully`);
+        setToastMsg(`Failed to export ${label}`);
         setTimeout(() => setToastMsg(null), 3000);
-      }, 700);
-    } catch {
-      setExportingKey(null);
-      setToastMsg(`Failed to export ${label}`);
-      setTimeout(() => setToastMsg(null), 3000);
+      });
+  };
+
+  const downloadPdfDossier = async () => {
+    const pdfUrl = `/api/v1/sessions/${activeSessionId}/report.pdf`;
+    try {
+      const resp = await fetch(pdfUrl);
+      if (!resp.ok) {
+        throw new Error(`PDF endpoint returned ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      triggerDownload(blobUrl, `OpenWare_Dossier_${activeSessionId}.pdf`);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch (err) {
+      console.warn('Server-side PDF download failed, falling back to window.print():', err);
+      const printWin = window.open(`/api/v1/sessions/${activeSessionId}/report.html`, '_blank');
+      if (printWin) {
+        printWin.onload = () => {
+          printWin.print();
+        };
+      }
     }
   };
 
@@ -115,19 +140,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             </div>
             <button
               disabled={exportingKey !== null}
-              onClick={() =>
-                handleExport('pdf', 'Executive PDF', () => {
-                  const printWin = window.open(`/api/v1/sessions/${activeSessionId}/report.html`, '_blank');
-                  if (printWin) {
-                    printWin.onload = () => {
-                      printWin.print();
-                    };
-                  }
-                })
-              }
+              onClick={() => handleExport('pdf', 'Executive PDF Dossier', downloadPdfDossier)}
               className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              {exportingKey === 'pdf' ? '⏳ Preparing...' : '⬇ Print / Save PDF'}
+              {exportingKey === 'pdf' ? '⏳ Preparing...' : '⬇ Download PDF Dossier'}
             </button>
           </div>
 
