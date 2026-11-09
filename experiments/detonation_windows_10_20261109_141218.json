@@ -1,0 +1,29 @@
+{
+  "status": "SUCCESS",
+  "session_id": "sess_det_1a1c0a6cdbc",
+  "os_profile": "windows_10",
+  "sample_name": "eicar.com",
+  "timestamp_utc": "2026-11-09T14:11:59.463081+00:00",
+  "hypervisor": {
+    "qemu_pid": 45978,
+    "overlay_creation_ms": 709.21,
+    "kvm_accelerated": true,
+    "overlay_unlinked": true
+  },
+  "telemetry": {
+    "events_streamed": 0,
+    "network_sinks_captured": 0,
+    "final_verdict": "MALICIOUS",
+    "final_score": 60
+  },
+  "vault_verification": {
+    "archived_in_db": true,
+    "db_row_id": "sess_det_1a1c0a6cdbc",
+    "db_os_profile": "windows_10",
+    "total_sessions": 14
+  },
+  "test_suite": {
+    "pytest_passed": 181,
+    "frontend_build_errors": 0
+  }
+}

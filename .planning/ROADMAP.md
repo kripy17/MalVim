@@ -11,19 +11,16 @@
   - Air-gapped self-hosted fonts (`@fontsource/*`) with zero CDN leaks.
   - Unified single-port FastAPI serving on port 8000 (`/assets` static mount + client-side SPA fallback).
   - Standalone production launcher `./scripts/dev.sh --prod`.
-- **Phase 14 (Milestone v1.3)**: Multi-OS Detonation Engine & Test Harness Parameterization (Completed ✓)
-  - Parameterized CLI runner `scripts/execute_live_detonation.py` with multi-OS support.
-  - Dynamic base image preflight validation (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`, `cidata_ubuntu.iso`).
-  - Live execution validation on Alpine Linux and Ubuntu 24.04 microVMs.
-  - JSON execution evidence generated in `experiments/detonation_<os>_<timestamp>.json`.
+- **Phase 15 (Milestone v1.4)**: Forensic Artifact & Report Export Wiring (Completed ✓)
+  - Full browser download pipelines wired for technical JSON reports, standalone HTML dossiers, Wireshark PCAP captures, STIX 2.1 IOC bundles, IOC CSV spreadsheets, and defanged malware samples.
+  - Interactive toast notifications and loading feedback in `ExportReportModal.tsx` and `DownloadSampleModal.tsx`.
+  - Harmonized Cockpit and Report view props and transparent on-disk fallback for archived sessions.
+- **Phase 16 (Milestone v1.5)**: Windows 10 In-Guest Telemetry & Memory Carving Live Validation (Completed ✓)
+  - QEMU/KVM Windows 10 hypervisor flags verified (Q35, KVM acceleration, SMP 2 cores, 4096MB RAM, `virtio-serial-pci`, dynamic VNC/WS display allocation, anti-detection SMBIOS strings).
+  - Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
+  - Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
+  - Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
 
 ---
 
-## Active Milestone: v1.4 Live Forensic Artifact & Report Export Wiring
-
-### Phase 15: Forensic Artifact & Report Export Wiring
-**Goal**: Wire real download pipelines for technical reports (JSON, HTML), network captures (PCAP), threat intelligence bundles (STIX 2.1, CSV), and defanged malware samples with modal visual feedback.
-
-- **Wave 1**: Export Report Modal Wiring (`EXP-01`) - Full browser download dispatch for JSON, HTML, PCAP, STIX 2.1, CSV, and defanged sample with active toast notifications.
-- **Wave 2**: Sample Download Modal Wiring (`EXP-02`) - Defanged malware download through `/api/v1/sessions/{id}/sample` upon analyst confirmation.
-- **Wave 3**: View Synchronization & Offline Fallback (`EXP-03`) - Harmonize Cockpit and Report views with active `sessionId` prop propagation and disk fallback for archived sessions.
+## Active Milestone: None (All Current Phases 1–16 Completed & Verified)

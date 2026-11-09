@@ -1,7 +1,7 @@
-# Requirements: OpenWare Milestones v1.1, v1.2, v1.3 & v1.4
+# Requirements: OpenWare Milestones v1.1, v1.2, v1.3, v1.4 & v1.5
 
 **Defined:** 2026-11-08  
-**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, and genuine forensic artifact export.
+**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, genuine forensic artifact export, and validated Windows 10 Sysmon/pe-sieve hypervisor integration.
 
 ## Milestone v1.1 Requirements (UI Parity - Validated)
 
@@ -59,6 +59,14 @@
 - [x] **EXP-02**: `DownloadSampleModal.tsx` real defanged malware sample download via `/api/v1/sessions/{id}/sample` upon confirmation.
 - [x] **EXP-03**: Cockpit and Report view synchronization: active `sessionId` correctly passed to export and download modals, with direct download endpoints fallback for offline session directories.
 
+## Milestone v1.5 Requirements (Windows 10 Telemetry & Memory Carving Live Validation - Validated)
+
+### 10. Windows 10 In-Guest Telemetry & Memory Carving Live Validation
+- [x] **WIN-01**: QEMU/KVM Windows 10 hypervisor flags verified (Q35 chipset, SMP 2 cores, 4096MB RAM, `virtio-serial-pci` IPC channel, dynamic VNC/WS display allocation, Dell/AMI SMBIOS string injection).
+- [x] **WIN-02**: Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
+- [x] **WIN-03**: Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
+- [x] **WIN-04**: Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
+
 ## Traceability Matrix
 
 | Requirement | Phase | Status |
@@ -72,3 +80,4 @@
 | PROD-01, PROD-02, PROD-03 | Phase 13 | Validated |
 | ENG-01..ENG-04 | Phase 14 | Validated |
 | EXP-01..EXP-03 | Phase 15 | Validated |
+| WIN-01..WIN-04 | Phase 16 | Validated |

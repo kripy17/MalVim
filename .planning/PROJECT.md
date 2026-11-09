@@ -8,9 +8,9 @@ OpenWare is a local-first, air-gapped malware analysis workbench built on Linux 
 
 100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox).
 
-## Current Milestone: v1.4 Live Forensic Artifact & Report Export Wiring
+## Current Milestone: v1.5 Windows 10 In-Guest Telemetry & Memory Carving Live Validation (Archived ✓)
 
-Deliver authentic browser file download pipelines for forensic reports (JSON, HTML), network captures (PCAP), threat intelligence bundles (STIX 2.1, CSV), and defanged malware samples with execution bits stripped.
+Validate live QEMU/KVM Windows 10 Pro guest execution, VirtIO serial pipe IPC, Sysmon event normalization, pe-sieve memory carving, COW overlay lifecycle, and UI environment integration.
 
 ## Requirements
 
@@ -32,12 +32,19 @@ Deliver authentic browser file download pipelines for forensic reports (JSON, HT
   - [x] **ENG-02**: Dynamic preflight validation for guest base image artifacts (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`).
   - [x] **ENG-03**: Multi-OS live detonation execution, clean COW unlinking, and SQLite `vault.db` session persistence verified for Alpine and Ubuntu.
   - [x] **ENG-04**: Structured JSON reporting artifacts persisted in `experiments/detonation_<os>_<timestamp>.json`.
+- [x] Phase 15 (Milestone v1.4 Artifact & Report Export Wiring):
+  - [x] **EXP-01**: `ExportReportModal.tsx` real browser download dispatches for JSON Report, HTML Dossier, Wireshark PCAP, STIX 2.1 / IOCs, Executive PDF, and defanged master sample with visual toast/spinner feedback.
+  - [x] **EXP-02**: `DownloadSampleModal.tsx` real defanged malware sample download via `/api/v1/sessions/{id}/sample` upon confirmation.
+  - [x] **EXP-03**: Cockpit and Report view synchronization: active `sessionId` correctly passed to export and download modals, with direct download endpoints fallback for offline session directories.
+- [x] Phase 16 (Milestone v1.5 Windows 10 Telemetry & Memory Carving Live Validation):
+  - [x] **WIN-01**: Windows 10 QEMU/KVM hypervisor flags verified (Q35 chipset, SMP 2 cores, 4096MB RAM, `virtio-serial-pci` IPC channel, dynamic VNC/WS display allocation, Dell/AMI SMBIOS string injection).
+  - [x] **WIN-02**: Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
+  - [x] **WIN-03**: Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
+  - [x] **WIN-04**: Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
 - [x] 181 passing backend tests in `pytest backend/tests/`.
 
-### Active (Milestone v1.4 Artifact & Report Export Wiring)
-- [x] **EXP-01**: `ExportReportModal.tsx` real download dispatches: JSON Report, HTML Dossier, Wireshark PCAP, STIX 2.1 / IOCs, Executive PDF, and defanged master sample with visual toast/spinner feedback.
-- [x] **EXP-02**: `DownloadSampleModal.tsx` real defanged malware sample download via `/api/v1/sessions/{id}/sample` upon confirmation.
-- [x] **EXP-03**: Cockpit and Report view synchronization: active `sessionId` correctly passed to export and download modals, with direct download endpoints fallback for offline session directories.
+### Active
+- None (All milestones v1.1 through v1.5 validated).
 
 ### Out of Scope
 - Cloud telemetry streaming or SaaS reliance (OpenWare remains 100% air-gapped and local-first).

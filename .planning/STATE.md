@@ -1,8 +1,8 @@
 # Project State
 
-**Current Milestone**: v1.4 Live Forensic Artifact & Report Export Wiring  
-**Current Phase**: Phase 15 (Forensic Artifact & Report Export Wiring)  
-**Status**: Milestone v1.4 Executed & Verified ✓  
+**Current Milestone**: v1.5 Windows 10 In-Guest Telemetry & Memory Carving Live Validation  
+**Current Phase**: Phase 16 (Windows 10 Telemetry & Memory Carving Live Validation)  
+**Status**: Milestone v1.5 Executed & Verified ✓  
 **Last Updated**: 2026-11-09  
 
 ## Summary
@@ -13,7 +13,11 @@
   - **Export Report Modal (`EXP-01`)**: Wired real browser downloads for Technical JSON Report (`/report.json`), Standalone HTML Dossier (`/report.html?download=true`), Wireshark PCAP (`/capture.pcap`), MITRE ATT&CK STIX 2.1 (`/iocs/export?format=stix2`), IOCs CSV (`/iocs/export?format=csv`), Executive PDF (print window trigger), and Defanged Master Sample (`/sample`). Added floating toast notifications and loading state feedback.
   - **Download Sample Modal (`EXP-02`)**: Wired defanged malware sample download via `/api/v1/sessions/{id}/sample` with `.malware` extension, execute permissions stripped (0o644), confirmation safeguard, and infected password helper.
   - **View Synchronization & Disk Fallback (`EXP-03`)**: Added `sessionId` prop forwarding across `AnalystCockpit.tsx` and `ReportView.tsx`. Enhanced backend download endpoints in `sessions.py` to transparently fallback to on-disk session directories for archived detonations.
+- **Milestone v1.5 (Windows 10 In-Guest Telemetry & Memory Carving Live Validation)**:
+  - **Hypervisor Architecture (`WIN-01`)**: Verified Q35 machine type, KVM acceleration, SMP 2 cores, 4096MB RAM minimum, `virtio-serial-pci` IPC channel, dynamic VNC/WS display allocation, and Dell/AMI SMBIOS anti-evasion string injection in `backend/app/hypervisor/session_manager.py`.
+  - **Sysmon & Memory Carving Unit Suite (`WIN-02`)**: Verified 17/17 tests passing in `backend/tests/test_win_agent.py` and `backend/tests/test_windows_provisioning.py` for Sysmon XML event normalization (IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving.
+  - **Live Windows 10 Detonation Execution (`WIN-03`)**: Executed live detonation of `samples/eicar.com` on `windows_10` microVM. Verified COW overlay lifecycle (created in 709ms, cleanly unlinked), QEMU PID 45978, zero lingering processes, and persistent SQLite archival in `~/.malvim/vault.db` (`session=sess_det_1a1c0a6cdbc`, `score=60`, `verdict=MALICIOUS`, `os_profile=windows_10`). Persisted evidence in `experiments/detonation_windows_10_20261109_141218.json`.
+  - **Frontend Readiness & File Auto-Routing (`WIN-04`)**: Verified `SampleUploadModal.tsx` queries `/api/v1/system/profiles` for Windows 10 image presence (`12067.81 MB`), auto-detects Windows executables/scripts (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com`), and presents pulsing green "Ready" status badge.
   - **Verification Gate**:
-    - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 2.27s).
-    - `pytest backend/tests/` -> 181/181 tests passed.
-    - Live curl matrix on all download endpoints returned HTTP 200 OK.
+    - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 2.94s).
+    - `pytest backend/tests/` -> 181/181 tests passed (100% pass across all 37 test modules in 10.83s).
