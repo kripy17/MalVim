@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTelemetryContext } from '../context/TelemetryContext';
+import { ExportReportModal, DownloadSampleModal } from '../components/modals';
 
 export const ReportView: React.FC = () => {
   const navigate = useNavigate();
@@ -11,6 +12,8 @@ export const ReportView: React.FC = () => {
 
   const { session, verdict, events = [], networkSinks = [], setShowDetonateModal, rehydrateSession } = useTelemetryContext();
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   useEffect(() => {
     if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === session.id) {
@@ -113,20 +116,24 @@ export const ReportView: React.FC = () => {
     setTimeout(() => setCopyFeedback(null), 2000);
   };
 
+  const activeSessionId = (targetSessionId && targetSessionId !== 'standby')
+    ? targetSessionId
+    : (session.id !== 'standby' ? session.id : 'standby');
+
   const handlePrint = () => {
     window.print();
   };
 
   const handleDownloadJson = () => {
-    window.open(`/api/v1/sessions/${session.id}/report.json`, '_blank');
+    window.open(`/api/v1/sessions/${activeSessionId}/report.json`, '_blank');
   };
 
   const handleDownloadPcap = () => {
-    window.open(`/api/v1/sessions/${session.id}/pcap`, '_blank');
+    window.open(`/api/v1/sessions/${activeSessionId}/capture.pcap`, '_blank');
   };
 
   const handleDownloadSample = () => {
-    window.open(`/api/v1/sessions/${session.id}/sample`, '_blank');
+    setShowDownloadModal(true);
   };
 
   return (
@@ -155,7 +162,7 @@ export const ReportView: React.FC = () => {
             <div className="toolbar-brand-text">
               OPENWARE <span style={{ color: '#00b4d8' }}>v0.1</span>
             </div>
-            <span className="report-meta-pill">TASK #{taskId}</span>
+            <span className="report-meta-pill">TASK #{activeSessionId}</span>
             <span className="report-meta-pill hidden sm:inline-block">EXECUTIVE ANALYSIS DOSSIER</span>
           </div>
 
@@ -163,13 +170,22 @@ export const ReportView: React.FC = () => {
             <button className="hbtn" onClick={handlePrint} title="Printable dossier">
               🖨️ Print / PDF
             </button>
+            <button className="hbtn" onClick={() => setShowExportModal(true)} title="Export all artifacts">
+              📑 Export Artifacts
+            </button>
             <button className="hbtn" onClick={handleDownloadJson} title="Export full JSON">
               📄 Download JSON
             </button>
             <button className="hbtn" onClick={handleDownloadPcap} title="Download network PCAP">
               🦈 Download PCAP
             </button>
-            <button className="hbtn" onClick={() => handleCopy('STIX 2.1 Bundle Exported', 'STIX 2.1')}>
+            <button
+              className="hbtn"
+              onClick={() => {
+                window.open(`/api/v1/sessions/${activeSessionId}/iocs/export?format=stix2`, '_blank');
+                handleCopy('STIX 2.1 Bundle Exported', 'STIX 2.1');
+              }}
+            >
               🎯 STIX 2.1
             </button>
             <button
@@ -620,6 +636,22 @@ export const ReportView: React.FC = () => {
           </table>
         </div>
       </div>
+
+      <ExportReportModal
+        isOpen={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        sampleName={sampleName}
+        taskId={activeSessionId}
+        sessionId={activeSessionId}
+      />
+      <DownloadSampleModal
+        isOpen={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        sampleName={sampleName}
+        sha256={sha256}
+        sessionId={activeSessionId}
+        taskId={activeSessionId}
+      />
     </div>
   );
 };

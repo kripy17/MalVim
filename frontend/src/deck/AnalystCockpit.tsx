@@ -596,6 +596,7 @@ export const AnalystCockpit: React.FC = () => {
         onClose={() => setShowExportModal(false)}
         sampleName={session.sample?.name || 'sample.bin'}
         taskId={session.id}
+        sessionId={session.id}
       />
       <MitreMatrixModal
         isOpen={showMitreModal}
@@ -610,6 +611,8 @@ export const AnalystCockpit: React.FC = () => {
         onClose={() => setShowDownloadModal(false)}
         sampleName={session.sample?.name || 'sample.bin'}
         sha256={session.sample?.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}
+        sessionId={session.id}
+        taskId={session.id}
       />
       <RestartTaskModal
         isOpen={showRestartModal}

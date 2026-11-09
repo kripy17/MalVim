@@ -1,7 +1,7 @@
-# Requirements: OpenWare Milestones v1.1, v1.2 & v1.3
+# Requirements: OpenWare Milestones v1.1, v1.2, v1.3 & v1.4
 
 **Defined:** 2026-11-08  
-**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, and multi-OS detonation execution.
+**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, and genuine forensic artifact export.
 
 ## Milestone v1.1 Requirements (UI Parity - Validated)
 
@@ -52,6 +52,13 @@
 - [x] **ENG-03**: Multi-OS live detonation execution, clean COW unlinking, and SQLite `vault.db` session persistence verified for Alpine and Ubuntu.
 - [x] **ENG-04**: Structured JSON reporting artifacts persisted in `experiments/detonation_<os>_<timestamp>.json`.
 
+## Milestone v1.4 Requirements (Live Forensic Artifact & Report Export Wiring - Validated)
+
+### 9. Forensic Artifact & Report Export Wiring
+- [x] **EXP-01**: `ExportReportModal.tsx` real browser download dispatch for JSON Report, HTML Dossier, Wireshark PCAP, STIX 2.1 / IOCs, Executive PDF, and defanged master sample with visual feedback.
+- [x] **EXP-02**: `DownloadSampleModal.tsx` real defanged malware sample download via `/api/v1/sessions/{id}/sample` upon confirmation.
+- [x] **EXP-03**: Cockpit and Report view synchronization: active `sessionId` correctly passed to export and download modals, with direct download endpoints fallback for offline session directories.
+
 ## Traceability Matrix
 
 | Requirement | Phase | Status |
@@ -64,3 +71,4 @@
 | REP-01, REP-02, REP-03 | Phase 12 | Validated |
 | PROD-01, PROD-02, PROD-03 | Phase 13 | Validated |
 | ENG-01..ENG-04 | Phase 14 | Validated |
+| EXP-01..EXP-03 | Phase 15 | Validated |

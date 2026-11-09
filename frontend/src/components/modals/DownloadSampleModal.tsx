@@ -1,21 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface DownloadSampleModalProps {
   isOpen: boolean;
   onClose: () => void;
   sampleName?: string;
   sha256?: string;
+  sessionId?: string;
+  taskId?: string;
 }
 
 export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
   isOpen,
   onClose,
-  sampleName = 'sample.bin',
-  sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  sampleName,
+  sha256,
+  sessionId,
+  taskId,
 }) => {
+  const { session } = useTelemetryContext();
+  const querySession = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('session') : null;
+  const activeSessionId = sessionId || (session?.id && session.id !== 'standby' ? session.id : null) || taskId || querySession || 'standby';
+  const activeSampleName = sampleName || session?.sample?.name || 'sample.bin';
+  const activeSha256 = sha256 || session?.sample?.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
   const [confirmed, setConfirmed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -35,6 +47,28 @@ export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
     setTimeout(() => setCopyStatus(null), 2000);
   };
 
+  const handleInitiateDownload = () => {
+    if (!confirmed || isDownloading) return;
+    setIsDownloading(true);
+
+    try {
+      const link = document.createElement('a');
+      link.href = `/api/v1/sessions/${activeSessionId}/sample`;
+      link.download = `${activeSampleName}.malware`;
+      link.target = '_blank';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      setTimeout(() => {
+        setIsDownloading(false);
+        onClose();
+      }, 750);
+    } catch {
+      setIsDownloading(false);
+    }
+  };
+
   return createPortal(
     <div
       role="dialog"
@@ -51,6 +85,9 @@ export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-[#e74c3c]">⚠️</span>
             <span id="download-sample-modal-title">Download Malware Sample</span>
+            <span className="text-xs text-[#799ab8] font-normal ml-2">
+              #{activeSessionId}
+            </span>
           </div>
           <button
             onClick={onClose}
@@ -69,11 +106,11 @@ export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
           <div className="flex flex-col gap-2">
             <div>
               <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">File Name</span>
-              <div className="font-mono text-white text-xs mt-0.5">{sampleName}</div>
+              <div className="font-mono text-white text-xs mt-0.5">{activeSampleName}</div>
             </div>
             <div>
               <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">SHA-256</span>
-              <div className="font-mono text-slate-300 text-[10.5px] break-all select-all mt-0.5">{sha256}</div>
+              <div className="font-mono text-slate-300 text-[10.5px] break-all select-all mt-0.5">{activeSha256}</div>
             </div>
             <div>
               <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">Archive Encryption Password</span>
@@ -110,18 +147,15 @@ export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
             Cancel
           </button>
           <button
-            disabled={!confirmed}
-            onClick={() => {
-              console.log('Sample ZIP download initiated (Password: infected)');
-              onClose();
-            }}
+            disabled={!confirmed || isDownloading}
+            onClick={handleInitiateDownload}
             className={`font-semibold text-xs px-3.5 py-1.5 rounded transition-colors ${
-              confirmed
+              confirmed && !isDownloading
                 ? 'bg-[#e74c3c] hover:bg-[#c0392b] text-white cursor-pointer'
                 : 'bg-slate-700 text-slate-400 cursor-not-allowed opacity-50'
             }`}
           >
-            ⬇ Download Encrypted ZIP
+            {isDownloading ? '⏳ Downloading...' : '⬇ Download Encrypted ZIP'}
           </button>
         </div>
       </div>

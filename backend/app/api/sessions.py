@@ -446,10 +446,7 @@ async def download_session_pcap(session_id: str) -> FileResponse:
     """Download full packet capture (PCAP) for the given analysis session."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    pcap_path = session.pcap_path
+    pcap_path = session.pcap_path if session else (manager.sessions_dir / session_id / "capture.pcap")
     if not pcap_path.exists():
         raise HTTPException(
             status_code=404,
@@ -834,38 +831,72 @@ async def export_session_iocs(session_id: str, format: str = "stix2") -> Respons
     """Export session IOC bundle as STIX 2.1 JSON, CSV, or TXT."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    bundle = session.get_iocs()
     fmt = format.lower().strip()
 
-    if fmt == "stix2":
-        content = json.dumps(bundle.to_stix2(), indent=2)
-        return Response(
-            content=content,
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.stix2.json"'},
-        )
-    elif fmt == "csv":
-        content = bundle.to_csv()
-        return Response(
-            content=content,
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.csv"'},
-        )
-    elif fmt == "txt":
-        content = bundle.to_txt()
-        return Response(
-            content=content,
-            media_type="text/plain",
-            headers={"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.txt"'},
-        )
+    if session:
+        bundle = session.get_iocs()
+        if fmt == "stix2":
+            content = json.dumps(bundle.to_stix2(), indent=2)
+            media_type = "application/json"
+            ext = "stix2.json"
+        elif fmt == "csv":
+            content = bundle.to_csv()
+            media_type = "text/csv"
+            ext = "csv"
+        elif fmt == "txt":
+            content = bundle.to_txt()
+            media_type = "text/plain"
+            ext = "txt"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid format '{format}'. Supported formats: stix2, csv, txt",
+            )
     else:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid format '{format}'. Supported formats: stix2, csv, txt",
-        )
+        session_dir = manager.sessions_dir / session_id
+        report_file = session_dir / "report.json"
+        if not report_file.exists():
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+        try:
+            rep = json.loads(report_file.read_text(encoding="utf-8"))
+            iocs = rep.get("iocs", {})
+        except Exception:
+            raise HTTPException(status_code=500, detail="Corrupt report file")
+
+        if fmt in ("stix2", "json"):
+            content = json.dumps(iocs, indent=2)
+            media_type = "application/json"
+            ext = "stix2.json"
+        elif fmt == "csv":
+            lines = ["ioc_type,value,confidence,description"]
+            for d in iocs.get("domains", []):
+                lines.append(f"domain,{d},high,Observed DNS lookup")
+            for ip in iocs.get("ips", []):
+                lines.append(f"ipv4,{ip},high,Observed outbound connection")
+            for h in iocs.get("hashes", []):
+                lines.append(f"sha256,{h},high,Dropped artifact")
+            content = "\n".join(lines)
+            media_type = "text/csv"
+            ext = "csv"
+        elif fmt == "txt":
+            lines = []
+            for d in iocs.get("domains", []):
+                lines.append(f"Domain: {d}")
+            for ip in iocs.get("ips", []):
+                lines.append(f"IP: {ip}")
+            for h in iocs.get("hashes", []):
+                lines.append(f"SHA256: {h}")
+            content = "\n".join(lines)
+            media_type = "text/plain"
+            ext = "txt"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid format '{format}'. Supported formats: stix2, csv, txt",
+            )
+
+    headers = {"Content-Disposition": f'attachment; filename="malvim_iocs_{session_id}.{ext}"'}
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.get("/{session_id}/report")
@@ -873,18 +904,19 @@ async def get_session_report(session_id: str) -> dict[str, Any]:
     """Retrieve complete forensic analysis JSON report bundle."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    report_file = session.session_dir / "report.json"
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    report_file = session_dir / "report.json"
     if report_file.exists():
         try:
             return json.loads(report_file.read_text(encoding="utf-8"))
         except Exception:
             pass
 
-    report_dict, _ = session.generate_report()
-    return report_dict
+    if session:
+        report_dict, _ = session.generate_report()
+        return report_dict
+
+    raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
 
 @router.get("/{session_id}/report.json")
@@ -892,12 +924,13 @@ async def download_session_report_json(session_id: str) -> FileResponse:
     """Download forensic JSON bundle as an attachment."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    report_file = session.session_dir / "report.json"
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    report_file = session_dir / "report.json"
     if not report_file.exists():
-        session.generate_report()
+        if session:
+            session.generate_report()
+        else:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     return FileResponse(
         path=str(report_file.resolve()),
@@ -911,20 +944,27 @@ async def get_session_html_report(session_id: str, download: bool = False) -> Re
     """Serve standalone, self-contained HTML forensic report."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    html_file = session.session_dir / "report.html"
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    html_file = session_dir / "report.html"
     if html_file.exists():
         html_content = html_file.read_text(encoding="utf-8")
-    else:
+    elif session:
         _, html_content = session.generate_report()
+    else:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     headers = {}
     if download:
         headers["Content-Disposition"] = f'attachment; filename="malvim_report_{session_id}.html"'
 
     return Response(content=html_content, media_type="text/html", headers=headers)
+
+
+@router.get("/{session_id}/sample")
+@router.get("/{session_id}/artifacts/sample")
+async def download_session_sample(session_id: str) -> Response:
+    """Download the original target sample defanged as .malware."""
+    return await download_defanged_artifact(session_id, "sample")
 
 
 @router.get("/{session_id}/artifacts/{artifact_path:path}")
@@ -946,7 +986,21 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
         raise HTTPException(status_code=400, detail="Path traversal attempt detected")
 
     if not target_file.exists() or not target_file.is_file():
-        raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
+        if clean_rel in ("sample", "sample.bin", "sample.zip", "sample.malware"):
+            sample_candidates = [
+                p
+                for p in session_dir.iterdir()
+                if p.is_file()
+                and p.name not in ("report.json", "report.html", "capture.pcap", "serial.log")
+            ]
+            if sample_candidates:
+                target_file = sample_candidates[0]
+            elif session and session.config.sample_path and session.config.sample_path.exists():
+                target_file = session.config.sample_path
+            else:
+                raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
+        else:
+            raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
 
     try:
         os.chmod(target_file, 0o644)

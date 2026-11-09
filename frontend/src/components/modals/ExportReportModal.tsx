@@ -1,20 +1,30 @@
-import React, { useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface ExportReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   sampleName?: string;
   taskId?: string;
+  sessionId?: string;
 }
 
 export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   isOpen,
   onClose,
-  sampleName = 'sample.bin',
+  sampleName,
   taskId = 'a8f9-42b1',
+  sessionId,
 }) => {
-  const baseName = sampleName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'sample';
+  const { session } = useTelemetryContext();
+  const querySession = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('session') : null;
+  const activeSessionId = sessionId || (session?.id && session.id !== 'standby' ? session.id : null) || taskId || querySession || 'standby';
+  const activeSampleName = sampleName || session?.sample?.name || 'sample.bin';
+  const baseName = activeSampleName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'sample';
+
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -28,9 +38,31 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleExport = (file: string) => {
-    // Non-blocking download trigger / notification
-    console.log(`Initiating download for ${file}`);
+  const triggerDownload = (url: string, filename?: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    if (filename) link.download = filename;
+    link.target = '_blank';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExport = (key: string, label: string, action: () => void) => {
+    setExportingKey(key);
+    setToastMsg(`Preparing ${label}...`);
+    try {
+      action();
+      setTimeout(() => {
+        setExportingKey(null);
+        setToastMsg(`✓ ${label} exported successfully`);
+        setTimeout(() => setToastMsg(null), 3000);
+      }, 700);
+    } catch {
+      setExportingKey(null);
+      setToastMsg(`Failed to export ${label}`);
+      setTimeout(() => setToastMsg(null), 3000);
+    }
   };
 
   return createPortal(
@@ -42,15 +74,23 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[760px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
+        className="relative w-full max-w-[760px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Floating Action Toast Notification */}
+        {toastMsg && (
+          <div className="absolute top-14 right-5 bg-[#00b4d8] text-black text-xs font-bold px-3 py-1.5 rounded shadow-lg z-50 flex items-center gap-1.5 font-mono animate-in fade-in duration-150">
+            <span className="inline-block w-2 h-2 rounded-full bg-black animate-ping" />
+            <span>{toastMsg}</span>
+          </div>
+        )}
+
         <div className="h-12 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-5 text-sm font-bold text-white">
           <div className="flex items-center gap-2">
             <span className="text-[#00b4d8] text-base">📑</span>
             <span id="export-modal-title">Export Analysis Report & Artifacts</span>
             <span className="text-xs text-[#799ab8] font-normal ml-2">
-              Task #{taskId} · {sampleName}
+              Task #{activeSessionId} · {activeSampleName}
             </span>
           </div>
           <button
@@ -74,10 +114,20 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </div>
             </div>
             <button
-              onClick={() => handleExport(`Executive_Report_${baseName}.pdf`)}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('pdf', 'Executive PDF', () => {
+                  const printWin = window.open(`/api/v1/sessions/${activeSessionId}/report.html`, '_blank');
+                  if (printWin) {
+                    printWin.onload = () => {
+                      printWin.print();
+                    };
+                  }
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              ⬇ Download PDF
+              {exportingKey === 'pdf' ? '⏳ Preparing...' : '⬇ Print / Save PDF'}
             </button>
           </div>
 
@@ -92,10 +142,38 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </div>
             </div>
             <button
-              onClick={() => handleExport(`Telemetry_${baseName}.json`)}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('json', 'Technical JSON Report', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/report.json`, `OpenWare_Report_${baseName}.json`);
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              ⬇ Download JSON
+              {exportingKey === 'json' ? '⏳ Downloading...' : '⬇ Download JSON'}
+            </button>
+          </div>
+
+          {/* HTML Dossier */}
+          <div className="bg-[#0d2238] border border-[#143554] rounded-md p-3 flex flex-col justify-between hover:border-[#00b4d8] transition-colors">
+            <div>
+              <div className="text-[13px] font-bold text-white flex items-center gap-2 mb-1">
+                <span className="text-[#00b4d8]">🌐</span> Standalone HTML Dossier
+              </div>
+              <div className="text-[11px] text-[#799ab8] leading-tight mb-3">
+                Self-contained, air-gapped HTML forensic report suitable for offline sharing and browser inspection.
+              </div>
+            </div>
+            <button
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('html', 'HTML Dossier', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/report.html?download=true`, `OpenWare_Dossier_${baseName}.html`);
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {exportingKey === 'html' ? '⏳ Downloading...' : '⬇ Download HTML'}
             </button>
           </div>
 
@@ -110,28 +188,15 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </div>
             </div>
             <button
-              onClick={() => handleExport(`Network_Capture_${baseName}.pcap`)}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('pcap', 'Wireshark PCAP', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/capture.pcap`, `Network_Capture_${baseName}.pcap`);
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              ⬇ Download PCAP
-            </button>
-          </div>
-
-          {/* SSL Keys */}
-          <div className="bg-[#0d2238] border border-[#143554] rounded-md p-3 flex flex-col justify-between hover:border-[#00b4d8] transition-colors">
-            <div>
-              <div className="text-[13px] font-bold text-white flex items-center gap-2 mb-1">
-                <span className="text-[#2ecc71]">🔑</span> SSL/TLS Master Secrets (Keylog)
-              </div>
-              <div className="text-[11px] text-[#799ab8] leading-tight mb-3">
-                NSS keylog file containing pre-master secrets for offline decryption of TLS traffic in Wireshark.
-              </div>
-            </div>
-            <button
-              onClick={() => handleExport('ssl_keys.log')}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
-            >
-              ⬇ Download Keys
+              {exportingKey === 'pcap' ? '⏳ Downloading...' : '⬇ Download PCAP'}
             </button>
           </div>
 
@@ -146,46 +211,61 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </div>
             </div>
             <button
-              onClick={() => handleExport(`STIX21_${baseName}.json`)}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('stix', 'STIX 2.1 Bundle', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/iocs/export?format=stix2`, `STIX21_${baseName}.json`);
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              ⬇ Download STIX
+              {exportingKey === 'stix' ? '⏳ Downloading...' : '⬇ Download STIX'}
             </button>
           </div>
 
-          {/* Memory Dump */}
+          {/* IOCs CSV */}
           <div className="bg-[#0d2238] border border-[#143554] rounded-md p-3 flex flex-col justify-between hover:border-[#00b4d8] transition-colors">
             <div>
               <div className="text-[13px] font-bold text-white flex items-center gap-2 mb-1">
-                <span className="text-[#e67e22]">💾</span> Process Memory (.DMP)
+                <span className="text-[#2ecc71]">📋</span> IOC Threat Indicators (CSV)
               </div>
               <div className="text-[11px] text-[#799ab8] leading-tight mb-3">
-                Raw virtual memory dump of monitored execution captured during runtime analysis.
+                Extracted network sinks, dropped SHA-256 hashes, DNS domains, and IP endpoints in CSV format.
               </div>
             </div>
             <button
-              onClick={() => handleExport(`Memory_${baseName}.dmp`)}
-              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('csv', 'IOC Indicators CSV', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/iocs/export?format=csv`, `IOCs_${baseName}.csv`);
+                })
+              }
+              className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
             >
-              ⬇ Download DMP
+              {exportingKey === 'csv' ? '⏳ Downloading...' : '⬇ Download CSV'}
             </button>
           </div>
 
-          {/* Full ZIP Master */}
+          {/* Full Master Archive */}
           <div className="col-span-2 bg-[#132d4a] border border-[#1a568a] rounded-md p-3 flex items-center justify-between">
             <div>
               <div className="text-[13px] font-bold text-white flex items-center gap-2 mb-1">
-                <span className="text-[#00b4d8]">📦</span> Complete Forensic Archive (.ZIP)
+                <span className="text-[#00b4d8]">📦</span> Defanged Sample & Forensic Package (.malware)
               </div>
               <div className="text-[11px] text-[#799ab8]">
-                Bundles dropped payloads, PCAP, memory dumps, screenshots, and logs in an encrypted archive (Password: <code className="text-[#f1c40f] bg-black/40 px-1 rounded font-mono">infected</code>).
+                Safely downloads the executed target binary with execution bits stripped and defanged with <code className="text-[#f1c40f] bg-black/40 px-1 rounded font-mono">.malware</code> extension.
               </div>
             </div>
             <button
-              onClick={() => handleExport(`Forensic_Bundle_${baseName}.zip`)}
-              className="bg-[#00b4d8] hover:bg-[#0096c7] text-black font-bold text-[11px] px-3 py-1.5 rounded cursor-pointer transition-colors"
+              disabled={exportingKey !== null}
+              onClick={() =>
+                handleExport('zip', 'Sample & Artifact Package', () => {
+                  triggerDownload(`/api/v1/sessions/${activeSessionId}/sample`, `${baseName}.malware`);
+                })
+              }
+              className="bg-[#00b4d8] hover:bg-[#0096c7] text-black font-bold text-[11px] px-3 py-1.5 rounded cursor-pointer transition-colors disabled:opacity-50 flex-shrink-0 ml-4"
             >
-              ⬇ Download Master ZIP
+              {exportingKey === 'zip' ? '⏳ Packaging...' : '⬇ Download Sample'}
             </button>
           </div>
         </div>
