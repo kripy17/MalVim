@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "name": "any.run",
+  "request": "Recreate this interactive malware sandbox webapp UI with navigation rail, submissions dashboard, and split cockpit",
+  "target": {
+    "kind": "website",
+    "url": "https://any.run"
+  },
+  "stack": "Builder's choice",
+  "status": "building",
+  "note": "The builder stopped (Claude Code stopped: API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)). Picking up where it left off…",
+  "created_ms": 1793715913874,
+  "updated_ms": 1793716138193,
+  "checks": [],
+  "agent_session": "1798737a-1de2-48ff-94dd-3c35f953b7f4",
+  "allowed_actions": [],
+  "last_reply": "",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false
+}

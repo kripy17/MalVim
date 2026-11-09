@@ -1,8 +1,165 @@
-import React from 'react';
-import { AnalystCockpit } from './deck/AnalystCockpit';
+import React, { useEffect } from 'react';
+import './theme/anyrun_blueprint.css';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { TelemetryProvider, useTelemetryContext } from './context/TelemetryContext';
+import { NavigationRail } from './components/navigation/NavigationRail';
+import { WelcomeView } from './views/WelcomeView';
+import { VaultView } from './views/VaultView';
+import { SandboxView } from './views/SandboxView';
+import { CyberChefView } from './views/CyberChefView';
+import { ReportView } from './views/ReportView';
+import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
+import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
+
+const AppLayout: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const {
+    showDetonateModal,
+    setShowDetonateModal,
+    showHotkeyHelpModal,
+    setShowHotkeyHelpModal,
+    switchSession,
+    showNotification,
+  } = useTelemetryContext();
+
+  // Expose global showPage helper for tests and external scripts
+  useEffect(() => {
+    (window as any).showPage = (page: string) => {
+      switch (page.toLowerCase()) {
+        case 'welcome':
+          navigate('/welcome');
+          break;
+        case 'cockpit':
+        case 'sandbox':
+          navigate('/sandbox');
+          break;
+        case 'cyberchef':
+        case 'tools/cyberchef':
+          navigate('/tools/cyberchef');
+          break;
+        case 'report':
+          navigate('/report');
+          break;
+        case 'submissions':
+        case 'vault':
+          navigate('/vault');
+          break;
+        default:
+          navigate('/welcome');
+      }
+    };
+
+    return () => {
+      delete (window as any).showPage;
+    };
+  }, [navigate]);
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === '1') {
+        navigate('/welcome');
+      } else if (e.key === '2') {
+        navigate('/vault');
+      } else if (e.key === '3') {
+        navigate('/sandbox');
+      } else if (e.key === '4') {
+        navigate('/report');
+      } else if (e.key === '+' || e.key === '=') {
+        setShowDetonateModal(true);
+      } else if (e.key === '?') {
+        setShowHotkeyHelpModal(true);
+      } else if (e.key === 'Escape') {
+        setShowDetonateModal(false);
+        setShowHotkeyHelpModal(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [navigate, setShowDetonateModal, setShowHotkeyHelpModal]);
+
+  const handleDetonateSuccess = (data: any) => {
+    const sessId = data?.session_id || (data?.session && typeof data.session === 'object' ? data.session.id : undefined);
+    const sample = data?.sample_metadata || data?.sample;
+    if (sessId) {
+      switchSession(
+        sessId,
+        sample,
+        data?.vnc_port || 6080,
+        data?.os_profile || 'linux_alpine'
+      );
+      setShowDetonateModal(false);
+      navigate(`/sandbox?session=${sessId}`);
+    } else {
+      setShowDetonateModal(false);
+      navigate('/sandbox');
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[#040810] text-slate-100 font-sans antialiased">
+      {/* Navigation Rail (210px expanded / 56px collapsed) */}
+      <NavigationRail />
+
+      {/* Main View Area */}
+      <main className="flex-1 h-screen overflow-hidden flex flex-col relative">
+        <Routes>
+          <Route path="/" element={<Navigate to="/welcome" replace />} />
+          <Route path="/welcome" element={<WelcomeView />} />
+          <Route path="/vault" element={<VaultView />} />
+          <Route path="/sandbox" element={<SandboxView />} />
+          <Route path="/sandbox/:sessionId" element={<SandboxView />} />
+          <Route path="/tools/cyberchef" element={<CyberChefView />} />
+          <Route path="/cyberchef" element={<Navigate to="/tools/cyberchef" replace />} />
+          <Route path="/report" element={<ReportView />} />
+          <Route path="/report/:sessionId" element={<ReportView />} />
+          <Route path="*" element={<Navigate to="/welcome" replace />} />
+        </Routes>
+      </main>
+
+      {/* Global Modals */}
+      <SampleUploadModal
+        isOpen={showDetonateModal}
+        onClose={() => setShowDetonateModal(false)}
+        onDetonateSuccess={handleDetonateSuccess}
+      />
+
+      <HotkeyHelpModal
+        isOpen={showHotkeyHelpModal}
+        onClose={() => setShowHotkeyHelpModal(false)}
+      />
+
+      {/* Global Transient Notification Pill */}
+      {showNotification && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 bg-[#091a2b] border border-[#00b4d8] text-white px-4 py-1.5 rounded-full shadow-2xl font-mono text-xs z-50 flex items-center gap-2 animate-bounce">
+          <span className="w-2 h-2 rounded-full bg-[#00b4d8] animate-ping" />
+          <span>{showNotification}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
-  return <AnalystCockpit />;
+  return (
+    <BrowserRouter>
+      <TelemetryProvider>
+        <AppLayout />
+      </TelemetryProvider>
+    </BrowserRouter>
+  );
 };
 
 export default App;

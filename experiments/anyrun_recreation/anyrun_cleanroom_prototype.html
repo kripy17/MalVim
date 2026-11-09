@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Clean-Room ANY.RUN UI Recreation - OpenWare Experiment</title>
+  <style>
+    :root {
+      /* ANY.RUN Production Extracted Design Tokens */
+      --bg-app-shell: #081c29;
+      --bg-sidebar: #0c2a3d;
+      --border-sidebar: #002242;
+      --bg-card: #0a2333;
+      --bg-card-elevated: #0c4670;
+      --border-card-blue: #149ef5;
+      --border-card-gold: #f0c35b;
+      --border-panel: #0e5b8f;
+      
+      --ui-primary-cyan: #00bfb1;
+      --ui-primary-cyan-hover: #00d3c4;
+      --ui-accent-blue: #3bc8f4;
+      --ui-light-blue: #74c0ea;
+      
+      --verdict-malicious: #ff7d86;
+      --verdict-suspicious: #f0c35b;
+      --verdict-clean: #03baac;
+      
+      --text-primary: #ffffff;
+      --text-secondary: #c0def5;
+      --text-muted: #72bae8;
+      --text-dim: #8eaecd;
+      
+      --font-main: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "RobotoMono", "SFMono-Regular", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-app-shell);
+      color: var(--text-primary);
+      font-family: var(--font-main);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+      font-size: 13px;
+    }
+
+    /* Navigation Rail */
+    .nav-rail {
+      width: 220px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-sidebar);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .nav-logo-area {
+      padding: 20px 18px 16px 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-logo-icon {
+      width: 32px;
+      height: 32px;
+      fill: var(--ui-accent-blue);
+    }
+
+    .nav-logo-text {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+
+    .nav-cta-container {
+      padding: 0 16px 16px 16px;
+    }
+
+    .btn-new-analysis {
+      width: 100%;
+      height: 38px;
+      background: var(--ui-accent-blue);
+      color: #031e33;
+      font-weight: 700;
+      font-size: 13px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s ease;
+    }
+
+    .btn-new-analysis:hover {
+      background: #5cd3f7;
+    }
+
+    .nav-menu {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+      padding: 0 8px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      color: var(--text-secondary);
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-item:hover {
+      background: rgba(255, 255, 255, 0.05);
+      color: #ffffff;
+    }
+
+    .nav-item.active {
+      background: #003861;
+      color: var(--ui-accent-blue);
+      font-weight: 600;
+      border-left: 3px solid var(--ui-accent-blue);
+    }
+
+    .nav-item svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+
+    .nav-footer {
+      padding: 16px 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Main Content Area */
+    .main-workspace {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Top Tabs for View Switching in Prototype */
+    .prototype-mode-bar {
+      height: 36px;
+      background: #05141e;
+      border-bottom: 1px solid var(--border-sidebar);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 16px;
+    }
+
+    .prototype-label {
+      color: var(--ui-primary-cyan);
+      font-size: 11px;
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .mode-tab {
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 3px;
+    }
+
+    .mode-tab:hover {
+      color: #fff;
+    }
+
+    .mode-tab.active {
+      background: #003861;
+      color: var(--ui-accent-blue);
+      font-weight: 600;
+    }
+
+    /* View: Welcome Dashboard (Exact User Screenshot Recreation) */
+    .view-welcome {
+      flex: 1;
+      overflow-y: auto;
+      padding: 48px 60px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      position: relative;
+      background-image: 
+        radial-gradient(circle at 75% 40%, rgba(20, 158, 245, 0.08) 0%, transparent 60%),
+        linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
+      background-size: 100% 100%, 48px 48px, 48px 48px;
+    }
+
+    .welcome-header {
+      margin-bottom: 36px;
+    }
+
+    .welcome-title {
+      font-size: 26px;
+      font-weight: 600;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+
+    .welcome-subtitle {
+      font-size: 14px;
+      color: var(--text-dim);
+      max-width: 650px;
+      line-height: 1.5;
+    }
+
+    .cards-section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .cards-grid-main {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(240px, 290px));
+      gap: 20px;
+      margin-bottom: 40px;
+      width: 100%;
+    }
+
+    .action-card {
+      background: linear-gradient(180deg, #092c47 0%, #061e31 100%);
+      border: 1px solid var(--border-card-blue);
+      border-radius: 8px;
+      padding: 36px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .action-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      border-color: #3bc8f4;
+    }
+
+    .action-card.card-safebrowsing {
+      border-color: var(--border-card-gold);
+      background: linear-gradient(180deg, #0a2638 0%, #081d2c 100%);
+    }
+
+    .action-card.card-safebrowsing:hover {
+      border-color: #ffd269;
+    }
+
+    .badge-beta {
+      position: absolute;
+      top: -10px;
+      right: 18px;
+      background: #e5a824;
+      color: #000;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 3px;
+      text-transform: uppercase;
+    }
+
+    .card-icon-container {
+      width: 64px;
+      height: 64px;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ui-accent-blue);
+    }
+
+    .card-safebrowsing .card-icon-container {
+      color: #e5a824;
+    }
+
+    .card-icon-container svg {
+      width: 48px;
+      height: 48px;
+      stroke-width: 1.5;
+    }
+
+    .card-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: #ffffff;
+      margin-bottom: 10px;
+    }
+
+    .card-desc {
+      font-size: 12px;
+      color: var(--text-dim);
+      line-height: 1.45;
+    }
+
+    /* Sub-section: TI Solutions */
+    .cards-grid-sub {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(260px, 340px));
+      gap: 16px;
+    }
+
+    .ti-card {
+      background: #09253a;
+      border: 1px solid #134267;
+      border-radius: 6px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .ti-card:hover {
+      background: #0d324d;
+      border-color: #21618a;
+    }
+
+    .ti-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .ti-card-desc {
+      font-size: 12px;
+      color: var(--text-dim);
+      line-height: 1.4;
+    }
+
+    /* Bottom status bar */
+    .workspace-footer {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 34px;
+      background: #05141e;
+      border-top: 1px solid var(--border-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 24px;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    .status-badge {
+      background: #0077aa;
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-weight: 600;
+      font-size: 11px;
+    }
+
+    /* View: Interactive Cockpit Mock */
+    .view-cockpit {
+      display: none;
+      flex: 1;
+      grid-template-columns: 55% 45%;
+      height: calc(100vh - 70px);
+      overflow: hidden;
+    }
+
+    .cockpit-left {
+      background: #041019;
+      border-right: 1px solid var(--border-sidebar);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .vm-screen-toolbar {
+      height: 40px;
+      background: #0a2333;
+      border-bottom: 1px solid var(--border-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+    }
+
+    .vm-screen-canvas {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      position: relative;
+    }
+
+    .vm-mock-desktop {
+      width: 90%;
+      height: 85%;
+      background: #1e3a5f;
+      border: 1px solid #336699;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .cockpit-right {
+      background: #061824;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .cockpit-tabs {
+      height: 38px;
+      background: #0a2333;
+      border-bottom: 1px solid var(--border-sidebar);
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      gap: 8px;
+    }
+
+    .cockpit-tab {
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      border-radius: 3px;
+      cursor: pointer;
+    }
+
+    .cockpit-tab.active {
+      background: #003861;
+      color: var(--ui-accent-blue);
+      font-weight: 600;
+    }
+
+    .process-tree-content {
+      flex: 1;
+      padding: 16px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .tree-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border-radius: 3px;
+    }
+
+    .tree-row:hover {
+      background: #0c2a3d;
+    }
+
+    .tree-row.malicious {
+      color: var(--verdict-malicious);
+      background: rgba(255, 125, 134, 0.1);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation Rail (Identical to ANY.RUN) -->
+  <aside class="nav-rail">
+    <div class="nav-logo-area">
+      <svg class="nav-logo-icon" viewBox="0 0 24 24">
+        <polygon points="4,2 14,12 4,22" />
+        <polygon points="12,2 22,12 12,22" />
+      </svg>
+      <div class="nav-logo-text">ANY.RUN</div>
+    </div>
+
+    <div class="nav-cta-container">
+      <button class="btn-new-analysis">
+        <span>+</span> New analysis
+      </button>
+    </div>
+
+    <nav class="nav-menu">
+      <div class="nav-item active">
+        <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+        <span>Submissions</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+        <span>Reports</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Teamspace</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+        <span>TI Lookup</span>
+      </div>
+    </nav>
+
+    <div class="nav-footer">
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.14.12-.31.12-.48 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"/></svg>
+        <span>Pricing</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
+        <span>Contacts</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 16h-2v-2h2v2zm1.07-7.75l-.9.92C12.45 11.9 12 12.5 12 14h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H7c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.04-.42 1.99-1.07 2.75z"/></svg>
+        <span>FAQ</span>
+      </div>
+      <div class="nav-item">
+        <svg viewBox="0 0 24 24"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>
+        <span>Sign in</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="main-workspace">
+    <!-- Prototype Mode Switcher Bar -->
+    <div class="prototype-mode-bar">
+      <span class="prototype-label">OpenWare Clean-Room Recreated UI:</span>
+      <div class="mode-tab active" onclick="switchView('welcome')">1. Welcome Screen (Screenshot Match)</div>
+      <div class="mode-tab" onclick="switchView('cockpit')">2. Interactive Split Cockpit</div>
+    </div>
+
+    <!-- VIEW 1: Recreated Welcome / Start Analysis Dashboard -->
+    <div class="view-welcome" id="view-welcome">
+      <div class="welcome-header">
+        <h1 class="welcome-title">Start your analysis</h1>
+        <p class="welcome-subtitle">Interact with cyber threats inside Windows, Linux, macOS, and Android VMs to trigger full attack execution.</p>
+      </div>
+
+      <div class="cards-section-title">
+        <span>Deep interactive investigation in full environment</span>
+      </div>
+
+      <div class="cards-grid-main">
+        <!-- Submit File / Email -->
+        <div class="action-card">
+          <div class="card-icon-container">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="12" y1="18" x2="12" y2="12"></line>
+              <line x1="9" y1="15" x2="12" y2="12"></line>
+              <line x1="15" y1="15" x2="12" y2="12"></line>
+            </svg>
+          </div>
+          <h2 class="card-title">Submit File / Email</h2>
+          <p class="card-desc">Detonate an object to observe its malicious activity</p>
+        </div>
+
+        <!-- Submit URL -->
+        <div class="action-card">
+          <div class="card-icon-container">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+          </div>
+          <h2 class="card-title">Submit URL</h2>
+          <p class="card-desc">Investigate malicious and phishing activity and inspect downloaded files</p>
+        </div>
+
+        <!-- Check Suspicious Links (Safebrowsing Beta) -->
+        <div class="action-card card-safebrowsing">
+          <span class="badge-beta">Beta</span>
+          <div class="card-icon-container">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              <circle cx="16" cy="16" r="3" fill="#e5a824" stroke="none"></circle>
+              <line x1="18" y1="18" x2="21" y2="21"></line>
+            </svg>
+          </div>
+          <h2 class="card-title">Check Suspicious Links</h2>
+          <p class="card-desc">Open any URL to verify its content fast and easily</p>
+        </div>
+      </div>
+
+      <div class="cards-section-title">
+        <span>Power your SOC with ANY.RUN solutions</span>
+      </div>
+
+      <div class="cards-grid-sub">
+        <div class="ti-card">
+          <div class="ti-card-header">
+            <span>[=] TI Feeds</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+          </div>
+          <p class="ti-card-desc">Prevent attacks with actionable IOC streams and automate detection in SIEM, SOAR, and TIP</p>
+        </div>
+
+        <div class="ti-card">
+          <div class="ti-card-header">
+            <span>⚙ TI Lookup</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+          </div>
+          <p class="ti-card-desc">Enrich investigations and respond faster with IOCs, IOBs, and IOAs from live attack data</p>
+        </div>
+      </div>
+
+      <!-- Footer status -->
+      <footer class="workspace-footer">
+        <span>Your current status <span class="status-badge">Guest</span></span>
+        <span>Access Period: <strong>unlimited</strong> 👍</span>
+      </footer>
+    </div>
+
+    <!-- VIEW 2: Recreated Interactive Split Cockpit -->
+    <div class="view-cockpit" id="view-cockpit">
+      <div class="cockpit-left">
+        <div class="vm-screen-toolbar">
+          <span style="font-weight: 600; color: #fff;">Windows 10 x64 (Build 19045)</span>
+          <div style="display: flex; gap: 8px;">
+            <button style="background: #149ef5; color: #000; border: none; border-radius: 3px; padding: 4px 10px; font-weight: 700; font-size: 11px;">+60s</button>
+            <button style="background: #1a446c; color: #fff; border: 1px solid #2a6699; border-radius: 3px; padding: 4px 10px; font-size: 11px;">Ctrl+Alt+Del</button>
+            <button style="background: #1a446c; color: #fff; border: 1px solid #2a6699; border-radius: 3px; padding: 4px 10px; font-size: 11px;">Restart</button>
+          </div>
+        </div>
+        <div class="vm-screen-canvas">
+          <div class="vm-mock-desktop">
+            <div style="background: rgba(0,0,0,0.5); padding: 4px 8px; font-size: 10px; color: #00bfb1; display: flex; justify-content: space-between;">
+              <span>VM #1024 [CONNECTED] 1920x1080 @ 60 FPS</span>
+              <span>VirtIO VNC Streaming</span>
+            </div>
+            <div style="flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px;">
+              <div style="padding: 16px 24px; background: rgba(0,0,0,0.7); border: 1px solid #149ef5; border-radius: 6px; text-align: center;">
+                <p style="font-weight: 700; color: #fff; margin-bottom: 4px;">Interactive Session Active</p>
+                <p style="color: var(--text-dim); font-size: 11px;">Mouse and Keyboard events forwarded via VirtIO guest-agent</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cockpit-right">
+        <div class="cockpit-tabs">
+          <div class="cockpit-tab active">Process Tree (7)</div>
+          <div class="cockpit-tab">Network (24)</div>
+          <div class="cockpit-tab">Files (18)</div>
+          <div class="cockpit-tab">MITRE Matrix</div>
+        </div>
+        <div class="process-tree-content">
+          <div class="tree-row">
+            <span>[PID 412] explorer.exe (System Shell)</span>
+          </div>
+          <div class="tree-row" style="padding-left: 20px;">
+            <span>↳ [PID 2840] cmd.exe /c "powershell -enc JABjAGw..."</span>
+          </div>
+          <div class="tree-row malicious" style="padding-left: 40px;">
+            <span>↳ ⚠ [PID 5104] powershell.exe (Malicious: Encoded C2 Payload)</span>
+          </div>
+          <div class="tree-row malicious" style="padding-left: 60px;">
+            <span>↳ ⚠ [PID 6812] vssadmin.exe delete shadows /all /quiet</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    function switchView(viewName) {
+      const welcome = document.getElementById('view-welcome');
+      const cockpit = document.getElementById('view-cockpit');
+      const tabs = document.querySelectorAll('.mode-tab');
+
+      if (viewName === 'welcome') {
+        welcome.style.display = 'flex';
+        cockpit.style.display = 'none';
+        tabs[0].classList.add('active');
+        tabs[1].classList.remove('active');
+      } else {
+        welcome.style.display = 'none';
+        cockpit.style.display = 'grid';
+        tabs[0].classList.remove('active');
+        tabs[1].classList.add('active');
+      }
+    }
+
+    // Auto-switch based on URL query param
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('view') === 'cockpit') {
+      switchView('cockpit');
+    }
+  </script>
+</body>
+</html>

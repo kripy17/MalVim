@@ -20,6 +20,7 @@ import {
   Info,
 } from 'lucide-react';
 import { OSProfile } from '../../types/telemetry';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface OSProfileDetail {
   id: OSProfile;
@@ -87,7 +88,14 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   onClose,
   onDetonateSuccess,
 }) => {
+  const { detonateModalInitialTab } = useTelemetryContext();
   const [detonationMode, setDetonationMode] = useState<'file' | 'url'>('file');
+
+  useEffect(() => {
+    if (isOpen && detonateModalInitialTab) {
+      setDetonationMode(detonateModalInitialTab);
+    }
+  }, [isOpen, detonateModalInitialTab]);
   const [targetUrl, setTargetUrl] = useState<string>('');
   const [clientMode, setClientMode] = useState<'headless_curl' | 'browser'>('headless_curl');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);

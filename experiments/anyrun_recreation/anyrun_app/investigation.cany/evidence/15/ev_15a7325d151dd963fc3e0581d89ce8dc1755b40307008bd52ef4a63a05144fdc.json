@@ -1,0 +1,177 @@
+{
+  "id": "ev_15a7325d151dd963fc3e0581d89ce8dc1755b40307008bd52ef4a63a05144fdc",
+  "subject": {
+    "kind": "website",
+    "name": "https://any.run/"
+  },
+  "operation": "web_site_capture",
+  "params": {
+    "include_html": false,
+    "max_height": 12000,
+    "noise_pass": true,
+    "visitor_view": true,
+    "widths": [
+      1440,
+      768,
+      390
+    ]
+  },
+  "result": {
+    "counts": {
+      "forms": 0,
+      "headings": 3,
+      "images": 1,
+      "links": 2,
+      "outline": 7
+    },
+    "design": {
+      "backgrounds": [],
+      "font_sizes": [
+        {
+          "count": 5,
+          "value": "12px"
+        },
+        {
+          "count": 1,
+          "value": "40px"
+        },
+        {
+          "count": 1,
+          "value": "24px"
+        },
+        {
+          "count": 1,
+          "value": "16px"
+        }
+      ],
+      "font_weights": [
+        {
+          "count": 6,
+          "value": "400"
+        },
+        {
+          "count": 2,
+          "value": "600"
+        }
+      ],
+      "fonts": [
+        {
+          "count": 7,
+          "value": "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+        },
+        {
+          "count": 1,
+          "value": "monospace"
+        }
+      ],
+      "max_widths": [
+        {
+          "count": 2,
+          "value": "960px"
+        }
+      ],
+      "radii": [],
+      "shadows": [],
+      "spacing": [
+        {
+          "count": 5,
+          "value": "32px"
+        },
+        {
+          "count": 4,
+          "value": "16px"
+        },
+        {
+          "count": 4,
+          "value": "8px"
+        },
+        {
+          "count": 2,
+          "value": "128px"
+        }
+      ],
+      "text_colors": [
+        {
+          "count": 6,
+          "value": "#313131"
+        },
+        {
+          "count": 2,
+          "value": "#0000ee"
+        }
+      ]
+    },
+    "files": [
+      "README.md",
+      "capture.json"
+    ],
+    "html_bytes": 0,
+    "output_directory": "/home/kripy/Projects/MalVim/experiments/anyrun_recreation/anyrun_app/capture",
+    "screenshots": [
+      {
+        "css_width": 1440,
+        "cut": false,
+        "file": "screenshot-1440.png",
+        "height": 900,
+        "noise_tiles": 0,
+        "sha256": "9233878efe6ae37d8cdef3d648e471ea3522e31ad1bb1b16c688708967281636",
+        "width": 1440
+      },
+      {
+        "css_width": 768,
+        "cut": false,
+        "file": "screenshot-768.png",
+        "height": 900,
+        "noise_tiles": 0,
+        "sha256": "9adaa8ee24d98224aac4c5442395a8711f9a4aae350d1c8e6e06d591187385d6",
+        "width": 768
+      },
+      {
+        "css_width": 390,
+        "cut": false,
+        "file": "screenshot-390.png",
+        "height": 900,
+        "noise_tiles": 0,
+        "sha256": "0454d26203a57976ba69662afe2a0488ccd643308c8b1836dd8e933eceba2099",
+        "width": 390
+      }
+    ],
+    "title": "Just a moment...",
+    "url": "https://any.run/"
+  },
+  "summary": "Captured https://any.run/: 3 screenshot(s), 7 outline items, 3 headings, 1 images, 2 links, 0 forms → /home/kripy/Projects/MalVim/experiments/anyrun_recreation/anyrun_app/capture.",
+  "confidence": "observed",
+  "authority": "our-run",
+  "environment": {
+    "clean_room": true,
+    "engine": "cdp",
+    "engine_version": "1.3",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "one_state",
+      "message": "One state of the page: menus, dialogs and content behind interactions are not opened."
+    },
+    {
+      "code": "visitor_view",
+      "message": "Clean room: only what a visitor sees was kept (screenshots, visible text, measured layout and styles); not the page's HTML, CSS rules, scripts, requests or errors."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 3,
+    "total": 3
+  },
+  "locations": [
+    {
+      "kind": "url",
+      "value": "https://any.run/"
+    },
+    {
+      "kind": "path",
+      "value": "/home/kripy/Projects/MalVim/experiments/anyrun_recreation/anyrun_app/capture"
+    }
+  ],
+  "links": []
+}

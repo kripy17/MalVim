@@ -1,0 +1,271 @@
+{
+  "a11y": {
+    "images_without_alt": 0,
+    "landmarks": {
+      "contentinfo": 1,
+      "main": 1
+    },
+    "lang": "en-us",
+    "unnamed_controls": 0,
+    "unnamed_examples": []
+  },
+  "assets": {
+    "images": [
+      {
+        "h": 0,
+        "w": 0
+      }
+    ]
+  },
+  "design": {
+    "backgrounds": [],
+    "font_sizes": [
+      {
+        "count": 5,
+        "value": "12px"
+      },
+      {
+        "count": 1,
+        "value": "40px"
+      },
+      {
+        "count": 1,
+        "value": "24px"
+      },
+      {
+        "count": 1,
+        "value": "16px"
+      }
+    ],
+    "font_weights": [
+      {
+        "count": 6,
+        "value": "400"
+      },
+      {
+        "count": 2,
+        "value": "600"
+      }
+    ],
+    "fonts": [
+      {
+        "count": 7,
+        "value": "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, \"Noto Sans\", sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+      },
+      {
+        "count": 1,
+        "value": "monospace"
+      }
+    ],
+    "max_widths": [
+      {
+        "count": 2,
+        "value": "960px"
+      }
+    ],
+    "radii": [],
+    "shadows": [],
+    "spacing": [
+      {
+        "count": 5,
+        "value": "32px"
+      },
+      {
+        "count": 4,
+        "value": "16px"
+      },
+      {
+        "count": 4,
+        "value": "8px"
+      },
+      {
+        "count": 2,
+        "value": "128px"
+      }
+    ],
+    "text_colors": [
+      {
+        "count": 6,
+        "value": "#313131"
+      },
+      {
+        "count": 2,
+        "value": "#0000ee"
+      }
+    ]
+  },
+  "forms": [],
+  "headings": [
+    {
+      "level": 1,
+      "text": "any.run"
+    },
+    {
+      "level": 2,
+      "text": "Performing security verification"
+    },
+    {
+      "level": 2,
+      "text": "Verification successful. Waiting for any.run to respond"
+    }
+  ],
+  "lang": "en-us",
+  "layouts": [
+    {
+      "blocks": [],
+      "page_h": 900,
+      "page_w": 1440,
+      "type": {
+        "body": 16,
+        "h1": 40,
+        "h2": 24,
+        "h3": 0
+      },
+      "width": 1440
+    },
+    {
+      "blocks": [],
+      "page_h": 900,
+      "page_w": 768,
+      "type": {
+        "body": 16,
+        "h1": 40,
+        "h2": 24,
+        "h3": 0
+      },
+      "width": 768
+    },
+    {
+      "blocks": [],
+      "page_h": 900,
+      "page_w": 390,
+      "type": {
+        "body": 16,
+        "h1": 40,
+        "h2": 24,
+        "h3": 0
+      },
+      "width": 390
+    }
+  ],
+  "links": [
+    {
+      "href": "https://www.cloudflare.com/",
+      "text": "Cloudflare"
+    },
+    {
+      "href": "https://www.cloudflare.com/privacypolicy/",
+      "text": "Privacy"
+    }
+  ],
+  "outline": [
+    {
+      "box": {
+        "h": 831,
+        "w": 1440,
+        "x": 0,
+        "y": 0
+      },
+      "color": "#313131",
+      "depth": 2,
+      "font": "16px 400",
+      "role": "main",
+      "tag": "div",
+      "text": "any.run Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot."
+    },
+    {
+      "box": {
+        "h": 50,
+        "w": 142,
+        "x": 272,
+        "y": 128
+      },
+      "color": "#313131",
+      "depth": 5,
+      "font": "40px 600",
+      "tag": "h1",
+      "text": "any.run"
+    },
+    {
+      "box": {
+        "h": 30,
+        "w": 896,
+        "x": 272,
+        "y": 186
+      },
+      "color": "#313131",
+      "depth": 4,
+      "font": "24px 600",
+      "id": "_967ca73ea383a4ab401e3b91",
+      "tag": "h2",
+      "text": "Performing security verification"
+    },
+    {
+      "box": {
+        "h": 48,
+        "w": 896,
+        "x": 272,
+        "y": 224
+      },
+      "color": "#313131",
+      "depth": 4,
+      "font": "16px 400",
+      "id": "_2a0d30eed8435c84a4374eb6",
+      "tag": "p",
+      "text": "This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot."
+    },
+    {
+      "box": {
+        "h": 69,
+        "w": 960,
+        "x": 240,
+        "y": 831
+      },
+      "color": "#313131",
+      "depth": 2,
+      "font": "12px 400",
+      "role": "contentinfo",
+      "tag": "div",
+      "text": "Ray ID: a54c0c72fb15bd55 Performance and Security by Cloudflare Privacy"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 55,
+        "x": 743,
+        "y": 866
+      },
+      "color": "#0000ee",
+      "depth": 7,
+      "font": "12px 400",
+      "href": "https://www.cloudflare.com/",
+      "tag": "a",
+      "text": "Cloudflare"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 39,
+        "x": 816,
+        "y": 866
+      },
+      "color": "#0000ee",
+      "depth": 6,
+      "font": "12px 400",
+      "href": "https://www.cloudflare.com/privacypolicy/",
+      "tag": "a",
+      "text": "Privacy"
+    }
+  ],
+  "page": {
+    "h": 900,
+    "w": 1440
+  },
+  "text": "any.run Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a54c0c72fb15bd55 Performance and Security by Cloudflare Privacy",
+  "title": "Just a moment...",
+  "url": "https://any.run/",
+  "viewport": {
+    "h": 900,
+    "w": 1440
+  }
+}

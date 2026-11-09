@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" fill="#00a8ea" fill-opacity="0.12" stroke="#00a8ea" stroke-opacity="0.2" stroke-width="0.8">
+  <!-- Latitude / Longitude subtle grid lines -->
+  <g stroke="#00a8ea" stroke-opacity="0.05" stroke-width="0.5" fill="none">
+    <line x1="50" y1="125" x2="950" y2="125" stroke-dasharray="4,4"/>
+    <line x1="50" y1="250" x2="950" y2="250" stroke-dasharray="4,4"/>
+    <line x1="50" y1="375" x2="950" y2="375" stroke-dasharray="4,4"/>
+    <line x1="200" y1="50" x2="200" y2="450" stroke-dasharray="4,4"/>
+    <line x1="500" y1="50" x2="500" y2="450" stroke-dasharray="4,4"/>
+    <line x1="800" y1="50" x2="800" y2="450" stroke-dasharray="4,4"/>
+  </g>
+
+  <!-- North America -->
+  <path d="M120,60 L145,55 L175,65 L190,80 L220,75 L245,90 L260,110 L275,105 L290,120 L270,140 L240,145 L250,170 L230,195 L200,210 L195,240 L170,270 L155,275 L160,250 L140,240 L135,210 L115,200 L100,165 L85,150 L80,120 L100,85 Z" />
+  <!-- Greenland -->
+  <path d="M330,40 L370,35 L400,60 L380,95 L345,90 L330,65 Z" />
+  <!-- South America -->
+  <path d="M220,290 L250,285 L285,310 L330,335 L340,370 L320,410 L290,460 L270,480 L255,465 L260,420 L240,370 L225,330 L215,305 Z" />
+  <!-- Europe -->
+  <path d="M460,95 L490,90 L520,105 L540,100 L555,120 L530,145 L500,150 L480,170 L455,160 L445,140 L455,115 Z" />
+  <!-- Scandinavia & UK -->
+  <path d="M480,50 L510,45 L525,70 L505,85 L485,75 Z" />
+  <path d="M435,110 L445,105 L440,125 L430,120 Z" />
+  <!-- Africa -->
+  <path d="M460,185 L520,180 L560,210 L590,260 L570,310 L540,360 L515,400 L490,405 L475,360 L460,300 L435,240 L445,205 Z" />
+  <!-- Madagascar -->
+  <path d="M600,340 L610,350 L605,380 L595,370 Z" />
+  <!-- Asia -->
+  <path d="M560,90 L620,80 L680,85 L740,75 L800,85 L860,105 L890,140 L860,165 L820,160 L800,190 L770,200 L740,240 L700,245 L675,270 L650,240 L620,225 L580,210 L560,160 L575,130 Z" />
+  <!-- Japan -->
+  <path d="M880,160 L895,170 L885,200 L870,185 Z" />
+  <!-- Southeast Asia & Indonesia -->
+  <path d="M740,260 L760,270 L750,290 L730,280 Z M765,310 L790,315 L780,325 L755,320 Z M810,305 L840,315 L825,330 L800,320 Z" />
+  <!-- Australia -->
+  <path d="M780,360 L830,350 L870,370 L880,410 L850,440 L800,435 L765,410 L760,380 Z" />
+  <!-- New Zealand -->
+  <path d="M915,440 L925,450 L910,470 L900,460 Z" />
+</svg>

@@ -37,3 +37,12 @@ guest/images/
 # Reference repositories (study only, never committed)
 refs
 refs/
+
+# Ephemeral test captures and prototypes
+experiments/**/*.png
+experiments/**/*.webp
+experiments/**/*.jpg
+experiments/**/*.jpeg
+experiments/*.png
+experiments/forensic_screenshots/
+experiments/*_backup*/

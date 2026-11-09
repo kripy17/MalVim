@@ -1,0 +1,131 @@
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+
+export interface DownloadSampleModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  sampleName?: string;
+  sha256?: string;
+}
+
+export const DownloadSampleModal: React.FC<DownloadSampleModalProps> = ({
+  isOpen,
+  onClose,
+  sampleName = 'sample.bin',
+  sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+}) => {
+  const [confirmed, setConfirmed] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const handleCopyPassword = () => {
+    navigator.clipboard?.writeText('infected');
+    setCopyStatus('Copied: infected');
+    setTimeout(() => setCopyStatus(null), 2000);
+  };
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="download-sample-modal-title"
+      className="fixed inset-0 bg-[#040c14]/85 backdrop-blur-sm flex items-center justify-center z-[1000] p-4 select-none animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[560px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="h-11 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-4 text-[13.5px] font-bold text-white flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-[#e74c3c]">⚠️</span>
+            <span id="download-sample-modal-title">Download Malware Sample</span>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white text-lg cursor-pointer px-1"
+            aria-label="Close"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div className="p-5 flex flex-col gap-4 text-xs font-sans">
+          <div className="p-3 bg-[#e74c3c]/15 border border-[#e74c3c]/40 rounded text-[#e74c3c] text-xs leading-relaxed font-semibold">
+            WARNING: This download contains active, live malicious software. Only execute within an isolated sandbox or analysis environment.
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div>
+              <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">File Name</span>
+              <div className="font-mono text-white text-xs mt-0.5">{sampleName}</div>
+            </div>
+            <div>
+              <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">SHA-256</span>
+              <div className="font-mono text-slate-300 text-[10.5px] break-all select-all mt-0.5">{sha256}</div>
+            </div>
+            <div>
+              <span className="text-[#799ab8] text-[10.5px] uppercase font-bold font-mono">Archive Encryption Password</span>
+              <div className="flex items-center gap-2 mt-1">
+                <code className="bg-[#06121f] px-2.5 py-1 rounded border border-[#143554] text-[#f1c40f] font-mono text-xs font-bold">
+                  infected
+                </code>
+                <button
+                  onClick={handleCopyPassword}
+                  className="bg-[#143554] hover:bg-[#1b4975] text-slate-300 text-[11px] px-2 py-1 rounded cursor-pointer transition-colors font-mono"
+                >
+                  {copyStatus ? copyStatus : 'Copy'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-2 border-t border-[#143554]/60">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              className="accent-[#00b4d8] w-4 h-4 cursor-pointer"
+            />
+            <span>I understand the risks of handling active malware</span>
+          </label>
+        </div>
+
+        <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-4 flex-shrink-0 font-mono">
+          <button
+            onClick={onClose}
+            className="text-[#799ab8] hover:text-white text-xs cursor-pointer transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            disabled={!confirmed}
+            onClick={() => {
+              console.log('Sample ZIP download initiated (Password: infected)');
+              onClose();
+            }}
+            className={`font-semibold text-xs px-3.5 py-1.5 rounded transition-colors ${
+              confirmed
+                ? 'bg-[#e74c3c] hover:bg-[#c0392b] text-white cursor-pointer'
+                : 'bg-slate-700 text-slate-400 cursor-not-allowed opacity-50'
+            }`}
+          >
+            ⬇ Download Encrypted ZIP
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};

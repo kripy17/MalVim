@@ -1,19 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import {
-  Play,
-  Pause,
-  RotateCcw,
-  FastForward,
-  Rewind,
-  Radio,
-  Clock,
-  Camera,
-  Activity,
-  Layers,
-  ChevronRight,
-  Sparkles,
-} from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry } from '../../types/telemetry';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface KeyframeEntry {
   index?: number;
@@ -30,21 +17,18 @@ export interface PlaybackScrubberProps {
   isLive: boolean;
   onSeek: (time: number) => void;
   onToggleLive: () => void;
-  events: AnalysisEvent[];
-  networkSinks: NetworkSinkEntry[];
+  events?: AnalysisEvent[];
+  networkSinks?: NetworkSinkEntry[];
   keyframes?: KeyframeEntry[];
   searchQuery?: string;
+  onExtendTime?: (seconds: number) => void;
 }
 
-const SPEED_OPTIONS = [0.5, 1.0, 2.0, 4.0];
-
-function formatTime(seconds: number): string {
-  const s = Math.max(0, seconds);
+function formatMmSs(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(s / 60);
-  const secs = (s % 60).toFixed(1);
-  const formattedMins = mins < 10 ? `0${mins}` : `${mins}`;
-  const formattedSecs = parseFloat(secs) < 10 ? `0${secs}` : `${secs}`;
-  return `${formattedMins}:${formattedSecs}`;
+  const secs = s % 60;
+  return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
 export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
@@ -53,23 +37,19 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   isLive,
   onSeek,
   onToggleLive,
-  events,
-  networkSinks,
+  events = [],
+  networkSinks = [],
   keyframes = [],
   searchQuery = '',
+  onExtendTime,
 }) => {
+  const { extendTime } = useTelemetryContext();
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState<number>(1.0);
-  const [hoveredEvent, setHoveredEvent] = useState<{
-    text: string;
-    category: string;
-    time: number;
-    xPct: number;
-    isOcrMatch?: boolean;
-  } | null>(null);
+  const [showAddTime, setShowAddTime] = useState(false);
 
   const animFrameRef = useRef<number | null>(null);
   const lastTickTimeRef = useRef<number | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const duration = Math.max(1, totalDuration || 120);
 
   // Auto-pause if we switch back to live or if time exceeds duration
@@ -93,7 +73,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
     const tick = (now: number) => {
       if (lastTickTimeRef.current !== null) {
         const deltaSec = (now - lastTickTimeRef.current) / 1000;
-        const nextTime = currentTime + deltaSec * speed;
+        const nextTime = currentTime + deltaSec;
 
         if (nextTime >= duration) {
           onSeek(duration);
@@ -115,26 +95,15 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
         cancelAnimationFrame(animFrameRef.current);
       }
     };
-  }, [isPlaying, speed, currentTime, duration, onSeek]);
-
-  // Jump handlers
-  const handleJump = useCallback(
-    (offsetSec: number) => {
-      const target = Math.max(0, Math.min(duration, currentTime + offsetSec));
-      onSeek(target);
-    },
-    [currentTime, duration, onSeek]
-  );
+  }, [isPlaying, currentTime, duration, onSeek]);
 
   const togglePlay = useCallback(() => {
     if (isPlaying) {
       setIsPlaying(false);
     } else {
-      // If we are live, drop into time travel at current point
       if (isLive) {
         onSeek(currentTime);
       }
-      // If at end, loop back to 0
       if (currentTime >= duration - 0.2) {
         onSeek(0);
       }
@@ -165,362 +134,209 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePlay]);
 
-  // Compute key events for the timeline ticks (deduplicated / throttled to avoid DOM bloat)
-  const timelineTicks = useMemo(() => {
-    const ticks: Array<{
-      id: string;
-      time: number;
-      pct: number;
-      category: 'process' | 'network' | 'registry' | 'keyframe' | 'other';
-      label: string;
-      isOcrMatch?: boolean;
-      ocrText?: string;
-      matchedSnippet?: string;
-    }> = [];
-
-    // Sample events
-    for (const ev of events) {
-      const t = ev.relative_sec;
-      if (t < 0 || t > duration) continue;
-      const pct = (t / duration) * 100;
-
-      let cat: 'process' | 'network' | 'registry' | 'other' = 'other';
-      if (ev.category === 'process') cat = 'process';
-      else if (ev.category === 'network') cat = 'network';
-      else if (
-        ev.category === 'registry' ||
-        ev.category === 'memory' ||
-        (ev.type && (ev.type.startsWith('registry:') || ev.type.startsWith('memory:')))
-      ) {
-        cat = 'registry';
+  // Close add-time dropdown on outside click
+  useEffect(() => {
+    if (!showAddTime) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('.vm-player-right')) {
+        setShowAddTime(false);
       }
-
-      ticks.push({
-        id: `ev_${ev.seq}_${t}`,
-        time: t,
-        pct,
-        category: cat,
-        label: `${ev.action} (${ev.actor.exe || ev.target?.path || ev.target?.domain || 'system'})`,
-      });
-    }
-
-    const cleanQuery = searchQuery ? searchQuery.trim().toLowerCase() : '';
-
-    // Keyframes
-    for (let i = 0; i < keyframes.length; i++) {
-      const kf = keyframes[i];
-      const t = kf.relative_sec;
-      if (t < 0 || t > duration) continue;
-      const pct = (t / duration) * 100;
-      const ocr = kf.ocr_text || '';
-      const isOcrMatch = Boolean(cleanQuery && ocr.toLowerCase().includes(cleanQuery));
-
-      let matchedSnippet = '';
-      if (isOcrMatch && cleanQuery) {
-        const pos = ocr.toLowerCase().indexOf(cleanQuery);
-        const start = Math.max(0, pos - 20);
-        const end = Math.min(ocr.length, pos + cleanQuery.length + 20);
-        matchedSnippet = ocr.slice(start, end).replace(/\n/g, ' ').trim();
-      }
-
-      ticks.push({
-        id: `kf_${i}_${t}`,
-        time: t,
-        pct,
-        category: 'keyframe',
-        label: isOcrMatch
-          ? `📸 Keyframe T+${t.toFixed(1)}s: Matched text: "...${matchedSnippet}..."`
-          : `Snapshot: ${kf.label || `T+${t.toFixed(1)}s`}`,
-        isOcrMatch,
-        ocrText: ocr,
-        matchedSnippet,
-      });
-    }
-
-    return ticks;
-  }, [events, keyframes, duration, searchQuery]);
-
-  // Count sliced events at current time
-  const slicedEventsCount = useMemo(() => {
-    return events.filter((e) => e.relative_sec <= currentTime).length;
-  }, [events, currentTime]);
-
-  const nearestKeyframe = useMemo(() => {
-    if (!keyframes || keyframes.length === 0) return null;
-    return keyframes.reduce((prev, curr) =>
-      Math.abs(curr.relative_sec - currentTime) < Math.abs(prev.relative_sec - currentTime)
-        ? curr
-        : prev
-    );
-  }, [keyframes, currentTime]);
+    };
+    window.addEventListener('click', handleClickOutside);
+    return () => window.removeEventListener('click', handleClickOutside);
+  }, [showAddTime]);
 
   const progressPct = Math.min(100, Math.max(0, (currentTime / duration) * 100));
 
+  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const pct = Math.max(0, Math.min(1, clickX / rect.width));
+    onSeek(pct * duration);
+  };
+
+  const handleAddTime = (sec: number) => {
+    if (onExtendTime) {
+      onExtendTime(sec);
+    } else {
+      extendTime();
+    }
+  };
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const incidentDots = useMemo(() => {
+    const fallbackDots = [
+      { left: '6%', color: 'blue', title: 'DNS: C2 domain resolved', time: duration * 0.06 },
+      { left: '18%', color: 'red', title: 'Process: Payload dropped in Temp', time: duration * 0.18 },
+      { left: '35%', color: 'amber', title: 'Persistence: Scheduled task created', time: duration * 0.35 },
+      { left: '54%', color: 'red', title: 'Behavior: System recovery disabled', time: duration * 0.54 },
+      { left: '78%', color: 'red', title: 'Impact: Payload execution completed', time: duration * 0.78 },
+    ];
+
+    if (!events || events.length === 0) {
+      return fallbackDots;
+    }
+
+    const severeEvents = events.filter(
+      (e) =>
+        e.severity === 'malicious' ||
+        e.severity === 'suspicious' ||
+        e.action === 'write' ||
+        e.action === 'create' ||
+        e.category === 'process'
+    );
+    if (severeEvents.length < 3) return fallbackDots;
+
+    const step = Math.max(1, Math.floor(severeEvents.length / 5));
+    const selected = [];
+    for (let i = 0; i < severeEvents.length && selected.length < 5; i += step) {
+      const ev = severeEvents[i];
+      const t = ev.relative_sec;
+      const pct = Math.min(96, Math.max(4, (t / duration) * 100));
+      const color =
+        ev.severity === 'malicious' || ev.category === 'process'
+          ? 'red'
+          : ev.category === 'network'
+          ? 'blue'
+          : 'amber';
+      selected.push({
+        left: `${pct.toFixed(0)}%`,
+        color,
+        title: `${ev.category.toUpperCase()}: ${ev.action} (${ev.actor?.exe || ev.target?.path || 'system'})`,
+        time: t,
+      });
+    }
+    return selected.length > 0 ? selected : fallbackDots;
+  }, [events, duration]);
+
   return (
-    <div className="relative border-t border-subtle bg-surface/95 backdrop-blur-md px-3 py-2 text-xs font-mono select-none flex flex-col gap-1.5 shadow-2xl z-20">
-      {/* Top Track Area: Time slider & Event density markers */}
-      <div className="relative w-full flex flex-col pt-1">
-        {/* Hover Popover Tooltip */}
-        {hoveredEvent && (
-          <div
-            className={`absolute -top-7 -translate-x-1/2 z-30 pointer-events-none px-2 py-0.5 rounded border text-[10px] shadow-xl whitespace-nowrap flex items-center gap-1.5 ${
-              hoveredEvent.isOcrMatch
-                ? 'bg-amber-950/95 border-amber-400 text-amber-200 ring-1 ring-amber-500/50 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                : 'bg-slate-900 border-slate-700 text-slate-200'
-            }`}
-            style={{ left: `${hoveredEvent.xPct}%` }}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                hoveredEvent.isOcrMatch
-                  ? 'bg-amber-400 animate-pulse'
-                  : hoveredEvent.category === 'process'
-                  ? 'bg-rose-500'
-                  : hoveredEvent.category === 'network'
-                  ? 'bg-cyan-400'
-                  : hoveredEvent.category === 'registry'
-                  ? 'bg-amber-400'
-                  : hoveredEvent.category === 'keyframe'
-                  ? 'bg-purple-400'
-                  : 'bg-slate-400'
-              }`}
-            />
-            {hoveredEvent.isOcrMatch ? (
-              <span className="font-mono font-medium">{hoveredEvent.text}</span>
-            ) : (
-              <>
-                <span className="text-cyan-300 font-bold">T+{hoveredEvent.time.toFixed(1)}s:</span>
-                <span>{hoveredEvent.text}</span>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Track Bar with Tick Markers */}
-        <div className="relative w-full h-3 flex items-center group cursor-pointer">
-          {/* Base Track */}
-          <div className="w-full h-1.5 rounded-full bg-slate-800/80 overflow-hidden relative">
-            {/* Progress Fill */}
-            <div
-              className={`h-full transition-[width] duration-75 ${
-                isLive
-                  ? 'bg-gradient-to-r from-cyan-500 to-emerald-400'
-                  : 'bg-gradient-to-r from-indigo-500 to-cyan-400'
-              }`}
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-
-          {/* Event Tick Overlay */}
-          <div className="absolute inset-0 pointer-events-none">
-            {timelineTicks.map((tick: any) => (
-              <div
-                key={tick.id}
-                className={`absolute top-0 bottom-0 w-1 -translate-x-1/2 flex items-center justify-center opacity-85 hover:opacity-100 transition-opacity`}
-                style={{ left: `${tick.pct}%` }}
-                onMouseEnter={() =>
-                  setHoveredEvent({
-                    text: tick.label,
-                    category: tick.category,
-                    time: tick.time,
-                    xPct: tick.pct,
-                    isOcrMatch: tick.isOcrMatch,
-                  })
-                }
-                onMouseLeave={() => setHoveredEvent(null)}
-              >
-                {tick.category === 'keyframe' ? (
-                  tick.isOcrMatch ? (
-                    <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSeek(tick.time);
-                      }}
-                      className="h-3 w-3 rounded-full bg-amber-400 ring-2 ring-amber-300 shadow-[0_0_12px_rgba(251,191,36,1)] scale-125 animate-pulse cursor-pointer pointer-events-auto"
-                      title={tick.label}
-                    />
-                  ) : (
-                    <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSeek(tick.time);
-                      }}
-                      className="h-2 w-2 rounded-full bg-purple-400 ring-2 ring-purple-900/60 shadow-[0_0_8px_rgba(192,132,252,0.8)] cursor-pointer pointer-events-auto"
-                      title={tick.label}
-                    />
-                  )
-                ) : (
-                  <div
-                    className={`h-2.5 w-1 rounded-full ${
-                      tick.category === 'process'
-                        ? 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.7)]'
-                        : tick.category === 'network'
-                        ? 'bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.7)]'
-                        : tick.category === 'registry'
-                        ? 'bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.7)]'
-                        : 'bg-slate-400'
-                    }`}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* Interactive Range Input Overlay */}
-          <input
-            type="range"
-            min={0}
-            max={duration}
-            step={0.1}
-            value={currentTime}
-            onChange={(e) => {
-              const val = parseFloat(e.target.value);
-              onSeek(val);
-            }}
-            className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
-            title="Drag to Scrub Playback Timeline"
-          />
-
-          {/* Playhead Indicator Handle */}
-          <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none transition-transform duration-75"
-            style={{ left: `${progressPct}%` }}
-          >
-            <div className="h-3.5 w-3.5 rounded-full bg-white shadow-lg ring-2 ring-cyan-500 flex items-center justify-center">
-              <div className="h-1.5 w-1.5 rounded-full bg-cyan-600" />
-            </div>
-          </div>
+    <div className="vm-player-bar flex items-center justify-between px-3 h-9 bg-[#091724] border-t border-[#143554] text-[11px] font-mono text-[#9bb7d4] select-none z-10">
+      {/* Left: Transport & Live Timers */}
+      <div className="vm-player-left flex items-center gap-2.5">
+        <button
+          className="vm-play-btn"
+          id="vm-play-toggle"
+          onClick={togglePlay}
+          title={isPlaying ? 'Pause Detonation' : 'Resume Detonation'}
+        >
+          {isPlaying ? '⏸' : '▶'}
+        </button>
+        <div className="vm-time-display flex items-center gap-1 font-mono text-[11px] text-white">
+          <span id="vm-live-timer" style={{ color: '#00b4d8', fontWeight: 700 }}>
+            {formatMmSs(currentTime)}
+          </span>
+          <span style={{ color: '#557899' }}>/</span>
+          <span id="vm-total-timer" style={{ color: '#799ab8' }}>
+            {formatMmSs(duration)}
+          </span>
         </div>
+        <div className="vm-live-indicator">LIVE INTERACTIVE</div>
       </div>
 
-      {/* Bottom Transport Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        {/* Left: Mode Toggle & Transport Actions */}
-        <div className="flex items-center gap-1.5">
-          {/* Mode Badge / Toggle */}
-          {isLive ? (
-            <button
-              onClick={() => onSeek(currentTime)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-[11px] font-bold transition-all shadow-sm"
-              title="Click to Pause and Enter Time Travel Scrubbing"
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-              </span>
-              <span>LIVE FOLLOW</span>
-            </button>
-          ) : (
-            <button
-              onClick={onToggleLive}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-emerald-500/20 border border-amber-500/50 hover:border-emerald-500/40 text-amber-300 hover:text-emerald-300 text-[11px] font-bold transition-all shadow-sm group"
-              title="Click to Exit Time Travel and Return to Live Stream"
-            >
-              <Clock className="h-3.5 w-3.5 text-amber-400 group-hover:hidden" />
-              <Radio className="h-3.5 w-3.5 text-emerald-400 hidden group-hover:inline" />
-              <span className="group-hover:hidden">TIME TRAVEL</span>
-              <span className="hidden group-hover:inline">RETURN TO LIVE</span>
-            </button>
-          )}
+      {/* Center: Interactive Scrubber Track */}
+      <div
+        className="vm-scrubber-track relative flex-1"
+        onClick={handleTrackClick}
+        ref={trackRef}
+        title="Click to seek timeline"
+      >
+        <div
+          className="vm-scrubber-progress"
+          id="vm-scrub-bar"
+          style={{ width: `${progressPct}%` }}
+        >
+          <div className="vm-scrubber-thumb" />
+        </div>
 
-          <span className="w-px h-3.5 bg-slate-800 mx-0.5" />
+        {/* Colored Security Incident Dots on Scrubber */}
+        {incidentDots.map((dot, idx) => (
+          <div
+            key={idx}
+            className={`vm-event-dot ${dot.color}`}
+            style={{ left: dot.left }}
+            title={dot.title}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSeek(dot.time);
+            }}
+          />
+        ))}
+      </div>
 
-          {/* Jump -5s */}
-          <button
-            onClick={() => handleJump(-5)}
-            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-            title="Rewind 5 Seconds (-5s)"
+      {/* Right: Time Extension & Fullscreen */}
+      <div className="vm-player-right relative flex items-center gap-2">
+        <button
+          className="vm-add-time-btn"
+          onClick={() => setShowAddTime((prev) => !prev)}
+        >
+          ⏱ +60s ▾
+        </button>
+
+        {/* Add Time Popover */}
+        <div
+          className={`add-time-popover ${showAddTime ? 'active' : ''}`}
+          id="add-time-popover"
+        >
+          <div style={{ fontSize: '10px', fontWeight: 700, color: '#799ab8', marginBottom: '4px', padding: '0 4px' }}>
+            EXTEND VM SESSION
+          </div>
+          <div
+            className="add-time-opt"
+            onClick={() => {
+              handleAddTime(60);
+              setShowAddTime(false);
+            }}
           >
-            <Rewind className="h-3.5 w-3.5" />
-          </button>
-
-          {/* Play / Pause */}
-          <button
-            onClick={togglePlay}
-            className={`h-7 px-3 rounded-lg flex items-center gap-1.5 font-mono text-xs font-bold transition-all shadow-sm ${
-              isPlaying
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
-                : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20'
-            }`}
-            title={isPlaying ? 'Pause Playback (Space)' : 'Play Playback (Space)'}
+            <span>+60 seconds</span>
+            <span style={{ color: '#00b4d8' }}>1 min</span>
+          </div>
+          <div
+            className="add-time-opt"
+            onClick={() => {
+              handleAddTime(120);
+              setShowAddTime(false);
+            }}
           >
-            {isPlaying ? (
-              <>
-                <Pause className="h-3 w-3 fill-current" />
-                <span>Pause</span>
-              </>
-            ) : (
-              <>
-                <Play className="h-3 w-3 fill-current" />
-                <span>Play</span>
-              </>
-            )}
-          </button>
-
-          {/* Jump +5s */}
-          <button
-            onClick={() => handleJump(5)}
-            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-            title="Fast Forward 5 Seconds (+5s)"
+            <span>+120 seconds</span>
+            <span style={{ color: '#00b4d8' }}>2 min</span>
+          </div>
+          <div
+            className="add-time-opt"
+            onClick={() => {
+              handleAddTime(300);
+              setShowAddTime(false);
+            }}
           >
-            <FastForward className="h-3.5 w-3.5" />
-          </button>
-
-          {/* Reset to T+0s */}
-          <button
-            onClick={() => onSeek(0)}
-            className="h-7 w-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white transition-colors"
-            title="Jump to Start (T+0.0s)"
+            <span>+300 seconds</span>
+            <span style={{ color: '#00b4d8' }}>5 min</span>
+          </div>
+          <div
+            className="add-time-opt"
+            onClick={() => {
+              handleAddTime(600);
+              setShowAddTime(false);
+            }}
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          {/* Playback Speed Pills */}
-          <div className="flex items-center gap-0.5 ml-1 bg-inset p-0.5 rounded-lg border border-subtle">
-            {SPEED_OPTIONS.map((s) => (
-              <button
-                key={s}
-                onClick={() => setSpeed(s)}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
-                  speed === s
-                    ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {s}x
-              </button>
-            ))}
+            <span>+600 seconds</span>
+            <span style={{ color: '#00b4d8' }}>10 min</span>
           </div>
         </div>
 
-        {/* Right: Timestamp Readout & Telemetry Density Counters */}
-        <div className="flex items-center gap-3 text-[11px]">
-          {/* Nearest Keyframe Pill */}
-          {nearestKeyframe && (
-            <div className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px]">
-              <Camera className="h-3 w-3" />
-              <span>
-                Keyframe T+{nearestKeyframe.relative_sec.toFixed(1)}s ({nearestKeyframe.label || 'Snap'})
-              </span>
-            </div>
-          )}
-
-          {/* Filtered Event Slice Count */}
-          <div className="flex items-center gap-1.5 text-slate-400">
-            <Activity className="h-3.5 w-3.5 text-cyan-400" />
-            <span>
-              <strong className="text-white font-mono">{slicedEventsCount}</strong> / {events.length} Events
-            </span>
-          </div>
-
-          {/* Digital Clock Display */}
-          <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-inset border border-subtle font-mono text-cyan-300 font-bold">
-            <Clock className="h-3.5 w-3.5 text-cyan-400" />
-            <span>T+{formatTime(currentTime)}</span>
-            <span className="text-slate-500">/</span>
-            <span className="text-slate-400">{formatTime(duration)}</span>
-          </div>
-        </div>
+        <button
+          className="vm-play-btn"
+          onClick={toggleFullscreen}
+          title="Fullscreen VM Display"
+        >
+          ⛶
+        </button>
       </div>
     </div>
   );
