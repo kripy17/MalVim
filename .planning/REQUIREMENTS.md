@@ -1,7 +1,7 @@
-# Requirements: OpenWare Milestone v1.1 & v1.2
+# Requirements: OpenWare Milestones v1.1, v1.2 & v1.3
 
 **Defined:** 2026-11-08  
-**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html` and air-gapped standalone packaging.
+**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, and multi-OS detonation execution.
 
 ## Milestone v1.1 Requirements (UI Parity - Validated)
 
@@ -37,12 +37,20 @@
 - [x] **REP-02**: Mathematical score breakdown (100/100 Malicious) with itemized provenance.
 - [x] **REP-03**: ATT&CK technique matrix and network IOC export table.
 
-## Milestone v1.2 Requirements (Air-Gapped Standalone Production & Packaging)
+## Milestone v1.2 Requirements (Air-Gapped Standalone Production & Packaging - Validated)
 
 ### 7. Standalone Production & Air-Gap Hardening
 - [x] **PROD-01**: Self-hosted web fonts via Fontsource packages (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono`) with 0 external Google Fonts CDN links.
 - [x] **PROD-02**: FastAPI unified single-port SPA serving on port 8000 (`/assets` static mount + client-side routing fallback `/{full_path:path}`).
 - [x] **PROD-03**: `scripts/dev.sh --prod` production launcher flag for single-port air-gapped run.
+
+## Milestone v1.3 Requirements (Multi-OS Detonation Engine & CLI Parameterization - Validated)
+
+### 8. Multi-OS Engine & CLI Parameterization
+- [x] **ENG-01**: Parameterized CLI runner `scripts/execute_live_detonation.py` with `--sample`, `--os`, `--timeout`, and `--headless` flags.
+- [x] **ENG-02**: Dynamic preflight validation for guest base image artifacts (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`).
+- [x] **ENG-03**: Multi-OS live detonation execution, clean COW unlinking, and SQLite `vault.db` session persistence verified for Alpine and Ubuntu.
+- [x] **ENG-04**: Structured JSON reporting artifacts persisted in `experiments/detonation_<os>_<timestamp>.json`.
 
 ## Traceability Matrix
 
@@ -55,3 +63,4 @@
 | CHEF-01, CHEF-02, CHEF-03 | Phase 12 | Validated |
 | REP-01, REP-02, REP-03 | Phase 12 | Validated |
 | PROD-01, PROD-02, PROD-03 | Phase 13 | Validated |
+| ENG-01..ENG-04 | Phase 14 | Validated |

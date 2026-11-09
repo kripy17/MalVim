@@ -8,9 +8,9 @@ OpenWare is a local-first, air-gapped malware analysis workbench built on Linux 
 
 100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox).
 
-## Current Milestone: v1.2 Air-Gapped Standalone Production & Packaging
+## Current Milestone: v1.3 Multi-OS Detonation Engine & CLI Parameterization
 
-Finalize air-gapped standalone packaging, single-port production serving (FastAPI static mount + SPA fallback on port 8000), self-hosted web fonts with zero external CDN dependencies, and unified headless production launcher.
+Parameterize live detonation test harness with multi-OS support (`linux_alpine`, `linux_ubuntu`, `windows_10`), dynamic preflight image validation, automated COW overlay lifecycle management, VirtIO event interception, and artifact generation in `experiments/`.
 
 ## Requirements
 
@@ -23,12 +23,17 @@ Finalize air-gapped standalone packaging, single-port production serving (FastAP
   - [x] **UI-03**: `/sandbox` Analyst Cockpit right-deck layout, compact 26px process tree rows, non-overflowing circular score gauge, and interactive modal dialogs.
   - [x] **UI-04**: `/report` Forensic Dossier executive summary, IOC export bundle, and ATT&CK matrix visualization.
   - [x] **UI-05**: `/tools/cyberchef` CyberChef Deobfuscation Studio 4-column layout with seamless stager payload handoff.
+- [x] Phase 13 (Milestone v1.2 Standalone Packaging):
+  - [x] **PROD-01**: Air-gapped self-hosted fonts (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono`) with 0 external Google Fonts CDN links.
+  - [x] **PROD-02**: FastAPI single-port SPA serving on port 8000 (`/assets` static mount + `/{full_path:path}` client-side fallback to `frontend/dist/index.html`).
+  - [x] **PROD-03**: `scripts/dev.sh --prod` standalone production launcher (builds Vite frontend bundle and starts single-port Uvicorn gateway).
 - [x] 181 passing backend tests in `pytest backend/tests/`.
 
-### Active (Milestone v1.2 Standalone Packaging)
-- [x] **PROD-01**: Air-gapped self-hosted fonts (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono`) with 0 external Google Fonts CDN links.
-- [x] **PROD-02**: FastAPI single-port SPA serving on port 8000 (`/assets` static mount + `/{full_path:path}` client-side fallback to `frontend/dist/index.html`).
-- [x] **PROD-03**: `scripts/dev.sh --prod` standalone production launcher (builds Vite frontend bundle and starts single-port Uvicorn gateway).
+### Active (Milestone v1.3 Multi-OS Engine)
+- [x] **ENG-01**: Parameterized CLI runner `scripts/execute_live_detonation.py` with `--sample`, `--os`, `--timeout`, and `--headless` flags.
+- [x] **ENG-02**: Dynamic preflight validation for guest base image artifacts (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`).
+- [x] **ENG-03**: Multi-OS live detonation execution, clean COW unlinking, and SQLite `vault.db` session persistence verified for Alpine and Ubuntu.
+- [x] **ENG-04**: Structured JSON reporting artifacts persisted in `experiments/detonation_<os>_<timestamp>.json`.
 
 ### Out of Scope
 - Cloud telemetry streaming or SaaS reliance (OpenWare remains 100% air-gapped and local-first).

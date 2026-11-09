@@ -7,15 +7,19 @@
   - All 5 views (`/welcome`, `/vault`, `/sandbox`, `/report`, `/tools/cyberchef`) aligned 1:1 with ANY.RUN blueprint.
   - Zero-mock purge, real dynamic samples (`crypto_miner_sim.sh`, `credential_stealer.sh`), and real `vault.db` rehydration.
   - 181/181 backend tests passing; 24/24 UI audit score.
+- **Phase 13 (Milestone v1.2)**: Air-Gapped Standalone Production & Packaging (Completed ✓)
+  - Air-gapped self-hosted fonts (`@fontsource/*`) with zero CDN leaks.
+  - Unified single-port FastAPI serving on port 8000 (`/assets` static mount + client-side SPA fallback).
+  - Standalone production launcher `./scripts/dev.sh --prod`.
 
 ---
 
-## Active Milestone: v1.2 Air-Gapped Standalone Production & Packaging
+## Active Milestone: v1.3 Multi-OS Detonation Engine & CLI Parameterization
 
-### Phase 13: Offline Standalone Gateway & Air-Gap Packaging
-**Goal**: Package OpenWare as a self-contained, air-gapped forensic appliance with zero external CDN dependencies and unified single-port FastAPI serving.
+### Phase 14: Multi-OS Detonation Engine & Test Harness Parameterization
+**Goal**: Parameterize live detonation CLI runner to orchestrate and verify live detonations across Alpine Linux, Ubuntu Linux, and Windows 10 base images.
 
-- **Wave 1**: Air-Gap Font Self-Hosting (PROD-01) - Bundle `@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono` locally.
-- **Wave 2**: Single-Port Production Gateway (PROD-02) - FastAPI static mount and client-side SPA fallback for `frontend/dist` on port 8000.
-- **Wave 3**: Standalone Production Launcher (PROD-03) - `scripts/dev.sh --prod` build and unified headless launch.
-- **Wave 4**: Verification & Hygiene Audit - Single-port HTTP/SPA curl matrix, 181/181 pytest suite, and git clean commit.
+- **Wave 1**: CLI Parameterization (`ENG-01`) - Implement `scripts/execute_live_detonation.py` with `--sample`, `--os`, `--timeout`, and `--headless`.
+- **Wave 2**: Dynamic Preflight (`ENG-02`) - Validate `/dev/kvm` and OS base artifacts (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`).
+- **Wave 3**: Multi-OS Execution (`ENG-03`) - Execute and verify live detonations for `linux_alpine` and `linux_ubuntu`.
+- **Wave 4**: Artifact Generation (`ENG-04`) - Persist execution evidence to `experiments/detonation_<os>_<timestamp>.json`.

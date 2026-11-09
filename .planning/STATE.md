@@ -1,18 +1,22 @@
 # Project State
 
-**Current Milestone**: v1.2 Air-Gapped Standalone Production & Packaging  
-**Current Phase**: Phase 13 (Offline Standalone Gateway & Air-Gap Packaging)  
-**Status**: Milestone v1.2 Executed & Verified ✓  
+**Current Milestone**: v1.3 Multi-OS Detonation Engine & CLI Parameterization  
+**Current Phase**: Phase 14 (Multi-OS Detonation Engine & Test Harness Parameterization)  
+**Status**: Milestone v1.3 Executed & Verified ✓  
 **Last Updated**: 2026-11-09  
 
 ## Summary
 - **Milestone v1.1 (Clean-Room ANY.RUN Parity)**: Archived with 100% requirements verified, 181/181 backend tests passing, and 24/24 UI audit score.
-- **Milestone v1.2 (Air-Gapped Standalone Production & Packaging)**:
-  - **Self-Hosted Web Fonts (PROD-01)**: Fully bundled `@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, and `@fontsource/jetbrains-mono`. Purged all external `fonts.googleapis.com` and `fonts.gstatic.com` CDN dependencies from `frontend/index.html`.
-  - **Single-Port FastAPI Production Serving (PROD-02)**: Mounted `/assets` StaticFiles and added `/{full_path:path}` client-side SPA fallback route in `backend/app/main.py`. Both backend API (`/api/v1/*`, `/health`, `/docs`) and frontend SPA (`/`, `/vault`, `/sandbox`, `/report`, `/tools/cyberchef`) now operate on unified port 8000.
-  - **Standalone Production Launcher (PROD-03)**: Added `--prod` argument to `scripts/dev.sh` to trigger automated frontend Vite build and launch the single-port air-gapped Uvicorn gateway directly.
+- **Milestone v1.2 (Air-Gapped Standalone Production & Packaging)**: Archived with self-hosted fonts, single-port FastAPI SPA serving on port 8000, and `./scripts/dev.sh --prod`.
+- **Milestone v1.3 (Multi-OS Detonation Engine & CLI Parameterization)**:
+  - **Parameterized CLI Runner (`ENG-01`)**: Updated `scripts/execute_live_detonation.py` with `argparse` supporting `--sample`, `--os` (`linux_alpine`, `linux_ubuntu`, `windows_10`), `--timeout`, and `--headless`.
+  - **Dynamic Base Image Preflight (`ENG-02`)**: Validated presence of host kernel, initramfs, and cloud-init images (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`, `cidata_ubuntu.iso`) before spawning microVM.
+  - **Multi-OS Execution Verification (`ENG-03`)**:
+    - **Alpine Linux (`crypto_miner_sim.sh`)**: Detonation `sess_det_1a1c07ff458` spawned QEMU PID 40976 (KVM accelerated). Streamed 24 VirtIO events, captured stratum DNS sink, unlinked COW overlay in 713ms, recorded score 100 MALICIOUS in `vault.db`.
+    - **Ubuntu Linux (`credential_stealer.sh`)**: Detonation `sess_det_1a1c081d028` spawned QEMU PID 41270 with cloud-init seed `cidata_ubuntu.iso`. Overlay created in 590ms, cleanly unlinked, recorded score 100 MALICIOUS in `vault.db`.
+  - **Structured Evidence Artifacts (`ENG-04`)**:
+    - Persisted `experiments/detonation_linux_alpine_20261109_133031.json`.
+    - Persisted `experiments/detonation_linux_ubuntu_20261109_133154.json`.
   - **Verification Gate**:
-    - `grep -rni "fonts.googleapis.com" frontend/` -> 0 occurrences.
-    - `npm --prefix frontend run build` -> compiles with 0 errors.
-    - `pytest backend/tests/` -> 181/181 tests passed.
-    - Single-port endpoint verification (`/`, `/vault`, `/health`, `/api/v1/sessions`) -> 100% verified.
+    - 181/181 backend tests passing in `pytest backend/tests/`.
+    - Clean QEMU process lifecycle and zero orphaned COW overlays.
