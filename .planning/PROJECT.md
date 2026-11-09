@@ -8,23 +8,27 @@ OpenWare is a local-first, air-gapped malware analysis workbench built on Linux 
 
 100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox).
 
-## Current Milestone: v1.1 UI Parity & Forensic Polish
+## Current Milestone: v1.2 Air-Gapped Standalone Production & Packaging
 
-Achieve 1:1 visual and functional parity with the reference prototype at `experiments/anyrun_recreation/anyrun_full_clone.html` across all 5 views (`/welcome`, `/vault`, `/sandbox`, `/report`, `/tools/cyberchef`).
+Finalize air-gapped standalone packaging, single-port production serving (FastAPI static mount + SPA fallback on port 8000), self-hosted web fonts with zero external CDN dependencies, and unified headless production launcher.
 
 ## Requirements
 
 ### Validated
 - [x] Phases 1–10: QEMU KVM hypervisor controller, VirtIO tap, fake network sink, PCAP recorder, deterministic scoring, and OCR scrubber.
 - [x] Phase 11A–11E: Modular routing, auto-collapsing Navigation Rail, interactive modal suite (`ExportReportModal`, `MitreMatrixModal`, `IocModal`, `DownloadSampleModal`, `RestartTaskModal`, `LicenseInfoModal`, `AdvancedProcessModal`), and persistent cockpit bottom bar.
+- [x] Phase 12 (Milestone v1.1 UI Parity):
+  - [x] **UI-01**: `/welcome` Welcome Dashboard visual alignment with world map overlay, microVM readiness matrix, and quick detonation dropzone.
+  - [x] **UI-02**: `/vault` Threat Vault desktop snapshot thumbnails, hover popovers, and filtered telemetry feeds.
+  - [x] **UI-03**: `/sandbox` Analyst Cockpit right-deck layout, compact 26px process tree rows, non-overflowing circular score gauge, and interactive modal dialogs.
+  - [x] **UI-04**: `/report` Forensic Dossier executive summary, IOC export bundle, and ATT&CK matrix visualization.
+  - [x] **UI-05**: `/tools/cyberchef` CyberChef Deobfuscation Studio 4-column layout with seamless stager payload handoff.
 - [x] 181 passing backend tests in `pytest backend/tests/`.
 
-### Active (Milestone v1.1 UI Parity)
-- [ ] **UI-01**: `/welcome` Welcome Dashboard visual alignment with world map overlay, microVM readiness matrix, and quick detonation dropzone.
-- [ ] **UI-02**: `/vault` Threat Vault desktop snapshot thumbnails, hover popovers, and filtered telemetry feeds.
-- [ ] **UI-03**: `/sandbox` Analyst Cockpit right-deck layout, compact 26px process tree rows, non-overflowing circular score gauge, and interactive modal dialogs.
-- [ ] **UI-04**: `/report` Forensic Dossier executive summary, IOC export bundle, and ATT&CK matrix visualization.
-- [ ] **UI-05**: `/tools/cyberchef` CyberChef Deobfuscation Studio 4-column layout with seamless stager payload handoff.
+### Active (Milestone v1.2 Standalone Packaging)
+- [x] **PROD-01**: Air-gapped self-hosted fonts (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono`) with 0 external Google Fonts CDN links.
+- [x] **PROD-02**: FastAPI single-port SPA serving on port 8000 (`/assets` static mount + `/{full_path:path}` client-side fallback to `frontend/dist/index.html`).
+- [x] **PROD-03**: `scripts/dev.sh --prod` standalone production launcher (builds Vite frontend bundle and starts single-port Uvicorn gateway).
 
 ### Out of Scope
 - Cloud telemetry streaming or SaaS reliance (OpenWare remains 100% air-gapped and local-first).

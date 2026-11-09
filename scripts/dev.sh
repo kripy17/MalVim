@@ -18,7 +18,31 @@ if [[ ! -x "${VENV_PYTHON}" ]]; then
     VENV_PYTHON="python3"
 fi
 
-echo -e "\033[1;36m[+] Starting MalVim Dynamic Malware Analysis Workbench...\033[0m"
+MODE="${1:-dev}"
+
+if [[ "${MODE}" == "--prod" || "${MODE}" == "prod" ]]; then
+    echo -e "\033[1;36m[+] Building OpenWare production bundle...\033[0m"
+    npm --prefix frontend run build
+    if [[ ! -f "frontend/dist/index.html" ]]; then
+        echo -e "\033[1;31m[!] Build failed: frontend/dist/index.html missing\033[0m"
+        exit 1
+    fi
+    echo -e "\033[1;32m[+] Launching Air-Gapped Standalone Production Gateway on http://127.0.0.1:8000\033[0m"
+    echo -e "    - Analyst Cockpit & Vault: \033[4;36mhttp://127.0.0.1:8000\033[0m"
+    echo -e "    - REST API Docs:           \033[4;36mhttp://127.0.0.1:8000/docs\033[0m"
+    echo -e "    - Press Ctrl+C to stop.\n"
+
+    URL="http://127.0.0.1:8000"
+    if command -v xdg-open &>/dev/null; then
+        (sleep 1 && xdg-open "${URL}") &>/dev/null &
+    elif command -v open &>/dev/null; then
+        (sleep 1 && open "${URL}") &>/dev/null &
+    fi
+
+    exec "${VENV_PYTHON}" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+fi
+
+echo -e "\033[1;36m[+] Starting MalVim Dynamic Malware Analysis Workbench (Dev Mode)...\033[0m"
 
 # Trap signals for graceful shutdown
 cleanup() {
