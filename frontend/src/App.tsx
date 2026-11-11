@@ -141,10 +141,14 @@ const AppLayout: React.FC = () => {
         onClose={() => setShowHotkeyHelpModal(false)}
       />
 
-      {/* Global Transient Notification Pill */}
+      {/* Global Transient Notification Pill (Single non-overlapping bottom-right toast) */}
       {showNotification && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 bg-[#091a2b] border border-[#00b4d8] text-white px-4 py-1.5 rounded-full shadow-2xl font-mono text-xs z-50 flex items-center gap-2 animate-bounce">
-          <span className="w-2 h-2 rounded-full bg-[#00b4d8] animate-ping" />
+        <div
+          className={`fixed ${
+            location.pathname.startsWith('/sandbox') ? 'bottom-9 right-4' : 'bottom-2 right-4'
+          } bg-[#081b2e] border border-[#00b4d8] text-white px-4 py-2 rounded-xl shadow-2xl font-mono text-xs z-50 flex items-center gap-2`}
+        >
+          <span className="w-2 h-2 rounded-full bg-[#00b4d8]" />
           <span>{showNotification}</span>
         </div>
       )}

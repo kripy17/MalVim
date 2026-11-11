@@ -14,7 +14,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   isOpen,
   onClose,
   sampleName,
-  taskId = 'a8f9-42b1',
+  taskId,
   sessionId,
 }) => {
   const { session } = useTelemetryContext();
@@ -25,6 +25,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastIsError, setToastIsError] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -50,44 +51,53 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   const handleExport = (key: string, label: string, action: () => void | Promise<void>) => {
     setExportingKey(key);
+    setToastIsError(false);
     setToastMsg(`Preparing ${label}...`);
     Promise.resolve()
       .then(() => action())
       .then(() => {
         setTimeout(() => {
           setExportingKey(null);
+          setToastIsError(false);
           setToastMsg(`✓ ${label} exported successfully`);
-          setTimeout(() => setToastMsg(null), 3000);
-        }, 700);
+          setTimeout(() => setToastMsg(null), 3500);
+        }, 450);
       })
       .catch((err) => {
         console.warn(`Export error for ${label}:`, err);
         setExportingKey(null);
-        setToastMsg(`Failed to export ${label}`);
-        setTimeout(() => setToastMsg(null), 3000);
+        setToastIsError(true);
+        setToastMsg(`✗ Failed to export ${label}${err?.message ? `: ${err.message}` : ''}`);
+        setTimeout(() => setToastMsg(null), 4500);
       });
   };
 
   const downloadPdfDossier = async () => {
     const pdfUrl = `/api/v1/sessions/${activeSessionId}/report.pdf`;
-    try {
-      const resp = await fetch(pdfUrl);
-      if (!resp.ok) {
-        throw new Error(`PDF endpoint returned ${resp.status}`);
-      }
+    const resp = await fetch(pdfUrl);
+    if (resp.ok) {
       const blob = await resp.blob();
       const blobUrl = URL.createObjectURL(blob);
       triggerDownload(blobUrl, `OpenWare_Dossier_${activeSessionId}.pdf`);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-    } catch (err) {
-      console.warn('Server-side PDF download failed, falling back to window.print():', err);
-      const printWin = window.open(`/api/v1/sessions/${activeSessionId}/report.html`, '_blank');
-      if (printWin) {
-        printWin.onload = () => {
-          printWin.print();
-        };
-      }
+      return;
     }
+
+    const htmlUrl = `/api/v1/sessions/${activeSessionId}/report.html`;
+    const htmlResp = await fetch(htmlUrl);
+    if (!htmlResp.ok) {
+      throw new Error(`HTTP ${resp.status} (fallback HTTP ${htmlResp.status})`);
+    }
+    const htmlText = await htmlResp.text();
+    const printWin = window.open('', '_blank');
+    if (!printWin) {
+      throw new Error('Popup blocked when opening printable HTML fallback');
+    }
+    printWin.document.open();
+    printWin.document.write(htmlText);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => printWin.print(), 250);
   };
 
   return createPortal(
@@ -102,14 +112,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
         className="relative w-full max-w-[760px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Floating Action Toast Notification */}
-        {toastMsg && (
-          <div className="absolute top-14 right-5 bg-[#00b4d8] text-black text-xs font-bold px-3 py-1.5 rounded shadow-lg z-50 flex items-center gap-1.5 font-mono animate-in fade-in duration-150">
-            <span className="inline-block w-2 h-2 rounded-full bg-black animate-ping" />
-            <span>{toastMsg}</span>
-          </div>
-        )}
-
         <div className="h-12 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-5 text-sm font-bold text-white">
           <div className="flex items-center gap-2">
             <span className="text-[#00b4d8] text-base">📑</span>
@@ -286,8 +288,27 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           </div>
         </div>
 
-        <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-5 font-mono">
-          <span className="text-[11px] text-[#799ab8]">Export generated via OpenWare v0.1 Enterprise Hypervisor Tap</span>
+        <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-5 font-mono gap-3">
+          {toastMsg ? (
+            <div
+              className={`text-xs font-bold px-2.5 py-1 rounded flex items-center gap-2 ${
+                toastIsError
+                  ? 'bg-[#e74c3c]/20 border border-[#e74c3c]/60 text-[#ff8b80]'
+                  : 'bg-[#00b4d8]/20 border border-[#00b4d8]/60 text-[#00b4d8]'
+              }`}
+            >
+              <span
+                className={`inline-block w-2 h-2 rounded-full ${
+                  toastIsError ? 'bg-[#e74c3c]' : 'bg-[#00b4d8]'
+                }`}
+              />
+              <span>{toastMsg}</span>
+            </div>
+          ) : (
+            <span className="text-[11px] text-[#799ab8]">
+              Export generated via OpenWare v0.1 Enterprise Hypervisor Tap
+            </span>
+          )}
           <button
             onClick={onClose}
             className="bg-[#143554] hover:bg-[#1b4975] text-white text-[11px] font-semibold px-3 py-1 rounded cursor-pointer transition-colors"

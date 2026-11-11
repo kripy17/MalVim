@@ -606,12 +606,12 @@ echo "[+] Exfiltration payload executed."
 
           {/* Target Environment Selector with OS Availability Badges */}
           <div>
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 uppercase font-bold mb-2">
-              <span className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-[10px] font-mono text-slate-400 uppercase font-bold mb-2.5">
+              <span className="flex items-center gap-1.5 shrink-0">
                 <Terminal className="h-3 w-3 text-cyan-400" />
                 <span>Target Guest Environment</span>
               </span>
-              <span className="text-[10px] text-slate-500 font-normal lowercase">
+              <span className="text-[10px] text-slate-500 font-normal lowercase shrink-0">
                 disk presence verified via host API
               </span>
             </div>

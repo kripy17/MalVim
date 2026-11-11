@@ -13,9 +13,20 @@ import {
 } from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry, SessionInfo } from '../../types/telemetry';
 
+interface DroppedArtifactInfo {
+  path?: string;
+  name?: string;
+  size_bytes?: number;
+  size?: number;
+  sha256?: string;
+  threat_verdict?: string;
+  threat?: string;
+}
+
 interface CockpitTelemetryDeckProps {
   events: AnalysisEvent[];
   networkSinks: NetworkSinkEntry[];
+  droppedArtifacts?: DroppedArtifactInfo[];
   session: SessionInfo;
   onSelectPid?: (pid: number) => void;
   onOpenCyberChef?: (payload: string) => void;
@@ -27,6 +38,7 @@ type NetSubTab = 'http' | 'conn' | 'dns' | 'threats';
 export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   events,
   networkSinks,
+  droppedArtifacts = [],
   session,
   onSelectPid,
   onOpenCyberChef,
@@ -111,19 +123,66 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
       });
   }, [networkSinks, session]);
 
-  // Extract dropped files from events
+  const formatBytes = (raw?: number): string => {
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return 'N/A';
+    if (raw < 1024) return `${raw} B`;
+    if (raw < 1024 * 1024) return `${(raw / 1024).toFixed(1)} KB`;
+    return `${(raw / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  // Extract dropped files from archived artifacts and real file events
   const droppedFiles = useMemo(() => {
-    return events
+    const byPath = new Map<
+      string,
+      {
+        icon: string;
+        name: string;
+        path: string;
+        size: string;
+        threat: string;
+        threatColor: string;
+      }
+    >();
+
+    for (const art of droppedArtifacts) {
+      const path = art.path || art.name;
+      if (!path) continue;
+      const name = art.name || path.split(/[\\/]/).pop() || path;
+      const rawThreat = (art.threat_verdict || art.threat || 'info').toLowerCase();
+      const rawSize = typeof art.size_bytes === 'number' ? art.size_bytes : art.size;
+      byPath.set(path, {
+        icon: name.endsWith('.exe') ? '⚙️' : name.endsWith('.txt') ? '📄' : '📁',
+        name,
+        path,
+        size: formatBytes(rawSize),
+        threat: rawThreat.toUpperCase(),
+        threatColor: rawThreat === 'malicious' ? '#ff7d86' : rawThreat === 'suspicious' ? '#f39c12' : '#2ecc71',
+      });
+    }
+
+    events
       .filter((e) => e.category === 'file' && (e.action === 'create' || e.action === 'write') && e.target?.path)
-      .map((e) => ({
-        icon: e.target?.path?.endsWith('.exe') ? '⚙️' : e.target?.path?.endsWith('.txt') ? '📄' : '📁',
-        name: e.target?.path?.split(/[\\/]/).pop() || 'artifact.bin',
-        path: e.target?.path || 'artifact.bin',
-        size: '4.8 KB',
-        threat: e.severity === 'malicious' ? 'Malicious (95)' : 'Suspicious (65)',
-        threatColor: e.severity === 'malicious' ? '#ff7d86' : '#f39c12',
-      }));
-  }, [events]);
+      .forEach((e) => {
+        const path = e.target!.path!;
+        if (byPath.has(path)) return;
+        const name = path.split(/[\\/]/).pop() || path;
+        const rawSize = typeof e.target?.details?.size_bytes === 'number'
+          ? e.target.details.size_bytes
+          : typeof e.target?.details?.size === 'number'
+          ? e.target.details.size
+          : undefined;
+        byPath.set(path, {
+          icon: path.endsWith('.exe') ? '⚙️' : path.endsWith('.txt') ? '📄' : '📁',
+          name,
+          path,
+          size: formatBytes(rawSize),
+          threat: e.severity === 'malicious' ? 'MALICIOUS' : e.severity === 'suspicious' ? 'SUSPICIOUS' : 'INFO',
+          threatColor: e.severity === 'malicious' ? '#ff7d86' : e.severity === 'suspicious' ? '#f39c12' : '#00b4d8',
+        });
+      });
+
+    return Array.from(byPath.values());
+  }, [events, droppedArtifacts]);
 
   // Auto-scroll debug logs
   useEffect(() => {
@@ -203,7 +262,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 >
                   <span>Connections</span>
                   <span className="net-count-pill font-mono text-[10px] bg-white/10 px-1.5 py-0.2 rounded-full">
-                    196
+                    {connRows.length}
                   </span>
                 </button>
 
@@ -218,7 +277,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 >
                   <span>DNS Requests</span>
                   <span className="net-count-pill font-mono text-[10px] bg-white/10 px-1.5 py-0.2 rounded-full">
-                    20
+                    {dnsRows.length}
                   </span>
                 </button>
 
@@ -233,7 +292,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 >
                   <span className="text-[#ff7d86]">Network Threats</span>
                   <span className="net-count-pill font-mono text-[10px] bg-rose-500/20 text-[#ff7d86] px-1.5 py-0.2 rounded-full">
-                    396
+                    {threatRows.length}
                   </span>
                 </button>
               </div>
@@ -447,10 +506,34 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 </span>
               </div>
               <button
-                onClick={() => showToast('All dropped artifacts compressed to All_Dropped_Files.zip')}
+                onClick={async () => {
+                  if (session.id === 'standby' || droppedFiles.length === 0) {
+                    showToast('No session artifacts available for download');
+                    return;
+                  }
+                  const target = droppedFiles[0];
+                  const url = `/api/v1/sessions/${session.id}/artifacts/${encodeURIComponent(target.path.replace(/^\/+/, ''))}`;
+                  try {
+                    const resp = await fetch(url);
+                    if (!resp.ok) {
+                      showToast(`Artifact storage unavailable (HTTP ${resp.status})`);
+                      return;
+                    }
+                    const blob = await resp.blob();
+                    const blobUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = blobUrl;
+                    a.download = `${target.name}.malware`;
+                    a.click();
+                    URL.revokeObjectURL(blobUrl);
+                    showToast(`Downloaded ${target.name}.malware`);
+                  } catch {
+                    showToast('Failed to download artifact from backend');
+                  }
+                }}
                 className="px-2 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-white text-[10px] font-mono rounded cursor-pointer transition-colors"
               >
-                ⬇ Download All ZIP
+                ⬇ Export Artifacts
               </button>
             </div>
 
@@ -495,7 +578,27 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                         </td>
                         <td className="p-2.5 text-right">
                           <button
-                            onClick={() => showToast(`Downloaded ${file.name}.malware (Password: infected)`)}
+                            onClick={async () => {
+                              if (session.id === 'standby') return;
+                              const rel = file.path.replace(/^\/+/, '');
+                              try {
+                                const resp = await fetch(`/api/v1/sessions/${session.id}/artifacts/${encodeURIComponent(rel)}`);
+                                if (!resp.ok) {
+                                  showToast(`Ephemeral artifact not cached on disk (HTTP ${resp.status})`);
+                                  return;
+                                }
+                                const blob = await resp.blob();
+                                const blobUrl = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = blobUrl;
+                                a.download = `${file.name}.malware`;
+                                a.click();
+                                URL.revokeObjectURL(blobUrl);
+                                showToast(`Downloaded ${file.name}.malware`);
+                              } catch {
+                                showToast('Artifact download failed');
+                              }
+                            }}
                             className="px-2 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-white text-[10px] rounded cursor-pointer transition-colors"
                           >
                             ⬇ Download
@@ -515,13 +618,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
           <div id="deck-debug-panel" className="flex-1 flex flex-col overflow-hidden bg-[#071524]">
             <div className="net-tabs-bar h-8 bg-[#091522] border-b border-[#143554] px-3 flex items-center justify-between text-xs flex-shrink-0">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-[#2ecc71] animate-pulse"></span>
+                <span className={`w-2 h-2 rounded-full ${events.length > 0 ? 'bg-[#2ecc71] animate-pulse' : 'bg-slate-500'}`}></span>
                 <span className="font-bold text-white text-xs">Hypervisor Serial & VirtIO Netlink Stream</span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
-                <span className="text-[#00b4d8]">10Gbps vhost-user pipe</span>
+                <span className="text-[#00b4d8]">{session.id === 'standby' ? 'Standby' : `Session ${session.id}`}</span>
                 <span>·</span>
-                <span>Air-Gapped Bridge (192.168.100.1)</span>
+                <span>{session.isAirGapped ? 'Air-Gapped Bridge' : 'Network Tap'}</span>
               </div>
             </div>
 
@@ -529,22 +632,32 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               ref={debugScrollRef}
               className="flex-1 p-3 overflow-y-auto font-mono text-[11px] leading-relaxed text-slate-300 space-y-1 bg-[#040c16] select-text"
             >
-              <div className="text-emerald-400">[   0.000000] kvm: guest vcpu 0 initialized with x86_64 virtualization extensions</div>
-              <div className="text-slate-400">[   0.142091] virtio_net: tap0 linked, 10Gbps full-duplex vhost-user pipe ready</div>
-              <div className="text-slate-400">[   0.491204] malvim-kmod: intercepting sys_enter / sys_exit hooks</div>
-              <div className="text-cyan-400">[   1.120942] virtio-serial: port guest.events connected, baud 115200</div>
-              <div className="text-slate-400">[   1.450123] guest-agent: microVM bootsplash cleared, guest agent interactive</div>
-              <div className="text-amber-400">[   2.102391] honeytoken: trap file seeded at %USERPROFILE%\.aws\credentials</div>
-              <div className="text-amber-400">[   2.104512] canary: canary registry key placed at HKCU\Software\CanaryCorp\ApiKey</div>
-              {events.slice(-15).map((ev, idx) => (
-                <div key={idx} className="text-slate-300">
-                  <span className="text-cyan-400">[{ev.timestamp_iso ? ev.timestamp_iso.split('T')[1]?.slice(0, 8) : `+${ev.relative_sec.toFixed(2)}s`}]</span>{' '}
-                  <span className="text-slate-500">[PID {ev.actor?.pid || '?'}]</span>{' '}
-                  <span className="text-amber-300">{ev.category.toUpperCase()}</span>:{' '}
-                  <span className="text-white">{ev.action}</span>{' '}
-                  <span className="text-slate-400">{ev.target?.path || ev.target?.addr || ev.target?.domain || ''}</span>
+              {events.length === 0 ? (
+                <div className="text-slate-400 py-4 text-center">
+                  {session.id === 'standby'
+                    ? '[STANDBY] Waiting for detonation session. No VirtIO serial telemetry events captured.'
+                    : `[${session.id}] No VirtIO serial telemetry events captured for this session.`}
                 </div>
-              ))}
+              ) : (
+                <>
+                  <div className="text-emerald-400">
+                    [KVM] Session {session.id} · {events.length} VirtIO telemetry event{events.length === 1 ? '' : 's'} · OS: {session.osProfile || 'unknown'}
+                  </div>
+                  {events.map((ev, idx) => (
+                    <div key={idx} className="text-slate-300">
+                      <span className="text-cyan-400">
+                        [+{ev.relative_sec.toFixed(2)}s{ev.timestamp_iso ? ` · ${ev.timestamp_iso.split('T')[1]?.slice(0, 8)}` : ''}]
+                      </span>{' '}
+                      <span className="text-slate-500">[PID {ev.actor?.pid || '?'}]</span>{' '}
+                      <span className="text-amber-300">{ev.category.toUpperCase()}</span>:{' '}
+                      <span className="text-white">{ev.action}</span>{' '}
+                      <span className="text-slate-400">
+                        {ev.target?.path || ev.target?.domain || ev.target?.addr || ev.actor?.cmdline || ''}
+                      </span>
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           </div>
         )}

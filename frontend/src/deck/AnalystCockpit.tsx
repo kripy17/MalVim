@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { VncDeck } from './left/VncDeck';
 import { CockpitTelemetryDeck } from './left/CockpitTelemetryDeck';
 import { CausalityDeck, CausalityTabType } from './right/CausalityDeck';
@@ -21,6 +21,7 @@ import { AlertCircle, CheckCircle } from 'lucide-react';
 
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     session,
     events,
@@ -28,6 +29,7 @@ export const AnalystCockpit: React.FC = () => {
     filteredEvents,
     networkSinks,
     rawNetworkSinks,
+    droppedArtifacts = [],
     processTree,
     selectedPid,
     setSelectedPid,
@@ -36,14 +38,15 @@ export const AnalystCockpit: React.FC = () => {
     searchQuery,
     setSearchQuery,
     wsConnected,
+    isLiveStreaming,
     verdict,
-    showNotification,
     extendTime,
     terminateSession,
     panicSession,
     restartScenario,
     switchSession,
     rehydrateSession,
+    loadSession,
     isFinishModalOpen,
     setIsFinishModalOpen,
     timeTravelTime,
@@ -84,25 +87,58 @@ export const AnalystCockpit: React.FC = () => {
     return 55;
   });
 
+  useEffect(() => {
+    const querySessionId = searchParams.get('session');
+    if (querySessionId && querySessionId !== 'standby' && querySessionId !== session.id) {
+      loadSession(querySessionId);
+    }
+  }, [searchParams, session.id, loadSession]);
+
   const threatTags = useMemo(() => {
+    if (session.id === 'standby') {
+      return [];
+    }
     if (verdict?.detectedSignatures && verdict.detectedSignatures.length > 0) {
       return verdict.detectedSignatures.slice(0, 6);
     }
-    const sampleName = (session.sample?.name || '').toLowerCase();
-    if (sampleName.includes('stealer')) {
-      return ['credential-access', 'reconnaissance', 'exfiltration', 'bash-script', 'suricata-alert'];
+    if (verdict?.mitreTechniques && verdict.mitreTechniques.length > 0) {
+      return verdict.mitreTechniques.map((m) => m.id).slice(0, 6);
     }
-    if (sampleName.includes('miner')) {
-      return ['cryptominer', 'xmrig-worker', 'stratum-c2', 'cpu-exhaustion', 'persistence'];
+    return [];
+  }, [session.id, verdict]);
+
+  const activityBars = useMemo(() => {
+    const numBars = 6;
+    if (session.id === 'standby' || events.length === 0) {
+      return Array.from({ length: numBars }, () => ({ heightClass: 'h-1', colorClass: 'bg-slate-600/60' }));
     }
-    if (sampleName.includes('eicar')) {
-      return ['eicar-standard-av-test', 'antivirus-test', 'benign-trigger'];
+    const maxSec = Math.max(effectiveTime, ...events.map((e) => e.relative_sec || 0), 1);
+    const buckets = Array.from({ length: numBars }, () => ({ count: 0, mal: 0, susp: 0 }));
+    for (const ev of events) {
+      const idx = Math.min(numBars - 1, Math.max(0, Math.floor(((ev.relative_sec || 0) / maxSec) * numBars)));
+      buckets[idx].count += 1;
+      if (ev.severity === 'malicious') buckets[idx].mal += 1;
+      else if (ev.severity === 'suspicious') buckets[idx].susp += 1;
     }
-    if (sampleName.includes('url')) {
-      return ['url-launcher', 'network-redirect', 'c2-sink', 'outbound-http'];
+    const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
+    return buckets.map((b) => {
+      if (b.count === 0) return { heightClass: 'h-1', colorClass: 'bg-slate-600/70' };
+      const ratio = b.count / maxBucket;
+      const heightClass = ratio >= 0.8 ? 'h-3.5' : ratio >= 0.6 ? 'h-3' : ratio >= 0.35 ? 'h-2.5' : 'h-1.5';
+      const colorClass = b.mal > 0 ? 'bg-rose-500' : b.susp > 0 ? 'bg-amber-400' : 'bg-cyan-400';
+      return { heightClass, colorClass };
+    });
+  }, [session.id, events, effectiveTime]);
+
+  const osMeta = useMemo(() => {
+    if (session.id === 'standby') {
+      return { kind: 'standby' as const, label: 'Standby' };
     }
-    return ['trojan', 'persistence', 'evasion', 'c2-beacon', 'process-injection'];
-  }, [verdict, session.sample?.name]);
+    const raw = (session.osProfile || '').toLowerCase();
+    if (raw.includes('ubuntu')) return { kind: 'ubuntu' as const, label: 'Ubuntu 24.04' };
+    if (raw.includes('alpine') || raw.includes('linux')) return { kind: 'alpine' as const, label: 'Alpine Linux' };
+    return { kind: 'windows' as const, label: 'Win10 64bit' };
+  }, [session.id, session.osProfile]);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rafIdRef = useRef<number | null>(null);
@@ -257,8 +293,8 @@ export const AnalystCockpit: React.FC = () => {
     const fileCount = events.filter(
       (e) => e.category === 'file' && (e.action === 'write' || e.action === 'create')
     ).length;
-    return netCount + fileCount > 0 ? netCount + fileCount : 33;
-  }, [networkSinks, events]);
+    return netCount + fileCount + droppedArtifacts.length;
+  }, [networkSinks, events, droppedArtifacts]);
 
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden bg-[#040810] text-slate-200 font-sans select-none">
@@ -300,6 +336,7 @@ export const AnalystCockpit: React.FC = () => {
               }}
               onRestartTask={() => setShowRestartModal(true)}
               sessionId={session.id}
+              connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
               timeTravelTime={timeTravelTime}
               keyframes={keyframes}
               onReturnToLive={() => setTimeTravelTime(null)}
@@ -312,6 +349,7 @@ export const AnalystCockpit: React.FC = () => {
             currentTime={effectiveTime}
             totalDuration={session.durationSec}
             isLive={timeTravelTime === null}
+            sessionMode={session.id === 'standby' ? 'standby' : isLiveStreaming ? 'live' : 'replay'}
             onSeek={(t) => setTimeTravelTime(t)}
             onToggleLive={() => setTimeTravelTime(timeTravelTime === null ? effectiveTime : null)}
             events={rawEvents}
@@ -325,6 +363,7 @@ export const AnalystCockpit: React.FC = () => {
             <CockpitTelemetryDeck
               events={events}
               networkSinks={networkSinks}
+              droppedArtifacts={droppedArtifacts}
               session={session}
               onSelectPid={setSelectedPid}
               onOpenCyberChef={(p) => {
@@ -361,17 +400,21 @@ export const AnalystCockpit: React.FC = () => {
           {/* Top Threat Banner */}
           <div
             className={`threat-banner-top h-7 flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider text-white flex-shrink-0 ${
-              session.id === 'standby' || verdict.score >= 70 || verdict.verdict === 'MALICIOUS'
+              session.id === 'standby'
+                ? 'bg-[#143554]'
+                : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
                 ? 'bg-[#e74c3c]'
                 : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
                 ? 'bg-[#f39c12]'
                 : 'bg-[#2ecc71]'
             }`}
           >
-            <span>☢</span>
+            <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
             <span>
-              {session.id === 'standby' || verdict.score >= 70 || verdict.verdict === 'MALICIOUS'
-                ? `MALICIOUS ACTIVITY (${session.id === 'standby' ? 100 : (verdict.score > 0 ? verdict.score : 100)}/100)`
+              {session.id === 'standby'
+                ? 'HYPERVISOR STANDBY · AWAITING SAMPLE'
+                : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
+                ? `MALICIOUS ACTIVITY (${verdict.score}/100)`
                 : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
                 ? `SUSPICIOUS BEHAVIOR (${verdict.score}/100)`
                 : `CLEAN BEHAVIOR (${verdict.score}/100)`}
@@ -379,22 +422,40 @@ export const AnalystCockpit: React.FC = () => {
           </div>
 
           {/* Cockpit Analysis Header Strip */}
-          <div className="cockpit-analysis-header p-3 bg-[#0d2238] border-b border-[#143554] flex gap-3.5 flex-shrink-0 min-w-0">
+          <div className="cockpit-analysis-header p-3 bg-[#0d2238] border-b border-[#143554] flex gap-3 flex-shrink-0 min-w-0">
             {/* OS Badge */}
-            <div className="header-os-badge flex flex-col items-center gap-1 w-16 shrink-0">
-              <svg className="w-9 h-9" viewBox="0 0 88 88" fill="#00a2e8">
-                <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
-              </svg>
-              <span className="header-os-label text-[10.5px] text-[#7193b2] font-semibold text-center">
-                {session.osProfile?.includes('ubuntu') ? 'Ubuntu 24.04' : 'Win10 64bit'}
+            <div className="header-os-badge flex flex-col items-center gap-1 w-14 shrink-0">
+              {osMeta.kind === 'alpine' ? (
+                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
+                  <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
+                  <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
+                </svg>
+              ) : osMeta.kind === 'ubuntu' ? (
+                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="10" fill="#e95420" />
+                  <circle cx="12" cy="12" r="4" fill="#ffffff" />
+                </svg>
+              ) : osMeta.kind === 'standby' ? (
+                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
+                  <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
+                </svg>
+              ) : (
+                <svg className="w-8 h-8" viewBox="0 0 88 88" fill="#00a2e8">
+                  <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
+                </svg>
+              )}
+              <span className="header-os-label text-[10px] text-[#7193b2] font-semibold text-center leading-tight">
+                {osMeta.label}
               </span>
             </div>
 
             {/* Header Details */}
             <div className="header-details-col flex-1 min-w-0 flex flex-col gap-1.5 overflow-hidden">
               <div className="header-title-row flex items-center justify-between">
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <span>{session.sample?.name || 'sample.bin'}</span>
+                <h2 className="text-base font-bold text-white flex items-center gap-2 truncate">
+                  <span className="truncate">
+                    {session.id === 'standby' ? 'Awaiting Sample Upload' : (session.sample?.name || 'sample.bin')}
+                  </span>
                   <span
                     onClick={() => setIsFinishModalOpen(true)}
                     className="text-xs text-[#799ab8] hover:text-white cursor-pointer"
@@ -406,57 +467,59 @@ export const AnalystCockpit: React.FC = () => {
               </div>
 
               <div className="header-meta-strip text-[11px] font-mono text-[#799ab8] flex gap-2 flex-wrap">
-                <span>MD5: {session.id === 'standby' ? '2AC6CA0DD3CC83F5A12D12742D539FC9' : (session.sample.md5 || '2AC6CA0DD3CC83F5A12D12742D539FC9')}</span>
+                <span>MD5: {session.sample?.md5 || 'N/A'}</span>
                 <span>|</span>
-                <span>Start: {session.startedAt ? new Date(session.startedAt).toLocaleTimeString() : '16:39:12'}</span>
+                <span>Start: {session.startedAt ? new Date(session.startedAt).toLocaleTimeString() : 'Standby'}</span>
                 <span>|</span>
-                <span>Total time: {session.durationSec}s</span>
+                <span>Total time: {session.id === 'standby' ? 'N/A' : `${session.durationSec}s`}</span>
               </div>
 
-              <div className="header-pills-row flex gap-1 flex-wrap">
-                {threatTags.map((tag, idx) => (
-                  <span key={idx} className="header-pill bg-[#143554] text-[#8bbdde] text-[10px] font-mono px-1.5 py-0.2 rounded">
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              {threatTags.length > 0 && (
+                <div className="header-pills-row flex gap-1 flex-wrap">
+                  {threatTags.map((tag, idx) => (
+                    <span key={idx} className="header-pill bg-[#143554] text-[#8bbdde] text-[10px] font-mono px-1.5 py-0.2 rounded">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               <div className="header-actions-row flex items-center justify-between mt-1 min-w-0">
-                <div className="header-btn-group flex items-center gap-1.5 flex-nowrap shrink-0 overflow-x-auto no-scrollbar py-0.5">
+                <div className="header-btn-group flex items-center gap-1 flex-wrap py-0.5">
                   <button
-                    onClick={() => navigate('/report')}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>Results</span>
                     <span className="bg-[#f1c40f] text-black text-[9px] px-1 py-0.2 rounded font-bold">new</span>
                   </button>
                   <button
                     onClick={() => setShowExportModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>📑 Get report</span>
                   </button>
                   <button
                     onClick={() => setShowMitreModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>🎯 ATT&CK</span>
                   </button>
                   <button
                     onClick={() => setShowIocModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>🔍 IOCs ({iocCount})</span>
                   </button>
                   <button
                     onClick={() => setShowDownloadModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>⬇ Get sample</span>
                   </button>
                   <button
                     onClick={() => setShowRestartModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10.5px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>🔄 Restart</span>
                   </button>
@@ -468,22 +531,21 @@ export const AnalystCockpit: React.FC = () => {
           {/* Histogram Strip */}
           <div className="histogram-bar-strip h-7 bg-[#091724] border-b border-[#143554] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0">
             <div className="hist-cpu-wrap flex items-center gap-2">
-              <span className="text-[#799ab8]">CPU</span>
+              <span className="text-[#799ab8]">ACTIVITY</span>
               <div className="hist-bars flex items-end gap-0.5 h-3.5">
-                <div className="w-1 bg-cyan-400 h-1.5 rounded-xs" />
-                <div className="w-1 bg-cyan-400 h-2.5 rounded-xs" />
-                <div className="w-1 bg-amber-400 h-3.5 rounded-xs" />
-                <div className="w-1 bg-rose-500 h-3 rounded-xs" />
-                <div className="w-1 bg-amber-400 h-2 rounded-xs" />
-                <div className="w-1 bg-cyan-400 h-1 rounded-xs" />
+                {activityBars.map((bar, idx) => (
+                  <div key={idx} className={`w-1 ${bar.colorClass} ${bar.heightClass} rounded-xs`} />
+                ))}
               </div>
             </div>
             <div className="flex items-center gap-3">
               <span className="text-[#799ab8]">
-                RAM: <strong className="text-white">2.1 GB</strong>
+                Events: <strong className="text-white">{events.length}</strong> · Procs: <strong className="text-white">{processTree.length}</strong>
               </span>
               <span className="text-slate-600">|</span>
-              <span className="text-emerald-400">Linux KVM + VirtIO Netlink</span>
+              <span className={session.id === 'standby' ? 'text-slate-400' : 'text-emerald-400'}>
+                {session.id === 'standby' ? 'Hypervisor Idle' : session.isAirGapped ? 'Air-Gapped KVM Tap' : 'KVM Tap'}
+              </span>
             </div>
           </div>
 
@@ -500,7 +562,9 @@ export const AnalystCockpit: React.FC = () => {
               onSelectCategory={setSelectedCategory}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
+              connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
               sessionId={session.id}
+              osProfile={session.osProfile}
               activeTab={activeCausalityTab}
               onTabChange={setActiveCausalityTab}
               onDetonateChild={(childData) => {
@@ -522,20 +586,28 @@ export const AnalystCockpit: React.FC = () => {
 
       {/* Global Persistent Bottom Bar: OpenWare Autonomous Engine Telemetry */}
       <footer className="cockpit-bottom-bar h-7 z-35 bg-[#06101c] border-t border-[#143554] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0 select-none">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={() => setShowLicenseModal(true)}
-            className="cursor-pointer bg-[#00b4d8] hover:bg-[#3bc8f4] text-black font-extrabold text-[10px] px-1.5 py-0.5 rounded transition-colors"
+            className="cursor-pointer bg-[#00b4d8] hover:bg-[#3bc8f4] text-black font-extrabold text-[10px] px-1.5 py-0.5 rounded transition-colors shrink-0"
             title="Open Hypervisor Telemetry & License Status"
           >
             SYS
           </button>
           <span className="text-[#a4c4e0] truncate">
-            [KVM] MicroVM #34182 running Windows 10 x64 · VirtIO Serial Tap: Active · Suricata SID: 2024891
+            {session.id === 'standby'
+              ? '[KVM] Hypervisor Standby · Select Sample or Open Vault Session'
+              : `[KVM] Session ${session.id} (${osMeta.label}) · Events: ${rawEvents.length} · Network Sinks: ${rawNetworkSinks.length}`}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[#2ecc71] font-bold">● LOCAL ENGINE: UNLOCKED PRO</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className={wsConnected ? 'text-[#2ecc71] font-bold' : session.id === 'standby' ? 'text-slate-400 font-bold' : 'text-[#00b4d8] font-bold'}>
+            {wsConnected
+              ? '● LIVE KVM TAP ACTIVE'
+              : session.id === 'standby'
+              ? '○ STANDBY ENGINE READY'
+              : '● VAULT REHYDRATED'}
+          </span>
           <span className="text-[#557899]">|</span>
           <span className="text-[#799ab8]">SQLite: vault.db</span>
           <span className="text-[#557899]">|</span>
@@ -544,19 +616,10 @@ export const AnalystCockpit: React.FC = () => {
             className="text-[#00b4d8] hover:underline cursor-pointer transition-colors"
             title="Open Mathematical Threat Score Provenance"
           >
-            Threat Provenance: 100/100 ⓘ
+            Threat Provenance: {session.id === 'standby' ? 0 : verdict.score}/100 ⓘ
           </button>
         </div>
       </footer>
-
-      {/* Floating Status Notification Toast */}
-      {showNotification && (
-        <div className="fixed bottom-16 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#081b2e] border border-[#00b4d8] text-xs font-mono text-white shadow-2xl animate-outpost-toast-in">
-          <CheckCircle className="h-4 w-4 text-cyan-400" />
-          <span>{showNotification}</span>
-        </div>
-      )}
-
 
       {/* Detonation Finish & Forensic Artifacts Modal */}
       <DetonationFinishModal
@@ -610,7 +673,7 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showDownloadModal}
         onClose={() => setShowDownloadModal(false)}
         sampleName={session.sample?.name || 'sample.bin'}
-        sha256={session.sample?.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}
+        sha256={session.sample?.sha256 || ''}
         sessionId={session.id}
         taskId={session.id}
       />

@@ -15,6 +15,7 @@ export interface PlaybackScrubberProps {
   currentTime: number; // in seconds
   totalDuration: number; // in seconds (e.g. 120)
   isLive: boolean;
+  sessionMode?: 'standby' | 'replay' | 'live';
   onSeek: (time: number) => void;
   onToggleLive: () => void;
   events?: AnalysisEvent[];
@@ -35,6 +36,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   currentTime,
   totalDuration,
   isLive,
+  sessionMode = 'live',
   onSeek,
   onToggleLive,
   events = [],
@@ -173,19 +175,9 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   };
 
   const incidentDots = useMemo(() => {
-    const fallbackDots = [
-      { left: '6%', color: 'blue', title: 'DNS: C2 domain resolved', time: duration * 0.06 },
-      { left: '18%', color: 'red', title: 'Process: Payload dropped in Temp', time: duration * 0.18 },
-      { left: '35%', color: 'amber', title: 'Persistence: Scheduled task created', time: duration * 0.35 },
-      { left: '54%', color: 'red', title: 'Behavior: System recovery disabled', time: duration * 0.54 },
-      { left: '78%', color: 'red', title: 'Impact: Payload execution completed', time: duration * 0.78 },
-    ];
+    const selected: Array<{ left: string; color: string; title: string; time: number }> = [];
 
-    if (!events || events.length === 0) {
-      return fallbackDots;
-    }
-
-    const severeEvents = events.filter(
+    const severeEvents = (events || []).filter(
       (e) =>
         e.severity === 'malicious' ||
         e.severity === 'suspicious' ||
@@ -193,29 +185,60 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
         e.action === 'create' ||
         e.category === 'process'
     );
-    if (severeEvents.length < 3) return fallbackDots;
+    const sourceEvents = severeEvents.length > 0 ? severeEvents : (events || []);
 
-    const step = Math.max(1, Math.floor(severeEvents.length / 5));
-    const selected = [];
-    for (let i = 0; i < severeEvents.length && selected.length < 5; i += step) {
-      const ev = severeEvents[i];
-      const t = ev.relative_sec;
-      const pct = Math.min(96, Math.max(4, (t / duration) * 100));
-      const color =
-        ev.severity === 'malicious' || ev.category === 'process'
-          ? 'red'
-          : ev.category === 'network'
-          ? 'blue'
-          : 'amber';
-      selected.push({
-        left: `${pct.toFixed(0)}%`,
-        color,
-        title: `${ev.category.toUpperCase()}: ${ev.action} (${ev.actor?.exe || ev.target?.path || 'system'})`,
-        time: t,
-      });
+    if (sourceEvents.length > 0) {
+      const step = sourceEvents.length > 5 ? Math.max(1, Math.floor(sourceEvents.length / 5)) : 1;
+      for (let i = 0; i < sourceEvents.length && selected.length < 5; i += step) {
+        const ev = sourceEvents[i];
+        const t = ev.relative_sec || 0;
+        const pct = Math.min(96, Math.max(4, (t / duration) * 100));
+        const color =
+          ev.severity === 'malicious' || ev.category === 'process'
+            ? 'red'
+            : ev.category === 'network'
+            ? 'blue'
+            : 'amber';
+        selected.push({
+          left: `${pct.toFixed(0)}%`,
+          color,
+          title: `${ev.category.toUpperCase()}: ${ev.action} (${ev.actor?.exe || ev.target?.path || 'system'})`,
+          time: t,
+        });
+      }
     }
-    return selected.length > 0 ? selected : fallbackDots;
-  }, [events, duration]);
+
+    if (selected.length < 5 && networkSinks && networkSinks.length > 0) {
+      const remaining = 5 - selected.length;
+      const netStep = networkSinks.length > remaining ? Math.max(1, Math.floor(networkSinks.length / remaining)) : 1;
+      for (let i = 0; i < networkSinks.length && selected.length < 5; i += netStep) {
+        const sink = networkSinks[i];
+        const t = sink.relative_sec ?? 0;
+        const pct = Math.min(96, Math.max(4, (t / duration) * 100));
+        selected.push({
+          left: `${pct.toFixed(0)}%`,
+          color: 'blue',
+          title: `NETWORK: ${(sink.type || 'tcp').toUpperCase()} ${sink.request || ''}`.trim(),
+          time: t,
+        });
+      }
+    }
+
+    return selected;
+  }, [events, networkSinks, duration]);
+
+  const indicatorClass =
+    sessionMode === 'standby'
+      ? 'vm-live-indicator standby'
+      : sessionMode === 'replay'
+      ? 'vm-live-indicator replay'
+      : 'vm-live-indicator';
+  const indicatorLabel =
+    sessionMode === 'standby'
+      ? 'STANDBY'
+      : sessionMode === 'replay'
+      ? 'VAULT REPLAY'
+      : 'LIVE INTERACTIVE';
 
   return (
     <div className="vm-player-bar flex items-center justify-between px-3 h-9 bg-[#091724] border-t border-[#143554] text-[11px] font-mono text-[#9bb7d4] select-none z-10">
@@ -238,7 +261,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
             {formatMmSs(duration)}
           </span>
         </div>
-        <div className="vm-live-indicator">LIVE INTERACTIVE</div>
+        <div className={indicatorClass}>{indicatorLabel}</div>
       </div>
 
       {/* Center: Interactive Scrubber Track */}

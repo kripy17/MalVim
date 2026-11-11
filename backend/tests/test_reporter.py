@@ -87,78 +87,93 @@ def test_generate_json_and_html_reports():
 
 
 def test_generate_pdf_report_and_fallback():
-    """Verify clean-room server-side executive PDF generation and ReportLab fallback."""
-    from app.reporting.pdf_generator import generate_pdf_report, _generate_reportlab_pdf
+    """Verify clean-room server-side executive PDF generation, nested process trees, XML escaping, and ReportLab fallback."""
+    from app.reporting.pdf_generator import (
+        generate_pdf_report,
+        _flatten_process_tree,
+        _generate_reportlab_pdf,
+        _render_dossier_html,
+    )
 
-    sample_report = {
-        "session_id": "sess_pdf_unit",
-        "generated_at": "2026-11-09T14:00:00Z",
-        "duration_sec": 45,
-        "sample": {
-            "name": "trojan_stealer.exe",
-            "size_bytes": 10240,
-            "architecture": "PE32+ x86_64",
-            "mime_type": "application/x-dosexec",
-            "hashes": {
-                "sha256": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
-                "md5": "0123456789abcdef0123456789abcdef",
-                "sha1": "0123456789abcdef0123456789abcdef01234567",
-            },
+    events = [
+        GuestEvent(
+            session_id="sess_pdf_unit",
+            relative_sec=0.5,
+            category="process",
+            action="execve",
+            actor=ActorInfo(pid=101, ppid=1, exe="/bin/dropper.sh", cmdline="/bin/sh /tmp/dropper.sh"),
+            severity="malicious",
+            tags=["T1059.004", "malware"],
+        ),
+        GuestEvent(
+            session_id="sess_pdf_unit",
+            relative_sec=2.75,
+            category="process",
+            action="execve",
+            actor=ActorInfo(
+                pid=102,
+                ppid=101,
+                exe="/tmp/worker.sh",
+                cmdline="/bin/sh -c 'echo <payload> & curl http://evil.test/?a=1&b=2'",
+            ),
+            severity="malicious",
+            tags=["T1059.004"],
+        ),
+    ]
+    sinks = [
+        NetworkSinkEntry(
+            id="sink_pdf_1",
+            timestamp="2026-11-09T14:00:01Z",
+            relative_sec=3.1,
+            type="dns",
+            request="A evil.test",
+            response="192.168.100.2",
+            pid=102,
+            bytes=64,
+            status="sinked",
+        )
+    ]
+    static_res = StaticAnalysisResult(
+        name="trojan_stealer.exe",
+        size_bytes=10240,
+        hashes={
+            "sha256": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            "md5": "0123456789abcdef0123456789abcdef",
+            "sha1": "0123456789abcdef0123456789abcdef01234567",
         },
-        "verdict": {
-            "verdict": "MALICIOUS",
-            "score": 85,
-            "confidence": 0.95,
-            "mitreTechniques": [
-                {"id": "T1059.004", "name": "Unix Shell", "tactic": "Execution", "count": 2},
-                {"id": "T1003.008", "name": "/etc/passwd Stealer", "tactic": "Credential Access", "count": 1},
-            ],
-            "score_breakdown": [
-                {
-                    "rule": "YARA: Infostealer_Memory_Pattern",
-                    "technique_id": "T1003.008",
-                    "points": 50,
-                    "category": "memory",
-                    "reason": "Dumped unbacked executable memory segment",
-                },
-                {
-                    "rule": "C2 Domain Exfiltration",
-                    "technique_id": "T1071.001",
-                    "points": 35,
-                    "category": "network",
-                    "reason": "Outbound HTTP POST to fake sink gate",
-                },
-            ],
-        },
-        "process_tree": [
-            {
-                "pid": 101,
-                "ppid": 1,
-                "name": "trojan_stealer.exe",
-                "cmdline": "./trojan_stealer.exe --daemon",
-                "spawn_time": 0.5,
-                "severity": "malicious",
-            }
-        ],
-        "network_sinks": [
-            {
-                "type": "http",
-                "request": "POST /gate.php HTTP/1.1",
-                "response": "HTTP/1.1 200 OK",
-                "relative_sec": 1.2,
-                "bytes": 512,
-                "status": "sinked",
-            }
-        ],
-        "dropped_artifacts": [
+        mime_type="application/x-dosexec",
+        architecture="PE32+ x86_64",
+        initial_risk="malicious",
+    )
+
+    sample_report, _ = generate_forensic_report(
+        session_id="sess_pdf_unit",
+        events=events,
+        network_sinks=sinks,
+        static_result=static_res,
+        duration_sec=45,
+        dropped_artifacts=[
             {
                 "path": "C:\\Windows\\Temp\\payload.bin",
                 "sha256": "1122334455667788990011223344556677889900112233445566778899001122",
-                "size_bytes": 2048,
+                "size_bytes": 510,
                 "threat_verdict": "malicious",
             }
         ],
-    }
+    )
+
+    # Confirm nested children exist in ProcessNodeData.to_dict() output and flatten preserves both
+    flat = _flatten_process_tree(sample_report["process_tree"])
+    assert len(flat) == 2
+    assert flat[1]["_depth"] == 1
+    assert flat[1]["startTimeSec"] == 2.75
+
+    # Verify HTML rendering preserves child process, startTimeSec, risk, File Size header, and XML/HTML escaping
+    rendered_html = _render_dossier_html(sample_report)
+    assert "+2.75s" in rendered_html
+    assert "&lt;payload&gt; &amp; curl" in rendered_html
+    assert "min-width:90px; white-space:nowrap;" in rendered_html
+    assert "OutPost" not in rendered_html
 
     with tempfile.TemporaryDirectory() as tmpdir:
         out_pdf = Path(tmpdir) / "report.pdf"
@@ -173,12 +188,37 @@ def test_generate_pdf_report_and_fallback():
         cached_bytes = generate_pdf_report(sample_report, output_path=out_pdf, force_regenerate=False)
         assert cached_bytes == pdf_bytes
 
-        # 3. Explicit pure-python ReportLab fallback
+        # 3. Explicit pure-python ReportLab fallback (with < & characters and dropped files)
         rl_pdf = Path(tmpdir) / "reportlab.pdf"
         rl_bytes = _generate_reportlab_pdf(sample_report, output_path=rl_pdf)
         assert rl_pdf.exists()
         assert rl_pdf.stat().st_size > 0
         assert rl_bytes.startswith(b"%PDF-")
+
+        # 4. Nested report_data["session"] shape and empty score_breakdown on MALICIOUS session
+        malicious_no_breakdown = {
+            "session": {
+                "session_id": "sess_nested_100",
+                "created_at_iso": "2026-11-09T14:00:00Z",
+                "duration_sec": 30,
+                "os_profile": "linux_alpine",
+                "sample_name": "miner<v2>&1.sh",
+                "sample_sha256": "deadbeef" * 8,
+                "verdict": {
+                    "verdict": "MALICIOUS",
+                    "score": 100,
+                    "confidence": 1.0,
+                    "detectedSignatures": ["XMRig Stratum Mining"],
+                    "score_breakdown": [],
+                },
+                "process_tree": sample_report["process_tree"],
+            }
+        }
+        nested_html = _render_dossier_html(malicious_no_breakdown)
+        assert "Baseline clean session" not in nested_html
+        assert "XMRig Stratum Mining" in nested_html
+        rl_nested = _generate_reportlab_pdf(malicious_no_breakdown)
+        assert rl_nested.startswith(b"%PDF-")
 
 
 def test_api_download_session_report_pdf():

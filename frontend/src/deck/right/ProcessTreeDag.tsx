@@ -45,6 +45,7 @@ interface ProcessTreeDagProps {
   connectionMode?: 'demo' | 'live_ws';
   sessionId?: string;
   searchQuery?: string;
+  osProfile?: string;
 }
 
 interface FlattenedProcess {
@@ -65,44 +66,85 @@ export interface MemorySegment {
   is_unbacked?: boolean;
 }
 
-const getArtifactCounts = (node: ProcessNode, events: AnalysisEvent[] = []) => {
+const getArtifactCounts = (
+  node: ProcessNode,
+  events: AnalysisEvent[] = [],
+  networkSinks: NetworkSinkEntry[] = []
+) => {
   if ((node as any).counters) {
     return (node as any).counters;
   }
   const nodeEvents = events.filter((e) => e.actor.pid === node.pid);
-  const fileEvs = nodeEvents.filter((e) => e.category === 'file' || e.target?.type === 'file').length;
+  const fileEvs = nodeEvents.filter(
+    (e) => e.category === 'file' || e.target?.type === 'file'
+  ).length;
   const regEvs = nodeEvents.filter(
     (e) =>
       e.category === 'registry' ||
       e.target?.type === 'registry' ||
       (e.type && e.type.startsWith('registry:'))
   ).length;
-  const netEvs = nodeEvents.filter((e) => e.category === 'network' || e.target?.type === 'socket').length;
+  const sinkEvs = networkSinks.filter((s) => s.pid === node.pid).length;
+  const netEvs = nodeEvents.filter(
+    (e) =>
+      e.category === 'network' ||
+      e.target?.type === 'socket' ||
+      e.target?.type === 'dns'
+  ).length;
 
-  if (fileEvs > 0 || regEvs > 0 || netEvs > 0) {
-    return { files: fileEvs, reg: regEvs, net: netEvs };
-  }
-
-  // Profile-based fallback for demo samples
-  const lower = node.name.toLowerCase();
-  if (lower.includes('powershell')) {
-    return { files: 4, reg: 18, net: 6 };
-  }
-  if (lower.includes('vssadmin')) {
-    return { files: 0, reg: 2, net: 0 };
-  }
-  if (lower.includes('cmd')) {
-    return { files: 2, reg: 8, net: 1 };
-  }
-  if (lower.includes('explorer')) {
-    return { files: 0, reg: 12, net: 0 };
-  }
   return {
-    files: Math.max(0, Math.floor(node.eventCount * 0.4)),
-    reg: Math.max(0, Math.floor(node.eventCount * 0.4)),
-    net: Math.max(0, Math.floor(node.eventCount * 0.2)),
+    files: fileEvs,
+    reg: regEvs,
+    net:
+      sinkEvs > 0 && netEvs > 0
+        ? Math.max(sinkEvs, netEvs)
+        : sinkEvs + netEvs,
   };
 };
+
+function getBinaryTypeBadge(
+  node: ProcessNode,
+  osProfile?: string
+): { label: 'PE' | 'SH' | 'ELF'; className: string } {
+  const exeLower = (node.exe || '').toLowerCase();
+  const cmdLower = (node.cmdline || '').toLowerCase();
+  const nameLower = (node.name || '').toLowerCase();
+  const isWinOs = (osProfile || '').toLowerCase().startsWith('windows');
+  const isWinBinary =
+    /\.(exe|dll|sys|com|bat|ps1)(\s|$)/.test(exeLower) ||
+    /\.(exe|dll|sys|com|bat|ps1)(\s|$)/.test(nameLower) ||
+    /^[a-z]:\\/.test(exeLower);
+
+  if (isWinOs || isWinBinary) {
+    return {
+      label: 'PE',
+      className: 'bg-[#194b75] text-white',
+    };
+  }
+
+  const isShellScript =
+    exeLower.endsWith('/sh') ||
+    exeLower.endsWith('/ash') ||
+    exeLower.endsWith('/bash') ||
+    exeLower.endsWith('.sh') ||
+    nameLower.endsWith('.sh') ||
+    nameLower === 'sh' ||
+    nameLower === 'ash' ||
+    nameLower === 'bash' ||
+    cmdLower.includes('.sh');
+
+  if (isShellScript) {
+    return {
+      label: 'SH',
+      className: 'bg-[#2a3f5f] text-[#7ad7f0] border border-[#3a5d85]/60',
+    };
+  }
+
+  return {
+    label: 'ELF',
+    className: 'bg-[#1c3b4f] text-[#5ce1e6] border border-[#2c5e7d]/60',
+  };
+}
 
 // Recursively flatten tree with ANY.RUN-style branching lines (│, ├──, └──)
 function flattenProcessTree(
@@ -150,6 +192,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   connectionMode = 'live_ws',
   sessionId,
   searchQuery = '',
+  osProfile,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
@@ -409,7 +452,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             const isSelected = effectivePid === node.pid;
             const isMalicious = node.risk === 'malicious';
             const isSuspicious = node.risk === 'suspicious';
-            const counts = getArtifactCounts(node, events);
+            const counts = getArtifactCounts(node, events, networkSinks);
+            const binBadge = getBinaryTypeBadge(node, osProfile);
 
             return (
               <div
@@ -421,7 +465,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   isSelected ? 'selected' : ''
                 } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''}`}
               >
-                {/* Left: Branch symbol + PID Badge + Process Name + PE Badge + Cmdline */}
+                {/* Left: Branch symbol + PID Badge + Process Name + Type Badge + Cmdline */}
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-2">
                   {depth > 0 && (
                     <span className="tree-branch-symbol text-[#3b74a6] select-none text-[11px] shrink-0 mr-0.5">
@@ -434,8 +478,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   <span className="tree-proc-name font-bold text-white text-[11px] shrink-0 mr-1.5">
                     {node.name}
                   </span>
-                  <span className="tree-badge-pe bg-[#194b75] text-white text-[9px] font-bold px-1 py-0.2 rounded shrink-0 mr-1.5">
-                    PE
+                  <span className={`tree-badge-pe ${binBadge.className} text-[9px] font-bold px-1 py-0.2 rounded shrink-0 mr-1.5`}>
+                    {binBadge.label}
                   </span>
                   {node.tags && node.tags.includes('generic') && (
                     <span

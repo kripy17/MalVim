@@ -49,7 +49,11 @@ class StaticAnalysisResult:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         if self.capa_results:
-            d["capa_results"] = self.capa_results.to_dict()
+            d["capa_results"] = (
+                self.capa_results.to_dict()
+                if hasattr(self.capa_results, "to_dict")
+                else self.capa_results
+            )
         return d
 
 

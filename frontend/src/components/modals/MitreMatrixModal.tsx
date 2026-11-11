@@ -1,16 +1,102 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { AnalysisEvent, MitreTechnique, NetworkSinkEntry, ScoreBreakdownItem } from '../../types/telemetry';
 
 export interface MitreMatrixModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+const ENTERPRISE_TACTICS = [
+  'Initial Access',
+  'Execution',
+  'Persistence',
+  'Privilege Escalation',
+  'Defense Evasion',
+  'Credential Access',
+  'Discovery',
+  'Lateral Movement',
+  'Collection',
+  'Command & Control',
+  'Exfiltration',
+  'Impact',
+] as const;
+
+function normalizeTacticName(raw?: string): string {
+  if (!raw) return 'Execution';
+  const cleaned = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+and\s+/g, ' & ');
+  const exact = ENTERPRISE_TACTICS.find((t) => t.toLowerCase() === cleaned);
+  if (exact) return exact;
+  if (cleaned.includes('command') && cleaned.includes('control')) return 'Command & Control';
+  if (cleaned.includes('privilege')) return 'Privilege Escalation';
+  if (cleaned.includes('defense') || cleaned.includes('evasion')) return 'Defense Evasion';
+  if (cleaned.includes('credential')) return 'Credential Access';
+  if (cleaned.includes('lateral')) return 'Lateral Movement';
+  if (cleaned.includes('initial')) return 'Initial Access';
+  if (cleaned.includes('persist')) return 'Persistence';
+  if (cleaned.includes('discov')) return 'Discovery';
+  if (cleaned.includes('collect')) return 'Collection';
+  if (cleaned.includes('exfil')) return 'Exfiltration';
+  if (cleaned.includes('impact')) return 'Impact';
+  if (cleaned.includes('exec')) return 'Execution';
+  return 'Execution';
+}
+
+function eventMatchesTech(ev: AnalysisEvent, techId: string): boolean {
+  const baseId = techId.split('.')[0];
+  return (ev.tags || []).some((tag) => tag === techId || tag === baseId || tag.startsWith(`${techId}.`));
+}
+
+function sinkMatchesTech(sink: NetworkSinkEntry, techId: string): boolean {
+  const baseId = techId.split('.')[0];
+  return (sink.ids_alerts || []).some(
+    (alert) =>
+      alert.mitre_technique === techId ||
+      alert.mitre_technique === baseId ||
+      (alert.mitre_technique || '').startsWith(`${techId}.`)
+  );
+}
+
+function breakdownMatchesTech(item: ScoreBreakdownItem, techId: string): boolean {
+  const baseId = techId.split('.')[0];
+  return (
+    item.technique_id === techId ||
+    item.technique_id === baseId ||
+    (item.technique_id || '').startsWith(`${techId}.`)
+  );
+}
+
 export const MitreMatrixModal: React.FC<MitreMatrixModalProps> = ({ isOpen, onClose }) => {
-  const { session } = useTelemetryContext();
-  const sampleName = session.sample?.name || 'Sample';
-  const [selectedTech, setSelectedTech] = useState('T1059.001');
+  const { session, verdict, events, networkSinks } = useTelemetryContext();
+  const sampleName = session.sample?.name || (session.id === 'standby' ? 'Hypervisor Standby' : session.id);
+
+  const observedTechniques: MitreTechnique[] = useMemo(() => {
+    const raw = verdict?.mitreTechniques || [];
+    const byId = new Map<string, MitreTechnique>();
+    for (const tech of raw) {
+      if (!tech?.id) continue;
+      const existing = byId.get(tech.id);
+      if (existing) {
+        existing.count = Math.max(existing.count || 1, tech.count || 1);
+        existing.confidence = Math.max(existing.confidence || 0.8, tech.confidence || 0.8);
+      } else {
+        byId.set(tech.id, { ...tech });
+      }
+    }
+    return Array.from(byId.values());
+  }, [verdict]);
+
+  const [selectedTech, setSelectedTech] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (observedTechniques.length === 0) {
+      setSelectedTech(null);
+    } else if (!selectedTech || !observedTechniques.some((t) => t.id === selectedTech)) {
+      setSelectedTech(observedTechniques[0].id);
+    }
+  }, [isOpen, observedTechniques, selectedTech]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -22,227 +108,83 @@ export const MitreMatrixModal: React.FC<MitreMatrixModalProps> = ({ isOpen, onCl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const tacticColumns = useMemo(() => {
+    return ENTERPRISE_TACTICS.map((tacticName) => {
+      const techs = observedTechniques.filter((t) => normalizeTacticName(t.tactic) === tacticName);
+      return {
+        name: tacticName,
+        count: techs.length,
+        techniques: techs.map((t) => ({
+          ...t,
+          sev: (t.confidence || 0.8) >= 0.85 ? 'danger' : 'warning',
+        })),
+      };
+    });
+  }, [observedTechniques]);
+
+  const activeTacticCount = useMemo(
+    () => tacticColumns.filter((col) => col.count > 0).length,
+    [tacticColumns]
+  );
+
+  const selectedDetail = useMemo(() => {
+    if (!selectedTech) return null;
+    const tech = observedTechniques.find((t) => t.id === selectedTech);
+    if (!tech) return null;
+
+    const matchingEvents = events.filter((ev) => eventMatchesTech(ev, tech.id));
+    const matchingSinks = networkSinks.filter((sink) => sinkMatchesTech(sink, tech.id));
+    const matchingBreakdown = (verdict?.score_breakdown || []).filter((b) =>
+      breakdownMatchesTech(b, tech.id)
+    );
+
+    const pids = new Set<number>();
+    matchingEvents.forEach((ev) => {
+      if (ev.actor?.pid !== undefined && ev.actor?.pid !== null) pids.add(ev.actor.pid);
+    });
+    matchingSinks.forEach((s) => {
+      if (s.pid !== undefined && s.pid !== null) pids.add(s.pid);
+    });
+
+    const artifacts: string[] = [];
+    matchingSinks.forEach((s) => {
+      const alertNames = (s.ids_alerts || []).map((a) => a.name).join(', ');
+      artifacts.push(
+        `[PID ${s.pid}] ${s.type.toUpperCase()} ${s.request} -> ${s.response}${alertNames ? ` (${alertNames})` : ''}`
+      );
+    });
+    matchingEvents.forEach((ev) => {
+      const targetStr = ev.target?.path || ev.target?.domain || ev.target?.rule || ev.actor?.cmdline || ev.actor?.exe;
+      artifacts.push(
+        `[PID ${ev.actor?.pid ?? 'N/A'}] ${ev.category.toUpperCase()}:${ev.action}${targetStr ? ` — ${targetStr}` : ''}`
+      );
+    });
+    matchingBreakdown.forEach((b) => {
+      artifacts.push(`[+${b.points} pts] ${b.rule}: ${b.reason}`);
+    });
+
+    const hasHighSevEvent =
+      matchingEvents.some((e) => e.severity === 'malicious') ||
+      matchingSinks.some((s) => (s.ids_alerts || []).some((a) => a.severity === 'critical' || a.severity === 'high'));
+
+    return {
+      id: tech.id,
+      name: tech.name,
+      tactic: normalizeTacticName(tech.tactic),
+      severity: hasHighSevEvent || (tech.confidence || 0.8) >= 0.85 ? 'MALICIOUS' : 'SUSPICIOUS',
+      confidence: `${Math.round((tech.confidence || 0.8) * 100)}%`,
+      pids: pids.size > 0 ? Array.from(pids).join(', ') : 'Not bound to live PID',
+      eventsCount: matchingEvents.length + matchingSinks.length || tech.count || 0,
+      sources: tech.sources && tech.sources.length > 0 ? tech.sources.join(', ') : null,
+      artifactSummary:
+        artifacts.length > 0
+          ? artifacts.slice(0, 4).join('\n')
+          : 'Attributed in session analysis summary (no individual syscall/socket record archived for this technique).',
+      desc: `Attributed to ${normalizeTacticName(tech.tactic)} tactic based on recorded ${sampleName} detonation telemetry.`,
+    };
+  }, [selectedTech, observedTechniques, events, networkSinks, verdict, sampleName]);
+
   if (!isOpen) return null;
-
-  const tactics = [
-    {
-      name: 'Initial Access',
-      count: 0,
-      techniques: [
-        { id: 'T1566', name: 'Phishing', sev: 'clean' },
-        { id: 'T1189', name: 'Drive-by Compromise', sev: 'clean' },
-      ],
-    },
-    {
-      name: 'Execution',
-      count: 2,
-      techniques: [
-        { id: 'T1059.001', name: 'PowerShell', sev: 'danger' },
-        { id: 'T1059.003', name: 'Windows Command Shell', sev: 'warning' },
-      ],
-    },
-    {
-      name: 'Persistence',
-      count: 2,
-      techniques: [
-        { id: 'T1053.005', name: 'Scheduled Task', sev: 'warning' },
-        { id: 'T1547.001', name: 'Registry Run Keys', sev: 'danger' },
-      ],
-    },
-    {
-      name: 'Privilege Escalation',
-      count: 1,
-      techniques: [{ id: 'T1548.002', name: 'Bypass UAC', sev: 'danger' }],
-    },
-    {
-      name: 'Defense Evasion',
-      count: 3,
-      techniques: [
-        { id: 'T1562.001', name: 'Disable Security Tools', sev: 'danger' },
-        { id: 'T1070.004', name: 'File Deletion', sev: 'danger' },
-        { id: 'T1112', name: 'Modify Registry', sev: 'warning' },
-      ],
-    },
-    {
-      name: 'Credential Access',
-      count: 1,
-      techniques: [{ id: 'T1003', name: 'OS Credential Dumping', sev: 'warning' }],
-    },
-    {
-      name: 'Discovery',
-      count: 2,
-      techniques: [
-        { id: 'T1082', name: 'System Info Discovery', sev: 'warning' },
-        { id: 'T1012', name: 'Query Registry', sev: 'clean' },
-      ],
-    },
-    {
-      name: 'Lateral Movement',
-      count: 0,
-      techniques: [{ id: 'T1021.002', name: 'SMB/Windows Admin Shares', sev: 'clean' }],
-    },
-    {
-      name: 'Collection',
-      count: 0,
-      techniques: [{ id: 'T1005', name: 'Data from Local System', sev: 'clean' }],
-    },
-    {
-      name: 'Command & Control',
-      count: 1,
-      techniques: [{ id: 'T1071.001', name: 'Web Protocols', sev: 'danger' }],
-    },
-    {
-      name: 'Exfiltration',
-      count: 0,
-      techniques: [{ id: 'T1041', name: 'Exfiltration Over C2 Channel', sev: 'clean' }],
-    },
-    {
-      name: 'Impact',
-      count: 2,
-      techniques: [
-        { id: 'T1486', name: 'Data Encrypted for Impact', sev: 'danger' },
-        { id: 'T1490', name: 'Inhibit System Recovery', sev: 'danger' },
-      ],
-    },
-  ];
-
-  const techniqueDetails: Record<string, {
-    name: string;
-    desc: string;
-    cmd: string;
-    severity: string;
-    confidence: string;
-    pid: string;
-    events: string;
-  }> = {
-    'T1059.001': {
-      name: 'Command and Scripting Interpreter: PowerShell',
-      desc: 'Adversaries may abuse PowerShell commands and scripts for execution. PowerShell is a powerful interactive command-line interface and scripting language included in Windows.',
-      cmd: 'PID 7248: powershell.exe -enc VwByAGkAdABlAC0ASABvAHMAdAAgACIAVABlAHMAdAAiAA== -ExecutionPolicy Bypass',
-      severity: 'MALICIOUS',
-      confidence: '100% (High)',
-      pid: '7248',
-      events: '4 API calls',
-    },
-    'T1059.003': {
-      name: 'Command and Scripting Interpreter: Windows Command Shell',
-      desc: 'Adversaries may abuse the Windows command shell for execution to execute single commands or run batch scripts.',
-      cmd: 'PID 2288: cmd.exe /c "schtasks /create /tn "MaliciousUpdate" /tr C:\\Users\\Admin\\sample.exe"',
-      severity: 'SUSPICIOUS',
-      confidence: '95% (High)',
-      pid: '2288',
-      events: '2 API calls',
-    },
-    'T1053.005': {
-      name: 'Scheduled Task/Job: Scheduled Task',
-      desc: 'Adversaries may abuse task scheduling functionality to facilitate initial or recurring execution of malicious code.',
-      cmd: 'PID 2288: schtasks.exe /create /tn "MaliciousUpdate" /sc ONLOGON',
-      severity: 'SUSPICIOUS',
-      confidence: '90%',
-      pid: '2288',
-      events: '3 API calls',
-    },
-    'T1547.001': {
-      name: 'Boot or Logon Autostart Execution: Registry Run Keys',
-      desc: 'Adversaries may achieve persistence by adding a program to a run key in the Windows Registry so it executes whenever a user logs in.',
-      cmd: 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\MalwareAutoRun = C:\\Users\\Admin\\AppData\\Local\\Temp\\sample.exe',
-      severity: 'MALICIOUS',
-      confidence: '100%',
-      pid: '7540',
-      events: '1 Registry Write',
-    },
-    'T1548.002': {
-      name: 'Abuse Elevation Control Mechanism: Bypass UAC',
-      desc: 'Adversaries may bypass User Account Control (UAC) mechanisms to elevate process privileges without prompting the user.',
-      cmd: 'Elevation token acquired via Mocking trusted directories in System32',
-      severity: 'MALICIOUS',
-      confidence: '95%',
-      pid: '7540',
-      events: '2 Token Adjustments',
-    },
-    'T1562.001': {
-      name: 'Impair Defenses: Disable Security Tools',
-      desc: 'Adversaries may modify system security mechanisms to avoid detection of their presence.',
-      cmd: 'Set-MpPreference -DisableRealtimeMonitoring $true',
-      severity: 'MALICIOUS',
-      confidence: '100%',
-      pid: '7248',
-      events: '3 Registry writes',
-    },
-    'T1070.004': {
-      name: 'Indicator Removal: File Deletion',
-      desc: 'Adversaries may delete files left behind by the actions of their software to clean up and avoid forensic discovery.',
-      cmd: 'del /f /q C:\\Users\\Admin\\AppData\\Local\\Temp\\stager.bat',
-      severity: 'MALICIOUS',
-      confidence: '90%',
-      pid: '2288',
-      events: '1 File Delete',
-    },
-    'T1112': {
-      name: 'Modify Registry',
-      desc: 'Adversaries may interact with the Windows Registry to hide configuration information or alter system behavior.',
-      cmd: 'RegSetValueExW HKCU\\Software\\MalwarePayload\\State = 0x01',
-      severity: 'SUSPICIOUS',
-      confidence: '85%',
-      pid: '7540',
-      events: '5 Registry writes',
-    },
-    'T1003': {
-      name: 'OS Credential Dumping',
-      desc: 'Adversaries may attempt to dump credentials from memory or storage to obtain account login and credential material.',
-      cmd: 'Canary honeypot credential file accessed in %USERPROFILE%\\.aws\\credentials',
-      severity: 'SUSPICIOUS',
-      confidence: '90%',
-      pid: '7540',
-      events: '1 File Read',
-    },
-    'T1082': {
-      name: 'System Information Discovery',
-      desc: 'An adversary may attempt to get detailed information about the operating system and hardware.',
-      cmd: 'systeminfo.exe /fo csv',
-      severity: 'SUSPICIOUS',
-      confidence: '80%',
-      pid: '7540',
-      events: '4 System Queries',
-    },
-    'T1071.001': {
-      name: 'Application Layer Protocol: Web Protocols',
-      desc: 'Adversaries may communicate using application layer protocols (HTTP/HTTPS) to avoid detection with blending network traffic.',
-      cmd: 'POST http://103.224.182.251/gate.php HTTP/1.1 (Payload length: 840 bytes)',
-      severity: 'MALICIOUS',
-      confidence: '100%',
-      pid: '7540',
-      events: '14 Socket Events',
-    },
-    'T1486': {
-      name: 'Data Encrypted for Impact',
-      desc: 'Adversaries may encrypt data on target systems or on large numbers of systems in a network to interrupt availability to system and network resources.',
-      cmd: '1,420 files encrypted with AES-256-CBC, appending .locked extension',
-      severity: 'MALICIOUS',
-      confidence: '100%',
-      pid: '7540',
-      events: '1,420 File Writes',
-    },
-    'T1490': {
-      name: 'Inhibit System Recovery',
-      desc: 'Adversaries may delete or remove built-in data and turn off services designed to aid in the recovery of a corrupted system to prevent recovery from ransomware.',
-      cmd: 'vssadmin.exe delete shadows /all /quiet',
-      severity: 'MALICIOUS',
-      confidence: '100%',
-      pid: '8120',
-      events: '1 Process Execution',
-    },
-  };
-
-  const currentDetail = techniqueDetails[selectedTech] || {
-    name: `ATT&CK Technique ${selectedTech}`,
-    desc: 'Observed technique mapped from telemetry stream and behavioral heuristics.',
-    cmd: `Artifact associated with ${selectedTech}`,
-    severity: 'SUSPICIOUS',
-    confidence: '85%',
-    pid: '7540',
-    events: 'Recorded in telemetry',
-  };
 
   return createPortal(
     <div
@@ -257,11 +199,17 @@ export const MitreMatrixModal: React.FC<MitreMatrixModalProps> = ({ isOpen, onCl
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-12 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-5 text-sm font-bold text-white flex-shrink-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <span className="text-[#e74c3c] text-base">🎯</span>
-            <span id="mitre-modal-title">MITRE ATT&CK® Enterprise Matrix — {sampleName}</span>
-            <span className="bg-[#e74c3c] text-white text-[10px] font-bold px-2 py-0.5 rounded ml-2">
-              11 TECHNIQUES OBSERVED (12 TACTICS)
+            <span id="mitre-modal-title" className="truncate">
+              MITRE ATT&CK® Enterprise Matrix — {sampleName}
+            </span>
+            <span
+              className={`text-white text-[10px] font-bold px-2 py-0.5 rounded ml-2 whitespace-nowrap ${
+                observedTechniques.length > 0 ? 'bg-[#e74c3c]' : 'bg-slate-700 text-slate-300'
+              }`}
+            >
+              {observedTechniques.length} {observedTechniques.length === 1 ? 'TECHNIQUE' : 'TECHNIQUES'} OBSERVED ({activeTacticCount} {activeTacticCount === 1 ? 'TACTIC' : 'TACTICS'})
             </span>
           </div>
           <button
@@ -273,93 +221,123 @@ export const MitreMatrixModal: React.FC<MitreMatrixModalProps> = ({ isOpen, onCl
           </button>
         </div>
 
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Scrollable 12 Tactics Columns */}
-          <div className="flex-1 flex gap-2 p-3 bg-[#06111d] overflow-x-auto min-h-0">
-            {tactics.map((tac) => (
-              <div
-                key={tac.name}
-                className="min-w-[160px] flex-1 bg-[#0a1b2d] border border-[#143554] rounded flex flex-col overflow-hidden"
-              >
-                <div className="bg-[#0f2842] p-2 border-b border-[#143554] text-[11px] font-bold text-[#cfddec] flex justify-between items-center flex-shrink-0">
-                  <span className="truncate pr-1">{tac.name}</span>
-                  <span className={`font-mono text-[10px] px-1 rounded ${tac.count > 0 ? 'bg-[#e74c3c]/20 text-[#e74c3c]' : 'text-slate-500'}`}>
-                    {tac.count}
-                  </span>
-                </div>
-                <div className="p-1.5 flex flex-col gap-1.5 overflow-y-auto flex-1">
-                  {tac.techniques.map((tech) => (
-                    <div
-                      key={tech.id}
-                      onClick={() => setSelectedTech(tech.id)}
-                      className={`p-2 rounded bg-[#0d2238] border border-[#163e63] cursor-pointer text-[11px] transition-all ${
-                        selectedTech === tech.id
-                          ? 'border-[#00b4d8] shadow-[0_0_10px_rgba(0,180,216,0.3)] bg-[#143554]'
-                          : 'hover:border-[#00b4d8]'
-                      } ${
-                        tech.sev === 'danger'
-                          ? 'border-l-[3px] border-l-[#e74c3c]'
-                          : tech.sev === 'warning'
-                          ? 'border-l-[3px] border-l-[#f39c12]'
-                          : 'border-l-[3px] border-l-[#557899] opacity-60'
+        {observedTechniques.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-10 text-center bg-[#06111d]">
+            <div className="w-14 h-14 rounded-full border border-[#143554] bg-[#091a2b] flex items-center justify-center text-2xl mb-3">
+              🎯
+            </div>
+            <div className="text-sm font-bold text-white mb-1 font-sans">
+              No MITRE ATT&CK® Techniques Observed
+            </div>
+            <p className="text-xs text-[#799ab8] max-w-md font-sans leading-relaxed">
+              This session has no behavioral, network IDS, or CAPA technique attributions recorded in its telemetry ledger.
+            </p>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col overflow-hidden">
+            {/* Scrollable 12 Tactics Columns */}
+            <div className="flex-1 flex gap-2 p-3 bg-[#06111d] overflow-x-auto min-h-0">
+              {tacticColumns.map((tac) => (
+                <div
+                  key={tac.name}
+                  className="min-w-[160px] flex-1 bg-[#0a1b2d] border border-[#143554] rounded flex flex-col overflow-hidden"
+                >
+                  <div className="bg-[#0f2842] p-2 border-b border-[#143554] text-[11px] font-bold text-[#cfddec] flex justify-between items-center flex-shrink-0">
+                    <span className="truncate pr-1">{tac.name}</span>
+                    <span
+                      className={`font-mono text-[10px] px-1 rounded ${
+                        tac.count > 0 ? 'bg-[#e74c3c]/20 text-[#e74c3c]' : 'text-slate-500'
                       }`}
                     >
-                      <div className="font-mono text-[9.5px] text-[#799ab8]">{tech.id}</div>
-                      <div className="font-semibold text-white leading-tight font-sans mt-0.5">{tech.name}</div>
+                      {tac.count}
+                    </span>
+                  </div>
+                  <div className="p-1.5 flex flex-col gap-1.5 overflow-y-auto flex-1">
+                    {tac.techniques.length === 0 ? (
+                      <div className="text-[10px] text-slate-600 text-center py-4 font-sans">
+                        None observed
+                      </div>
+                    ) : (
+                      tac.techniques.map((tech) => (
+                        <div
+                          key={tech.id}
+                          onClick={() => setSelectedTech(tech.id)}
+                          className={`p-2 rounded bg-[#0d2238] border border-[#163e63] cursor-pointer text-[11px] transition-all ${
+                            selectedTech === tech.id
+                              ? 'border-[#00b4d8] shadow-[0_0_10px_rgba(0,180,216,0.3)] bg-[#143554]'
+                              : 'hover:border-[#00b4d8]'
+                          } ${
+                            tech.sev === 'danger'
+                              ? 'border-l-[3px] border-l-[#e74c3c]'
+                              : 'border-l-[3px] border-l-[#f39c12]'
+                          }`}
+                        >
+                          <div className="font-mono text-[9.5px] text-[#799ab8]">{tech.id}</div>
+                          <div className="font-semibold text-white leading-tight font-sans mt-0.5">
+                            {tech.name}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Selected Technique Details Pane */}
+            {selectedDetail && (
+              <div className="h-56 bg-[#091a2b] border-t border-[#143554] flex p-4 gap-6 flex-shrink-0">
+                <div className="flex-1 overflow-y-auto">
+                  <div className="flex items-center gap-2.5 mb-2 flex-wrap">
+                    <span className="font-mono text-sm font-bold text-[#00b4d8]">{selectedDetail.id}</span>
+                    <span className="text-sm font-bold text-white font-sans">{selectedDetail.name}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                        selectedDetail.severity === 'MALICIOUS'
+                          ? 'bg-[#e74c3c] text-white'
+                          : 'bg-[#f39c12] text-black'
+                      }`}
+                    >
+                      {selectedDetail.severity}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#0d2238] border border-[#163e63] text-[#799ab8]">
+                      {selectedDetail.tactic}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#9bb7d4] leading-relaxed mb-2 font-sans">
+                    {selectedDetail.desc}
+                    {selectedDetail.sources ? ` Sources: ${selectedDetail.sources}.` : ''}
+                  </p>
+                  <div className="text-[11px] font-bold text-[#cfddec] mb-1">OBSERVED ARTIFACT IN TASK:</div>
+                  <pre className="bg-[#06111d] border border-[#143554] rounded p-2 font-mono text-[11px] text-[#00b4d8] whitespace-pre-wrap break-all select-all">
+                    {selectedDetail.artifactSummary}
+                  </pre>
+                </div>
+
+                <div className="w-64 bg-[#071524] border border-[#143554] rounded p-3 flex flex-col justify-between flex-shrink-0">
+                  <div>
+                    <div className="text-[11px] font-bold text-[#799ab8] mb-2 uppercase">TECHNIQUE METRICS</div>
+                    <div className="text-xs text-[#cfddec] mb-1 font-sans">
+                      Confidence: <span className="text-[#2ecc71] font-bold">{selectedDetail.confidence}</span>
                     </div>
-                  ))}
+                    <div className="text-xs text-[#cfddec] mb-1 font-sans">
+                      Executing PID: <span className="font-mono text-[#00b4d8]">{selectedDetail.pids}</span>
+                    </div>
+                    <div className="text-xs text-[#cfddec] font-sans">
+                      Events Triggered: <span className="font-bold text-white">{selectedDetail.eventsCount}</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => navigator.clipboard?.writeText(selectedDetail.id)}
+                    className="w-full bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-xs font-semibold py-1 rounded cursor-pointer transition-colors"
+                  >
+                    📋 Copy Technique IOC
+                  </button>
                 </div>
               </div>
-            ))}
+            )}
           </div>
-
-          {/* Selected Technique Details Pane */}
-          <div className="h-56 bg-[#091a2b] border-t border-[#143554] flex p-4 gap-6 flex-shrink-0">
-            <div className="flex-1 overflow-y-auto">
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="font-mono text-sm font-bold text-[#00b4d8]">{selectedTech}</span>
-                <span className="text-sm font-bold text-white font-sans">{currentDetail.name}</span>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                    currentDetail.severity === 'MALICIOUS'
-                      ? 'bg-[#e74c3c] text-white'
-                      : 'bg-[#f39c12] text-black'
-                  }`}
-                >
-                  {currentDetail.severity}
-                </span>
-              </div>
-              <p className="text-xs text-[#9bb7d4] leading-relaxed mb-3 font-sans">
-                {currentDetail.desc}
-              </p>
-              <div className="text-[11px] font-bold text-[#cfddec] mb-1">OBSERVED ARTIFACT IN TASK:</div>
-              <code className="block bg-[#06111d] border border-[#143554] rounded p-2 font-mono text-[11px] text-[#00b4d8] break-all select-all">
-                {currentDetail.cmd}
-              </code>
-            </div>
-
-            <div className="w-64 bg-[#071524] border border-[#143554] rounded p-3 flex flex-col justify-between flex-shrink-0">
-              <div>
-                <div className="text-[11px] font-bold text-[#799ab8] mb-2 uppercase">TECHNIQUE METRICS</div>
-                <div className="text-xs text-[#cfddec] mb-1 font-sans">
-                  Confidence: <span className="text-[#2ecc71] font-bold">{currentDetail.confidence}</span>
-                </div>
-                <div className="text-xs text-[#cfddec] mb-1 font-sans">
-                  Executing PID: <span className="font-mono text-[#00b4d8]">{currentDetail.pid}</span>
-                </div>
-                <div className="text-xs text-[#cfddec] font-sans">
-                  Events Triggered: <span className="font-bold text-white">{currentDetail.events}</span>
-                </div>
-              </div>
-              <button
-                onClick={() => navigator.clipboard?.writeText(selectedTech)}
-                className="w-full bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-xs font-semibold py-1 rounded cursor-pointer transition-colors"
-              >
-                📋 Copy Technique IOC
-              </button>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </div>,
     document.body

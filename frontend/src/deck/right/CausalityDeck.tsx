@@ -43,6 +43,7 @@ interface CausalityDeckProps {
   onSearchChange: (q: string) => void;
   connectionMode?: 'demo' | 'live_ws';
   sessionId?: string;
+  osProfile?: string;
   activeTab?: CausalityTabType;
   onTabChange?: (tab: CausalityTabType) => void;
   onDetonateChild?: (childData: any) => void;
@@ -61,6 +62,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   onSearchChange,
   connectionMode = 'live_ws',
   sessionId,
+  osProfile,
   activeTab,
   onTabChange,
   onDetonateChild,
@@ -93,41 +95,41 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         <div className="proc-tabs-left">
           <div
             onClick={() => handleSelectTab('dag')}
-            className={`ptab ${currentTab === 'dag' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'dag' ? 'active' : ''}`}
           >
-            <span>Processes</span>
+            <span className="whitespace-nowrap">Processes</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>{totalDagNodes}</span>
           </div>
 
           <div
             onClick={() => handleSelectTab('events')}
-            className={`ptab ${currentTab === 'events' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'events' ? 'active' : ''}`}
           >
-            <span>Browser Data</span>
-            <span style={{ background: '#f1c40f', color: '#000', fontSize: '9px', padding: '1px 4px', borderRadius: '2px', fontWeight: 700 }}>
-              0 new
+            <span className="whitespace-nowrap">Browser Data</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              {events.length}
             </span>
           </div>
 
           <div
             onClick={() => handleSelectTab('network')}
-            className={`ptab ${currentTab === 'network' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'network' ? 'active' : ''}`}
           >
-            <span>Actions</span>
-            <span style={{ background: '#f1c40f', color: '#000', fontSize: '9px', padding: '1px 4px', borderRadius: '2px', fontWeight: 700 }}>
-              5 beta
+            <span className="whitespace-nowrap">Actions</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              {networkSinks.length}
             </span>
           </div>
         </div>
 
-        <div className="proc-filter-right">
+        <div className="proc-filter-right min-w-0 flex-1 justify-end">
           <input
             type="text"
             placeholder="Filter by PID or name"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
-          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
+          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
               defaultChecked
@@ -149,6 +151,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             networkSinks={networkSinks}
             connectionMode={connectionMode}
             sessionId={sessionId}
+            osProfile={osProfile}
             searchQuery={searchQuery}
           />
         )}

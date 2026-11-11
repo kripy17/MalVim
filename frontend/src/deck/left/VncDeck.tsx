@@ -275,9 +275,15 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   }, [vncUrl, scaleMode]);
 
   useEffect(() => {
-    if (vncUrl && vncUrl.startsWith('ws') && sessionId && sessionId !== 'standby') {
+    if (
+      connectionMode === 'live_ws' &&
+      vncUrl &&
+      vncUrl.startsWith('ws') &&
+      sessionId &&
+      sessionId !== 'standby'
+    ) {
       connectRFB();
-    } else if (!vncUrl || sessionId === 'standby') {
+    } else {
       setConnectionStatus('disconnected');
     }
 
@@ -294,7 +300,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         rfbRef.current = null;
       }
     };
-  }, [vncUrl, sessionId, connectRFB]);
+  }, [connectionMode, vncUrl, sessionId, connectRFB]);
 
   // Handle Fullscreen Toggle
   const toggleFullscreen = () => {
@@ -366,7 +372,11 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               GUEST DESKTOP VIEWPORT
             </span>
             <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              Real noVNC RFB
+              {connectionMode === 'live_ws' && timeTravelTime === null && sessionId !== 'standby'
+                ? 'Real noVNC RFB'
+                : sessionId === 'standby' || !sessionId
+                ? 'STANDBY READY'
+                : 'ARCHIVE KEYFRAME'}
             </span>
           </div>
         </div>
@@ -569,7 +579,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
               {/* Bottom VM Watermark */}
               <div className="absolute bottom-3 left-4 text-[10px] font-mono text-slate-500">
-                MALVIM HYPERVISOR VIRTIO ENGINE · ZERO CLOUD LEAKS
+                OPENWARE HYPERVISOR VIRTIO ENGINE · ZERO CLOUD LEAKS
               </div>
             </div>
           </div>

@@ -176,8 +176,10 @@ async def test_qemu_live_spawn_and_terminate(temp_env):
     assert session.status.qemu_pid is not None
     assert session.status.state == SessionState.INTERACTING
 
-    # Allow QEMU half a second to initialize chardev socket
-    await asyncio.sleep(0.5)
+    # Poll up to 3.0s for QEMU to initialize chardev socket
+    deadline = asyncio.get_running_loop().time() + 3.0
+    while not session.agent_socket_path.exists() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
 
     # Check that VirtIO UNIX domain socket was created by QEMU
     assert session.agent_socket_path.exists()

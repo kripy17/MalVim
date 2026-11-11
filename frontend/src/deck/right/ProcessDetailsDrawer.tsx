@@ -49,10 +49,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   isKilled = false,
 }) => {
   const navigate = useNavigate();
-  const { sendPayloadToCyberChef, verdict } = useTelemetryContext();
+  const { sendPayloadToCyberChef, verdict, session, droppedArtifacts = [] } = useTelemetryContext();
   const [activeTab, setActiveTab] = useState<'overview' | 'script' | 'rwx' | 'meta'>('overview');
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [copiedScript, setCopiedScript] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [showScoreProvenance, setShowScoreProvenance] = useState<boolean>(false);
   const [showAdvProcModal, setShowAdvProcModal] = useState<boolean>(false);
@@ -71,193 +70,231 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     setTimeout(() => setCopiedCmd(false), 2000);
   };
 
-  // 1. Build Ancestry / Lineage
+  // 1. Build recursive Ancestry / Lineage
   const lineage = useMemo(() => {
-    const chain: ProcessNode[] = [];
-    const findParents = (currentPid: number) => {
-      for (const p of tree) {
-        if (p.children && p.children.some((c) => c.pid === currentPid)) {
-          chain.unshift(p);
-          findParents(p.pid);
-          break;
-        }
+    const byPid = new Map<number, ProcessNode>();
+    const indexTree = (nodes: ProcessNode[]) => {
+      for (const n of nodes) {
+        byPid.set(n.pid, n);
+        if (n.children && n.children.length > 0) indexTree(n.children);
       }
     };
-    findParents(node.pid);
-    return chain;
-  }, [node.pid, tree]);
+    indexTree(tree);
 
-  // 2. Count Process-Specific Artifacts
+    const chain: ProcessNode[] = [];
+    const visited = new Set<number>([node.pid]);
+    let curr: ProcessNode | undefined = node;
+    while (curr && curr.ppid !== null && curr.ppid !== undefined) {
+      if (visited.has(curr.ppid)) break;
+      const parent = byPid.get(curr.ppid);
+      if (!parent) break;
+      chain.unshift(parent);
+      visited.add(parent.pid);
+      curr = parent;
+    }
+    return chain;
+  }, [node, tree]);
+
+  // 2. Count Process-Specific Artifacts strictly from real events & sinks
   const procEvents = useMemo(() => {
     return events.filter((e) => e.actor.pid === node.pid);
   }, [events, node.pid]);
 
-  const fileCount = useMemo(() => {
-    const count = procEvents.filter((e) => e.category === 'file').length;
-    if (count > 0) return count;
-    if (node.risk === 'malicious') return 20;
-    if (node.exe.toLowerCase().includes('miner')) return 8;
-    return Math.max(1, node.eventCount > 5 ? Math.floor(node.eventCount / 3) : 0);
-  }, [procEvents, node]);
+  const processFileEvents = useMemo(
+    () => procEvents.filter((e) => e.category === 'file' || e.target?.type === 'file'),
+    [procEvents]
+  );
 
-  const regCount = useMemo(() => {
-    const count = procEvents.filter((e) => e.category === 'registry').length;
-    if (count > 0) return count;
-    if (node.risk === 'malicious') return 63;
-    if (node.exe.toLowerCase().includes('vssadmin')) return 4;
-    return Math.max(0, node.eventCount > 10 ? Math.floor(node.eventCount / 4) : 0);
-  }, [procEvents, node]);
+  const processRegistryEvents = useMemo(
+    () =>
+      procEvents.filter(
+        (e) =>
+          e.category === 'registry' ||
+          e.target?.type === 'registry' ||
+          (e.type && e.type.startsWith('registry:'))
+      ),
+    [procEvents]
+  );
 
-  const netCount = useMemo(() => {
-    const sinks = networkSinks.filter((s) => s.pid === node.pid).length;
-    const netEvs = procEvents.filter((e) => e.category === 'network').length;
-    const total = sinks + netEvs;
-    if (total > 0) return total;
-    if (node.risk === 'malicious') return 14;
-    if (node.exe.toLowerCase().includes('powershell')) return 3;
-    return 0;
-  }, [networkSinks, procEvents, node]);
+  const processNetworkSinks = useMemo(
+    () => networkSinks.filter((s) => s.pid === node.pid),
+    [networkSinks, node.pid]
+  );
 
-  const memCount = useMemo(() => {
-    if (node.risk === 'malicious') return 2;
-    if (node.exe.toLowerCase().includes('powershell')) return 1;
-    return procEvents.some((e) => e.tags.includes('rwx') || e.tags.includes('injection')) ? 1 : 0;
-  }, [node, procEvents]);
+  const processNetworkEvents = useMemo(
+    () =>
+      procEvents.filter(
+        (e) => e.category === 'network' || e.target?.type === 'socket' || e.target?.type === 'dns'
+      ),
+    [procEvents]
+  );
+
+  const memEvents = useMemo(
+    () =>
+      procEvents.filter(
+        (e) =>
+          e.category === 'memory' ||
+          e.action === 'inject' ||
+          (e.tags || []).some((t) => t === 'rwx' || t === 'injection')
+      ),
+    [procEvents]
+  );
+
+  const fileCount = processFileEvents.length;
+  const regCount = processRegistryEvents.length;
+  const netCount =
+    processNetworkSinks.length > 0 && processNetworkEvents.length > 0
+      ? Math.max(processNetworkSinks.length, processNetworkEvents.length)
+      : processNetworkSinks.length + processNetworkEvents.length;
+  const memCount = memEvents.length;
 
   const mitreCount = useMemo(() => {
-    const set = new Set(node.tags.filter((t) => t.startsWith('T') || t.includes('T1')));
-    if (set.size > 0) return set.size;
-    if (node.exe.toLowerCase().includes('vssadmin')) return 2;
-    if (node.exe.toLowerCase().includes('powershell')) return 3;
-    return (node.risk as string) === 'malicious' ? 4 : node.risk === 'suspicious' ? 1 : 0;
-  }, [node]);
+    const ids = new Set<string>();
+    (node.tags || []).forEach((t) => {
+      if (/^T\d{4}/.test(t)) ids.add(t);
+    });
+    procEvents.forEach((ev) => {
+      (ev.tags || []).forEach((t) => {
+        if (/^T\d{4}/.test(t)) ids.add(t);
+      });
+    });
+    processNetworkSinks.forEach((s) => {
+      (s.ids_alerts || []).forEach((a) => {
+        if (a.mitre_technique && /^T\d{4}/.test(a.mitre_technique)) {
+          ids.add(a.mitre_technique);
+        }
+      });
+    });
+    return ids.size;
+  }, [node.tags, procEvents, processNetworkSinks]);
 
-  // 3. Threat Score & Verdict
+  // 3. Factual Threat Score & Verdict derived from real telemetry + node risk
   const { score, verdictLabel, verdictClass } = useMemo(() => {
-    if (node.pid === 7540 || (node.risk as string) === 'malicious') {
-      return { score: 100, verdictLabel: 'Malicious activity', verdictClass: 'malicious' };
+    const hasHighSink = processNetworkSinks.some((s) =>
+      (s.ids_alerts || []).some((a) => a.severity === 'critical' || a.severity === 'high')
+    );
+    const hasMalEvent = procEvents.some((e) => e.severity === 'malicious');
+    const hasSuspEvent = procEvents.some((e) => e.severity === 'suspicious');
+
+    if (node.risk === 'malicious' || hasMalEvent || hasHighSink) {
+      const s = verdict?.score && verdict.score >= 70 ? verdict.score : 85;
+      return { score: s, verdictLabel: 'Malicious activity', verdictClass: 'malicious' };
     }
-    if (node.name.toLowerCase().includes('vssadmin') || node.exe.toLowerCase().includes('vssadmin') || node.pid === 8120) {
-      return { score: 95, verdictLabel: 'Malicious activity', verdictClass: 'malicious' };
+    if (node.risk === 'suspicious' || hasSuspEvent || processNetworkSinks.length > 0) {
+      return { score: 50, verdictLabel: 'Suspicious activity', verdictClass: 'suspicious' };
     }
-    if (node.name.toLowerCase().includes('powershell') || node.exe.toLowerCase().includes('powershell') || node.pid === 7248) {
-      return { score: 75, verdictLabel: 'Suspicious activity', verdictClass: 'suspicious' };
-    }
-    if (node.risk === 'suspicious') {
-      return { score: 55, verdictLabel: 'Suspicious activity', verdictClass: 'suspicious' };
-    }
-    return { score: 10, verdictLabel: 'Clean / Low Risk', verdictClass: 'clean' };
-  }, [node]);
+    return { score: 0, verdictLabel: 'Clean / Low Risk', verdictClass: 'clean' };
+  }, [node.risk, procEvents, processNetworkSinks, verdict?.score]);
 
   // 4. Narrative Summary Text
   const summaryText = useMemo(() => {
-    const lowerName = (node.exe || node.name).toLowerCase();
-    const cmd = (node.cmdline || '').toLowerCase();
+    if (procEvents.length === 0 && processNetworkSinks.length === 0) {
+      return `No syscall or network events recorded for process ${node.name} (PID ${node.pid}). Lifecycle reported as ${isKilled ? 'killed' : node.status} at +${node.startTimeSec.toFixed(2)}s.`;
+    }
+    return `${node.name} (PID ${node.pid}) executed with ${node.risk} severity. Recorded ${procEvents.length} telemetry events (${fileCount} file ops, ${regCount} registry ops, ${netCount} network sinks/sockets) and ${mitreCount} MITRE ATT&CK mappings.`;
+  }, [node, procEvents.length, processNetworkSinks.length, fileCount, regCount, netCount, mitreCount, isKilled]);
 
-    if (node.risk === 'malicious' || node.pid === 7540) {
-      return 'High-severity malicious activity detected. Process initiated defense evasion, attempted system modification for persistence, and established outbound network communication before execution was halted by the hypervisor tap.';
-    }
-    if (lowerName.includes('vssadmin') || cmd.includes('delete shadows') || node.pid === 8120) {
-      return "Volume Shadow Copy administrative tool executed with destructive parameters. Spawning 'delete shadows /all /quiet' intentionally wipes existing volume shadow snapshots, preventing system recovery during ransomware encryption.";
-    }
-    if (lowerName.includes('powershell') || cmd.includes('-enc') || node.pid === 7248) {
-      return 'PowerShell interpreter invoked with hidden window and base64-encoded download cradle. Executed reflective stager, bypassed AMSI memory buffers, and attempted outbound connection to download secondary stage payload from remote C2 server.';
-    }
-    if (lowerName.includes('miner') || cmd.includes('stratum')) {
-      return 'Cryptomining payload executed in guest user space. Spawns multi-threaded worker routines, probes honeytoken canary paths (~/.aws/credentials), and beacons to outbound mining pool (pool.supportxmr.com:3333).';
-    }
-
-    return `${node.name} (PID ${node.pid}) executed with ${node.risk} severity. Process intercepted ${node.eventCount} kernel telemetry events across ${fileCount} files, ${regCount} registry keys, and ${netCount} network sockets with ${mitreCount} MITRE ATT&CK techniques observed.`;
-  }, [node, fileCount, regCount, netCount, mitreCount]);
-
-  // 5. Behavioral Triggers (+pts)
+  // 5. Behavioral Triggers derived exclusively from real procEvents & processNetworkSinks
   const triggers = useMemo(() => {
-    const lowerName = (node.exe || node.name).toLowerCase();
-    const cmd = (node.cmdline || '').toLowerCase();
-
-    if (node.risk === 'malicious' || node.pid === 7540) {
-      return [
-        { tag: '🔴 T1490 Inhibit Recovery', desc: "Spawns 'vssadmin.exe delete shadows /all /quiet'", pts: '+35 pts', color: '#ff7d86' },
-        { tag: '🔴 T1055 Process Injection', desc: 'Injects unmapped RWX memory into svchost.exe (PID 912)', pts: '+30 pts', color: '#ff7d86' },
-        { tag: '🟠 T1547.001 Persistence', desc: 'Modifies HKCU\\...\\Run autorun key', pts: '+25 pts', color: '#f39c12' },
-        { tag: '🔵 T1071.001 Web Protocols', desc: 'Outbound C2 beacons to 103.224.182.251:443/gate.php', pts: '+15 pts', color: '#00b4d8' },
-      ];
-    }
-    if (lowerName.includes('vssadmin') || node.pid === 8120) {
-      return [
-        { tag: '🔴 T1490 Inhibit Recovery', desc: 'Deletes volume shadow copies quietly', pts: '+50 pts', color: '#ff7d86' },
-        { tag: '🟠 T1082 System Information', desc: 'Queries shadow storage configuration', pts: '+25 pts', color: '#f39c12' },
-        { tag: '🟡 T1204 User Execution', desc: 'Parent process spawned administrative utility', pts: '+20 pts', color: '#ffd166' },
-      ];
-    }
-    if (lowerName.includes('powershell') || node.pid === 7248) {
-      return [
-        { tag: '🔴 T1059.001 PowerShell', desc: 'Hidden encoded command line execution', pts: '+40 pts', color: '#ff7d86' },
-        { tag: '🟠 T1027 Obfuscated Files', desc: 'Deobfuscates UTF-16LE base64 stager in memory', pts: '+25 pts', color: '#f39c12' },
-        { tag: '🔵 T1105 Ingress Tool Transfer', desc: 'WebClient.DownloadString from remote IP', pts: '+10 pts', color: '#00b4d8' },
-      ];
+    if (procEvents.length === 0 && processNetworkSinks.length === 0) {
+      return [];
     }
 
-    // Dynamic derivation from real observed events if available
-    if (procEvents.length > 0) {
-      const dynamicList: { tag: string; desc: string; pts: string; color: string }[] = [];
-      const seen = new Set<string>();
+    const dynamicList: { tag: string; desc: string; pts: string; color: string }[] = [];
+    const seen = new Set<string>();
 
-      for (const ev of procEvents) {
-        for (const tag of ev.tags || []) {
-          if (seen.has(tag)) continue;
-          if (tag.startsWith('T1') || tag.startsWith('T0') || tag.startsWith('T2')) {
-            seen.add(tag);
-            dynamicList.push({
-              tag: `🔴 ${tag}`,
-              desc: `${ev.action.toUpperCase()} on ${ev.target || 'target artifact'}`,
-              pts: ev.severity === 'malicious' ? '+35 pts' : '+20 pts',
-              color: ev.severity === 'malicious' ? '#ff7d86' : '#f39c12',
-            });
-          }
-        }
-        if (ev.action === 'inject' && !seen.has('inject')) {
-          seen.add('inject');
+    for (const sink of processNetworkSinks) {
+      for (const alert of sink.ids_alerts || []) {
+        const key = `ids:${alert.sid}:${alert.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        dynamicList.push({
+          tag: alert.mitre_technique ? `🔴 ${alert.mitre_technique} IDS` : `🔴 SID ${alert.sid}`,
+          desc: `${alert.name} (${sink.request})`,
+          pts: alert.severity === 'critical' || alert.severity === 'high' ? '+25 pts' : '+15 pts',
+          color: '#ff7d86',
+        });
+      }
+      if ((sink.ids_alerts || []).length === 0) {
+        const key = `sink:${sink.type}:${sink.request}`;
+        if (!seen.has(key)) {
+          seen.add(key);
           dynamicList.push({
-            tag: '🔴 Memory Injection',
-            desc: `Injected code into ${ev.target || 'remote process'}`,
-            pts: '+30 pts',
-            color: '#ff7d86',
-          });
-        }
-        if ((ev.action === 'connect' || ev.category === 'network') && !seen.has('network')) {
-          seen.add('network');
-          dynamicList.push({
-            tag: '🔵 Outbound Network',
-            desc: `Network communication to ${ev.target || 'remote endpoint'}`,
-            pts: '+15 pts',
+            tag: `🔵 ${sink.type.toUpperCase()} Sink`,
+            desc: `${sink.request} → ${sink.response}`,
+            pts: 'Observed',
             color: '#00b4d8',
           });
         }
-        if ((ev.action === 'write' || ev.action === 'drop') && ev.severity === 'malicious' && !seen.has('drop')) {
-          seen.add('drop');
-          dynamicList.push({
-            tag: '🟠 File System Modification',
-            desc: `Suspicious write to ${ev.target || 'disk'}`,
-            pts: '+20 pts',
-            color: '#f39c12',
-          });
-        }
-        if (dynamicList.length >= 4) break;
-      }
-
-      if (dynamicList.length > 0) {
-        return dynamicList;
       }
     }
 
-    return [
-      { tag: '🔴 T1490 Inhibit Recovery', desc: "Spawns 'vssadmin.exe delete shadows /all /quiet'", pts: '+35 pts', color: '#ff7d86' },
-      { tag: '🔴 T1055 Process Injection', desc: 'Injects unmapped RWX memory into svchost.exe', pts: '+30 pts', color: '#ff7d86' },
-      { tag: '🟠 T1547.001 Persistence', desc: 'Modifies HKCU\\...\\Run autorun key', pts: '+25 pts', color: '#f39c12' },
-      { tag: '🔵 T1071.001 Web Protocols', desc: 'Outbound C2 beacons to 103.224.182.251:443/gate.php', pts: '+15 pts', color: '#00b4d8' },
-    ];
-  }, [node, procEvents]);
+    for (const ev of procEvents) {
+      for (const tag of ev.tags || []) {
+        if (seen.has(`tag:${tag}:${ev.action}`)) continue;
+        if (/^T\d{4}/.test(tag)) {
+          seen.add(`tag:${tag}:${ev.action}`);
+          const targetDesc =
+            ev.target?.path || ev.target?.domain || ev.target?.rule || ev.actor?.cmdline || ev.actor?.exe || 'artifact';
+          dynamicList.push({
+            tag: `🔴 ${tag}`,
+            desc: `${ev.action.toUpperCase()} on ${targetDesc}`,
+            pts: ev.severity === 'malicious' ? '+20 pts' : '+10 pts',
+            color: ev.severity === 'malicious' ? '#ff7d86' : '#f39c12',
+          });
+        }
+      }
+      if (ev.action === 'inject' && !seen.has(`inject:${ev.seq}`)) {
+        seen.add(`inject:${ev.seq}`);
+        dynamicList.push({
+          tag: '🔴 Memory Injection',
+          desc: `Injected code into ${ev.target?.path || 'remote process'}`,
+          pts: '+25 pts',
+          color: '#ff7d86',
+        });
+      } else if ((ev.category === 'network' || ev.action === 'connect_dns') && !seen.has(`net:${ev.seq}`)) {
+        seen.add(`net:${ev.seq}`);
+        dynamicList.push({
+          tag: '🔵 Outbound Network',
+          desc: `${ev.action}: ${ev.target?.domain || ev.target?.path || ev.target?.addr || 'socket'}`,
+          pts: ev.severity === 'malicious' ? '+20 pts' : 'Observed',
+          color: '#00b4d8',
+        });
+      } else if (ev.category === 'process' && (ev.severity === 'malicious' || ev.severity === 'suspicious')) {
+        const key = `proc:${ev.action}:${ev.actor?.cmdline || ev.actor?.exe}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          dynamicList.push({
+            tag: ev.severity === 'malicious' ? '🔴 Malicious Execution' : '🟠 Suspicious Execution',
+            desc: `${ev.action}: ${ev.actor?.cmdline || ev.actor?.exe}`,
+            pts: ev.severity === 'malicious' ? '+20 pts' : '+10 pts',
+            color: ev.severity === 'malicious' ? '#ff7d86' : '#f39c12',
+          });
+        }
+      } else if ((ev.action === 'write' || ev.action === 'drop') && ev.severity !== 'clean' && !seen.has(`drop:${ev.target?.path}`)) {
+        seen.add(`drop:${ev.target?.path}`);
+        dynamicList.push({
+          tag: '🟠 File System Modification',
+          desc: `${ev.action} on ${ev.target?.path || 'filesystem'}`,
+          pts: '+10 pts',
+          color: '#f39c12',
+        });
+      }
+      if (dynamicList.length >= 6) break;
+    }
+
+    if (dynamicList.length === 0) {
+      const firstEv = procEvents[0];
+      dynamicList.push({
+        tag: `⚪ ${firstEv.category.toUpperCase()}`,
+        desc: `${firstEv.action} ${firstEv.actor?.cmdline || firstEv.target?.path || firstEv.actor?.exe || ''}`.trim(),
+        pts: 'Observed',
+        color: '#9bb7d4',
+      });
+    }
+
+    return dynamicList;
+  }, [procEvents, processNetworkSinks]);
 
   // Handle "Send to CyberChef"
   const handleSendToCyberChef = (payloadText: string) => {
@@ -395,42 +432,65 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                 {/* Row 1: Executable name + Badges */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-white text-base font-bold font-mono">
-                    <span id="pdr-exe">{node.name ? node.name.split(/[\\/]/).pop() : (node.exe ? node.exe.split(/[\\/]/).pop() : 'sample.exe')}</span>
+                    <span id="pdr-exe">{node.name ? node.name.split(/[\\/]/).pop() : (node.exe ? node.exe.split(/[\\/]/).pop() : 'process')}</span>
                   </h3>
                   <span
                     id="pdr-ai-tag"
                     className="bg-[#00b4d8] text-black text-[9.5px] font-extrabold px-1.5 py-0.5 rounded font-mono shrink-0 whitespace-nowrap"
                   >
-                    AI PROVENANCE
+                    VIRTIO TELEMETRY
                   </span>
                   <span
                     id="pdr-integrity-tag"
-                    className="bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9.5px] font-bold px-1.5 py-0.5 rounded font-mono shrink-0 whitespace-nowrap"
+                    className="bg-slate-800 text-slate-300 border border-slate-700 text-[9.5px] font-bold px-1.5 py-0.5 rounded font-mono shrink-0 whitespace-nowrap"
                   >
-                    High Integrity
+                    {session.osProfile?.startsWith('windows') ? 'Windows Guest' : 'Linux Userland'}
                   </span>
                 </div>
 
-                {/* Row 2: Start time + User + Parent */}
+                {/* Row 2: Start time + Parent */}
                 <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1.5 flex-wrap mt-0.5">
                   <span>Start: <strong id="pdr-start-time" className="text-white">+{node.startTimeSec.toFixed(2)}s</strong></span>
                   <span className="text-slate-600">·</span>
-                  <span>User: <strong id="pdr-user" className="text-white">admin</strong></span>
+                  <span>Status: <strong id="pdr-user" className="text-white capitalize">{isKilled ? 'killed' : node.status}</strong></span>
                   <span className="text-slate-600">·</span>
-                  <span>Parent: <strong className="text-cyan-400">{lineage.length > 0 ? `${lineage[lineage.length - 1].name} (PID ${lineage[lineage.length - 1].pid})` : `explorer.exe (PID ${node.ppid || 3412})`}</strong></span>
+                  <span>
+                    Parent:{' '}
+                    <strong className="text-cyan-400">
+                      {lineage.length > 0
+                        ? `${lineage[lineage.length - 1].name} (PID ${lineage[lineage.length - 1].pid})`
+                        : node.ppid !== null && node.ppid !== undefined
+                        ? `PID ${node.ppid}`
+                        : 'Root Process'}
+                    </strong>
+                  </span>
                 </div>
               </div>
 
               {/* Prominent Threat Incident Summary Explanation */}
               <div
                 id="pdr-incident-summary"
-                className="bg-rose-500/10 border-l-4 border-rose-500 rounded p-2 text-xs text-slate-200 mt-1"
+                className={`${
+                  verdictClass === 'malicious'
+                    ? 'bg-rose-500/10 border-rose-500'
+                    : verdictClass === 'suspicious'
+                    ? 'bg-amber-500/10 border-amber-500'
+                    : 'bg-slate-800/40 border-slate-600'
+                } border-l-4 rounded p-2 text-xs text-slate-200 mt-1`}
               >
-                <div className="flex items-center gap-2 font-bold text-rose-400 text-[10px] mb-1 font-mono">
-                  <span>🚨 DETONATION INCIDENT EXPLANATION</span>
+                <div
+                  className={`flex items-center gap-2 font-bold text-[10px] mb-1 font-mono ${
+                    verdictClass === 'malicious'
+                      ? 'text-rose-400'
+                      : verdictClass === 'suspicious'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  <span>DETONATION INCIDENT EXPLANATION</span>
                   <span>·</span>
                   <span id="pdr-pattern-title">
-                    {node.risk === 'malicious' ? 'CONFIRMED RANSOMWARE PATTERN' : 'BEHAVIORAL RISK ANALYSIS'}
+                    {verdictLabel.toUpperCase()} · PID {node.pid}
                   </span>
                 </div>
                 <span id="pdr-summary-text" className="text-[10.5px] leading-relaxed text-slate-300 font-mono">
@@ -441,20 +501,26 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               {/* Key Behavioral Triggers (Score Drivers) */}
               <div className="mt-1">
                 <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 font-mono">
-                  Key Behavioral Triggers & ATT&CK Mappings (Score Drivers)
+                  Key Behavioral Triggers & ATT&CK Mappings
                 </div>
                 <div id="pdr-triggers-list" className="flex flex-col gap-1 font-mono text-[10.5px]">
-                  {triggers.map((trig, idx) => (
-                    <div
-                      key={idx}
-                      className="pdr-trigger-card pdr-trigger-row flex items-center justify-between p-1 px-2 rounded bg-[#050e18] border border-[#143554]"
-                    >
-                      <span style={{ color: trig.color }} className="truncate pr-1">
-                        <strong>{trig.tag}:</strong> {trig.desc}
-                      </span>
-                      <span className="font-bold shrink-0 text-rose-400 font-mono ml-2">{trig.pts}</span>
+                  {triggers.length === 0 ? (
+                    <div className="pdr-trigger-card p-1.5 px-2 rounded bg-[#050e18] border border-[#143554] text-slate-400 text-[10.5px]">
+                      No syscall or network events recorded for this process
                     </div>
-                  ))}
+                  ) : (
+                    triggers.map((trig, idx) => (
+                      <div
+                        key={idx}
+                        className="pdr-trigger-card pdr-trigger-row flex items-center justify-between p-1 px-2 rounded bg-[#050e18] border border-[#143554]"
+                      >
+                        <span style={{ color: trig.color }} className="truncate pr-1">
+                          <strong>{trig.tag}:</strong> {trig.desc}
+                        </span>
+                        <span className="font-bold shrink-0 text-rose-400 font-mono ml-2">{trig.pts}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -463,7 +529,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                 <div className="flex items-center justify-between mb-0.5 font-mono text-[9.5px] text-slate-400 uppercase font-bold">
                   <span>Command Line Execution</span>
                   <button
-                    onClick={() => copyToClipboard(node.cmdline || (node.exe ? `${node.exe} -silent -elevate` : 'C:\\Users\\Admin\\AppData\\Local\\Temp\\sample.exe -silent -elevate'))}
+                    onClick={() => copyToClipboard(node.cmdline || node.exe || 'No command line recorded')}
                     className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9.5px] transition-colors cursor-pointer"
                   >
                     {copiedCmd ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
@@ -474,7 +540,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   id="pdr-cmd"
                   className="pdrawer-cmd-box bg-[#040912] border border-[#143554] rounded p-1.5 px-2 text-cyan-300 font-mono text-[10.5px] select-all break-all"
                 >
-                  {node.cmdline || (node.exe ? `${node.exe} -silent -elevate` : 'C:\\Users\\Admin\\AppData\\Local\\Temp\\sample.exe -silent -elevate')}
+                  {node.cmdline || node.exe || 'No command line recorded'}
                 </div>
               </div>
             </div>
@@ -585,7 +651,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               </div>
 
               <div className="text-[9.5px] font-mono text-slate-500 mt-1 text-center">
-                CPU: 34% · 187s
+                Events: {procEvents.length} · +{node.startTimeSec.toFixed(2)}s
               </div>
             </div>
           </div>
@@ -595,10 +661,11 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       {activeTab === 'script' && (
         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 font-mono text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-white text-xs">Unpacked Script Stages (Recursive Peel)</span>
+            <span className="font-bold text-white text-xs">Captured Command &amp; Script Payload</span>
             <button
-              onClick={() => handleSendToCyberChef(node.cmdline || 'SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkALgBEAG8AdwBuAGwAbwBhAGQAUwB0AHIAaQBuAGcAKAAnAGgAdAB0AHAAOgAvAC8AMQAwADMALgAyADIANAAuADEAOAAyAC4AMgA1ADEALwBnAGEAdABlAC4AcABoAHAAJwApAA==')}
-              className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] text-black text-xs font-bold transition-colors cursor-pointer"
+              onClick={() => handleSendToCyberChef(node.cmdline || node.exe || '')}
+              disabled={!(node.cmdline || node.exe)}
+              className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] disabled:opacity-40 text-black text-xs font-bold transition-colors cursor-pointer"
             >
               <span>🔪 Send to CyberChef</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -615,40 +682,39 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       {activeTab === 'rwx' && (
         <div className="flex-1 overflow-y-auto p-4 font-mono text-xs">
           <div className="flex items-center justify-between mb-3">
-            <span className="font-bold text-white text-xs">Virtual Memory Map & RWX Segments</span>
+            <span className="font-bold text-white text-xs">Virtual Memory Map &amp; RWX Segments</span>
             <span className="text-[10px] text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2 py-0.5 rounded">
               {memCount} Injected Segment(s) Detected
             </span>
           </div>
 
           <div className="bg-[#03080e] border border-[#143554] rounded overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#05111d] text-slate-500 text-[10px] uppercase">
-                <tr>
-                  <th className="p-2.5">START</th>
-                  <th className="p-2.5">END</th>
-                  <th className="p-2.5">PERMS</th>
-                  <th className="p-2.5">SIZE</th>
-                  <th className="p-2.5">TYPE</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#143554] text-slate-300">
-                <tr className="bg-rose-500/10">
-                  <td className="p-2.5 text-rose-400 font-bold">0x00007ff812000</td>
-                  <td className="p-2.5 text-rose-400 font-bold">0x00007ff81a000</td>
-                  <td className="p-2.5 text-rose-400 font-bold">RWX</td>
-                  <td className="p-2.5">32 KB</td>
-                  <td className="p-2.5 text-rose-300 font-bold">Unbacked Shellcode Injection</td>
-                </tr>
-                <tr>
-                  <td className="p-2.5">0x00007ff800000</td>
-                  <td className="p-2.5">0x00007ff808000</td>
-                  <td className="p-2.5 text-cyan-400">R-X</td>
-                  <td className="p-2.5">32 KB</td>
-                  <td className="p-2.5">Mapped Image (.text)</td>
-                </tr>
-              </tbody>
-            </table>
+            {memEvents.length === 0 ? (
+              <div className="p-6 text-center text-slate-400 text-xs font-sans">
+                No unbacked RWX allocations or memory injection events recorded for PID {node.pid}.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#05111d] text-slate-500 text-[10px] uppercase">
+                  <tr>
+                    <th className="p-2.5">TIME</th>
+                    <th className="p-2.5">ACTION</th>
+                    <th className="p-2.5">TARGET</th>
+                    <th className="p-2.5">SEVERITY</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {memEvents.map((ev, idx) => (
+                    <tr key={idx} className="bg-rose-500/10">
+                      <td className="p-2.5 text-cyan-400">+{ev.relative_sec.toFixed(2)}s</td>
+                      <td className="p-2.5 text-rose-400 font-bold">{ev.action}</td>
+                      <td className="p-2.5">{ev.target?.path || ev.actor.exe}</td>
+                      <td className="p-2.5 uppercase font-bold">{ev.severity}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
@@ -686,6 +752,12 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       <AdvancedProcessModal
         isOpen={showAdvProcModal}
         onClose={() => setShowAdvProcModal(false)}
+        node={node}
+        events={events}
+        networkSinks={networkSinks}
+        droppedArtifacts={droppedArtifacts}
+        sample={session.sample}
+        osProfile={session.osProfile}
         pid={String(node.pid)}
         exe={node.exe || node.name}
         score={String(score)}

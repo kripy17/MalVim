@@ -369,14 +369,14 @@ export const CyberChefView: React.FC = () => {
         <div className="w-[230px] bg-[#07121e] border-r border-[#143554] flex flex-col overflow-hidden shrink-0">
           <div className="p-2 border-b border-[#143554] bg-[#050d17]">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2" />
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 id="cc-search-ops"
                 placeholder="Search operations..."
                 value={searchOps}
                 onChange={(e) => setSearchOps(e.target.value)}
-                className="w-full bg-[#040c14] border border-[#143554] rounded pl-7 pr-2 py-1 text-xs text-white font-mono focus:border-[#00b4d8] outline-none"
+                className="w-full bg-[#040c14] border border-[#143554] rounded pl-8 pr-2.5 py-1.5 text-xs text-white font-mono focus:border-[#00b4d8] outline-none"
               />
             </div>
           </div>

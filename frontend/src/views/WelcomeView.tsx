@@ -5,17 +5,17 @@ import { useTelemetryContext } from '../context/TelemetryContext';
 export const WelcomeView: React.FC = () => {
   const navigate = useNavigate();
   const { setShowDetonateModal, setDetonateModalInitialTab } = useTelemetryContext();
-  const [vaultCount, setVaultCount] = useState<number>(42);
+  const [vaultCount, setVaultCount] = useState<number | null>(null);
 
   useEffect(() => {
     fetch('/api/v1/vault/stats')
       .then((res) => res.json())
       .then((data) => {
-        if (data && typeof data.total_detonations === 'number' && data.total_detonations > 0) {
+        if (data && typeof data.total_detonations === 'number') {
           setVaultCount(data.total_detonations);
         }
       })
-      .catch(() => {});
+      .catch(() => setVaultCount(0));
   }, []);
 
   const handleLaunchFile = () => {
@@ -108,7 +108,7 @@ export const WelcomeView: React.FC = () => {
                     borderRadius: '3px',
                   }}
                 >
-                  {vaultCount} Detonations
+                  {vaultCount !== null ? vaultCount : '—'} Detonations
                 </span>
               </div>
               <div className="soc-card-desc">

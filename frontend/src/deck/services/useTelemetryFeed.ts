@@ -43,7 +43,7 @@ const STANDBY_SESSION: SessionInfo = {
   timeRemainingSec: 120,
   isAirGapped: true,
   kvmAccelerated: true,
-  vncUrl: 'ws://127.0.0.1:6080',
+  vncUrl: '',
   eventsWsUrl: '',
   startedAt: new Date().toISOString(),
   osProfile: 'linux_alpine',
@@ -66,10 +66,11 @@ export function useTelemetryFeed(initialSessionId?: string) {
   const [events, setEvents] = useState<AnalysisEvent[]>([]);
   const [networkSinks, setNetworkSinks] = useState<NetworkSinkEntry[]>([]);
   const [keyframes, setKeyframes] = useState<KeyframeItem[]>([]);
+  const [droppedArtifacts, setDroppedArtifacts] = useState<any[]>([]);
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<EventCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [isLiveStreaming, setIsLiveStreaming] = useState(true);
+  const [isLiveStreaming, setIsLiveStreaming] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [showNotification, setShowNotification] = useState<string | null>(null);
   const [isFinishModalOpen, setIsFinishModalOpen] = useState(false);
@@ -77,6 +78,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
   const [timeTravelTime, setTimeTravelTime] = useState<number | null>(null);
 
   const sseRef = useRef<EventSource | null>(null);
+  const rehydratedSessionIdRef = useRef<string | null>(null);
 
   // Transient pill notifications
   const triggerNotification = useCallback((msg: string) => {
@@ -130,6 +132,61 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
     return () => clearInterval(interval);
   }, [session.status, currentSessionId, triggerNotification]);
+
+  // Probe session status on load or ID switch before enabling SSE/polling
+  useEffect(() => {
+    if (currentSessionId === 'standby') {
+      setIsLiveStreaming(false);
+      setWsConnected(false);
+      return;
+    }
+    if (rehydratedSessionIdRef.current === currentSessionId) {
+      return;
+    }
+
+    let cancelled = false;
+    fetch(`/api/v1/sessions/${currentSessionId}`)
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          const vRes = await fetch(`/api/v1/vault/${currentSessionId}`);
+          if (!cancelled && vRes.ok) {
+            const vaultData = await vRes.json();
+            rehydrateSession(vaultData);
+          } else if (!cancelled) {
+            setIsLiveStreaming(false);
+          }
+          return;
+        }
+        const data = await res.json();
+        if (cancelled) return;
+        const state = data?.session?.state || data?.status;
+        if (data?.source === 'vault' || state === 'completed') {
+          const vRes = await fetch(`/api/v1/vault/${currentSessionId}`);
+          if (!cancelled && vRes.ok) {
+            const vaultData = await vRes.json();
+            rehydrateSession(vaultData);
+            return;
+          }
+        }
+        setSession((prev) => ({
+          ...prev,
+          vncUrl: prev.vncUrl || `ws://127.0.0.1:${data?.vnc_port || 6080}`,
+        }));
+        setIsLiveStreaming(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsLiveStreaming(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // rehydrateSession is declared below and stabilized via useCallback
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSessionId]);
 
   // Live SSE Telemetry Stream & Polling
   useEffect(() => {
@@ -244,11 +301,14 @@ export function useTelemetryFeed(initialSessionId?: string) {
         sseRef.current = null;
       }
 
+      rehydratedSessionIdRef.current = null;
       setEvents([]);
       setNetworkSinks([]);
       setKeyframes([]);
+      setDroppedArtifacts([]);
       setSelectedPid(null);
       setCurrentSessionId(newSessionId);
+      setIsLiveStreaming(newSessionId !== 'standby');
       setIsFinishModalOpen(false);
       setLiveVerdict(null);
       setTimeTravelTime(null);
@@ -289,6 +349,9 @@ export function useTelemetryFeed(initialSessionId?: string) {
         sseRef.current = null;
       }
 
+      rehydratedSessionIdRef.current = sessionId;
+      setIsLiveStreaming(false);
+      setWsConnected(false);
       setCurrentSessionId(sessionId);
 
       // Rehydrate raw events
@@ -321,6 +384,12 @@ export function useTelemetryFeed(initialSessionId?: string) {
         ? bundle.keyframes
         : [];
       setKeyframes(rawKfs);
+
+      // Rehydrate dropped artifacts
+      const rawArtifacts = Array.isArray(bundle.dropped_artifacts)
+        ? bundle.dropped_artifacts
+        : [];
+      setDroppedArtifacts(rawArtifacts);
 
       // Rehydrate verdict
       if (bundle.verdict) {
@@ -464,9 +533,13 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Reset or restart
   const restartScenario = useCallback(() => {
+    rehydratedSessionIdRef.current = null;
+    setIsLiveStreaming(false);
+    setWsConnected(false);
     setEvents([]);
     setNetworkSinks([]);
     setKeyframes([]);
+    setDroppedArtifacts([]);
     setSelectedPid(null);
     setTimeTravelTime(null);
     setLiveVerdict(null);
@@ -478,6 +551,19 @@ export function useTelemetryFeed(initialSessionId?: string) {
     setCurrentSessionId('standby');
     triggerNotification('Session reset to hypervisor standby');
   }, [triggerNotification]);
+
+  const loadSession = useCallback(
+    (targetSessionId: string) => {
+      if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === currentSessionId) {
+        return;
+      }
+      rehydratedSessionIdRef.current = null;
+      setIsLiveStreaming(false);
+      setWsConnected(false);
+      setCurrentSessionId(targetSessionId);
+    },
+    [currentSessionId]
+  );
 
   // Elapsed real-time and effective scrubber timestamp
   const liveElapsedSec = Math.max(0, session.durationSec - session.timeRemainingSec);
@@ -538,6 +624,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     filteredEvents,
     networkSinks: timeTravelNetworkSinks,
     rawNetworkSinks: networkSinks,
+    droppedArtifacts,
     processTree,
     selectedPid,
     setSelectedPid,
@@ -556,6 +643,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     restartScenario,
     switchSession,
     rehydrateSession,
+    loadSession,
     isFinishModalOpen,
     setIsFinishModalOpen,
     timeTravelTime,

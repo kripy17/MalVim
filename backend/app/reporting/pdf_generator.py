@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 logger = logging.getLogger("malvim.reporting.pdf")
 
@@ -26,28 +27,197 @@ def _safe_str(val: Any, default: str = "") -> str:
     return str(val)
 
 
+def _flatten_process_tree(
+    nodes: list[dict[str, Any]] | None,
+    depth: int = 0,
+) -> list[dict[str, Any]]:
+    """Flatten hierarchical ProcessNodeData trees depth-first while preserving depth."""
+    flat: list[dict[str, Any]] = []
+    if not nodes:
+        return flat
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        flat.append({**node, "_depth": depth})
+        children = node.get("children") or []
+        if isinstance(children, list) and children:
+            flat.extend(_flatten_process_tree(children, depth=depth + 1))
+    return flat
+
+
+def _extract_proc_fields(proc: dict[str, Any]) -> dict[str, Any]:
+    """Normalize process node fields across canonical ProcessNodeData.to_dict() and legacy schemas."""
+    depth = int(proc.get("_depth", 0))
+    exe = _safe_str(proc.get("exe") or proc.get("name"), "unknown")
+    cmdline = _safe_str(proc.get("cmdline") or proc.get("command_line"), "-")
+
+    raw_time = proc.get("startTimeSec")
+    if raw_time is None:
+        raw_time = proc.get("spawn_time")
+    if raw_time is None:
+        raw_time = proc.get("relative_sec", 0.0)
+    try:
+        start_time_sec = float(raw_time)
+    except (TypeError, ValueError):
+        start_time_sec = 0.0
+
+    risk_raw = proc.get("risk") or proc.get("severity") or proc.get("threat_level") or "info"
+    severity = _safe_str(risk_raw, "info").upper()
+    return {
+        "depth": depth,
+        "pid": _safe_str(proc.get("pid"), "-"),
+        "ppid": _safe_str(proc.get("ppid"), "-"),
+        "exe": exe,
+        "indented_exe": f"{'  ' * depth}{exe}",
+        "cmdline": cmdline,
+        "start_time_sec": start_time_sec,
+        "severity": severity,
+    }
+
+
+def _normalize_report_data(report_data: dict[str, Any]) -> dict[str, Any]:
+    """Normalize top-level report_data and nested report_data['session'] schemas."""
+    session_block = report_data.get("session") if isinstance(report_data.get("session"), dict) else {}
+
+    session_id = _safe_str(
+        report_data.get("session_id") or session_block.get("session_id") or session_block.get("id"),
+        "standby",
+    )
+    gen_time = _safe_str(
+        report_data.get("generated_at")
+        or session_block.get("generated_at")
+        or session_block.get("created_at_iso"),
+        "N/A",
+    )
+    raw_duration = (
+        report_data.get("duration_sec")
+        if report_data.get("duration_sec") is not None
+        else session_block.get("duration_sec", 0)
+    )
+    duration = _safe_str(raw_duration, "0")
+
+    sample = report_data.get("sample") or session_block.get("sample") or {}
+    if not isinstance(sample, dict):
+        sample = {}
+    sample_name = _safe_str(
+        sample.get("name") or report_data.get("sample_name") or session_block.get("sample_name"),
+        "Unknown Sample",
+    )
+    raw_size = sample.get("size_bytes")
+    if raw_size is None:
+        raw_size = sample.get("size")
+    if raw_size is None:
+        raw_size = report_data.get("sample_size")
+    if raw_size is None:
+        raw_size = session_block.get("sample_size", 0)
+    sample_size = raw_size if raw_size is not None else 0
+
+    sample_arch = _safe_str(
+        sample.get("architecture") or report_data.get("architecture") or session_block.get("os_profile"),
+        "Unknown",
+    )
+    sample_mime = _safe_str(sample.get("mime_type"), "application/octet-stream")
+    hashes = sample.get("hashes") if isinstance(sample.get("hashes"), dict) else {}
+    sha256 = _safe_str(
+        hashes.get("sha256") or sample.get("sha256") or report_data.get("sample_sha256") or session_block.get("sample_sha256"),
+        "N/A",
+    )
+    md5 = _safe_str(
+        hashes.get("md5") or sample.get("md5") or report_data.get("sample_md5") or session_block.get("sample_md5"),
+        "N/A",
+    )
+    sha1 = _safe_str(hashes.get("sha1") or sample.get("sha1"), "N/A")
+
+    verdict_info = report_data.get("verdict") or session_block.get("verdict") or {}
+    if not isinstance(verdict_info, dict):
+        verdict_info = {}
+    verdict = _safe_str(verdict_info.get("verdict"), "UNKNOWN").upper()
+    try:
+        score = int(verdict_info.get("score", 0))
+    except (TypeError, ValueError):
+        score = 0
+    try:
+        confidence = float(verdict_info.get("confidence", 1.0)) * 100
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    iocs = report_data.get("iocs") if isinstance(report_data.get("iocs"), dict) else {}
+    mitre_techniques = (
+        verdict_info.get("mitreTechniques")
+        or iocs.get("mitre_techniques")
+        or []
+    )
+    process_tree = report_data.get("process_tree") or session_block.get("process_tree") or []
+    network_sinks = report_data.get("network_sinks") or session_block.get("network_sinks") or []
+    dropped_artifacts = (
+        report_data.get("dropped_artifacts")
+        or session_block.get("dropped_artifacts")
+        or iocs.get("files")
+        or []
+    )
+    score_breakdown = list(verdict_info.get("score_breakdown") or [])
+    if not score_breakdown and score > 0:
+        detected_sigs = verdict_info.get("detectedSignatures") or []
+        sig_note = (
+            f"Detected signatures: {', '.join(_safe_str(s) for s in detected_sigs)}"
+            if detected_sigs
+            else f"Archive/heuristic composite threat score {score}/100 ({verdict})"
+        )
+        lead_tid = (
+            _safe_str(mitre_techniques[0].get("id"), "-")
+            if mitre_techniques and isinstance(mitre_techniques[0], dict)
+            else "-"
+        )
+        score_breakdown = [
+            {
+                "rule": f"Composite Verdict ({verdict})",
+                "technique_id": lead_tid,
+                "points": score,
+                "category": "verdict",
+                "reason": sig_note,
+            }
+        ]
+
+    return {
+        "session_id": session_id,
+        "gen_time": gen_time,
+        "duration": duration,
+        "sample_name": sample_name,
+        "sample_size": sample_size,
+        "sample_arch": sample_arch,
+        "sample_mime": sample_mime,
+        "sha256": sha256,
+        "md5": md5,
+        "sha1": sha1,
+        "verdict": verdict,
+        "score": score,
+        "confidence": confidence,
+        "mitre_techniques": mitre_techniques,
+        "flat_processes": _flatten_process_tree(process_tree),
+        "network_sinks": network_sinks,
+        "dropped_artifacts": dropped_artifacts,
+        "score_breakdown": score_breakdown,
+    }
+
+
 def _render_dossier_html(report_data: dict[str, Any]) -> str:
     """Generate self-contained, print-optimized HTML for executive PDF compilation."""
-    session_id = html.escape(_safe_str(report_data.get("session_id"), "standby"))
-    gen_time = html.escape(_safe_str(report_data.get("generated_at"), "N/A"))
-    duration = _safe_str(report_data.get("duration_sec"), "0")
+    norm = _normalize_report_data(report_data)
+    session_id = html.escape(norm["session_id"])
+    gen_time = html.escape(norm["gen_time"])
+    duration = html.escape(norm["duration"])
 
-    # Sample metadata
-    sample = report_data.get("sample") or {}
-    sample_name = html.escape(_safe_str(sample.get("name") or report_data.get("sample_name"), "Unknown Sample"))
-    sample_size = sample.get("size_bytes", 0)
-    sample_arch = html.escape(_safe_str(sample.get("architecture"), "Unknown"))
-    sample_mime = html.escape(_safe_str(sample.get("mime_type"), "application/octet-stream"))
-    hashes = sample.get("hashes") or {}
-    sha256 = html.escape(_safe_str(hashes.get("sha256") or sample.get("sha256"), "N/A"))
-    md5 = html.escape(_safe_str(hashes.get("md5") or sample.get("md5"), "N/A"))
-    sha1 = html.escape(_safe_str(hashes.get("sha1") or sample.get("sha1"), "N/A"))
+    sample_name = html.escape(norm["sample_name"])
+    sample_size = norm["sample_size"]
+    sample_arch = html.escape(norm["sample_arch"])
+    sample_mime = html.escape(norm["sample_mime"])
+    sha256 = html.escape(norm["sha256"])
+    md5 = html.escape(norm["md5"])
+    sha1 = html.escape(norm["sha1"])
 
-    # Verdict metadata
-    verdict_info = report_data.get("verdict") or {}
-    verdict = html.escape(_safe_str(verdict_info.get("verdict"), "UNKNOWN").upper())
-    score = int(verdict_info.get("score", 0))
-    confidence = float(verdict_info.get("confidence", 1.0)) * 100
+    verdict = html.escape(norm["verdict"])
+    score = norm["score"]
+    confidence = norm["confidence"]
 
     if verdict == "MALICIOUS" or score >= 60:
         badge_bg = "#dc2626"
@@ -65,23 +235,29 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         badge_text = "#ffffff"
         verdict_label = "BENIGN / CLEAN WORKFLOW"
 
-    # Section 1: Process Tree
-    process_tree = report_data.get("process_tree") or []
+    # Section 1: Process Tree (flattened recursively to include nested children)
     process_rows = []
-    for proc in process_tree:
-        pid = html.escape(_safe_str(proc.get("pid"), "-"))
-        ppid = html.escape(_safe_str(proc.get("ppid"), "-"))
-        name = html.escape(_safe_str(proc.get("name") or proc.get("exe"), "unknown"))
-        cmdline = html.escape(_safe_str(proc.get("cmdline") or proc.get("command_line"), "-"))
-        spawn_t = f"+{float(proc.get('spawn_time', proc.get('relative_sec', 0.0))):.2f}s"
-        severity = html.escape(_safe_str(proc.get("severity") or proc.get("threat_level"), "info").upper())
-        sev_color = "#dc2626" if severity in ("MALICIOUS", "CRITICAL") else ("#d97706" if severity == "SUSPICIOUS" else "#2563eb")
+    for proc in norm["flat_processes"]:
+        pf = _extract_proc_fields(proc)
+        pid = html.escape(pf["pid"])
+        ppid = html.escape(pf["ppid"])
+        depth = pf["depth"]
+        indent_html = "&nbsp;&nbsp;" * depth if depth > 0 else ""
+        exe_display = html.escape(pf["exe"])
+        cmdline = html.escape(pf["cmdline"])
+        spawn_t = f"+{pf['start_time_sec']:.2f}s"
+        severity = html.escape(pf["severity"])
+        sev_color = (
+            "#dc2626"
+            if severity in ("MALICIOUS", "CRITICAL", "HIGH")
+            else ("#d97706" if severity in ("SUSPICIOUS", "MEDIUM") else "#2563eb")
+        )
 
         process_rows.append(f"""
         <tr>
           <td class="mono font-bold">{pid}</td>
           <td class="mono">{ppid}</td>
-          <td class="mono"><strong>{name}</strong></td>
+          <td class="mono">{indent_html}<strong>{exe_display}</strong></td>
           <td class="mono cmd-cell">{cmdline}</td>
           <td>{spawn_t}</td>
           <td><span class="badge-mini" style="background:{sev_color};">{severity}</span></td>
@@ -90,13 +266,13 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     process_table = "".join(process_rows) or "<tr><td colspan='6' class='empty-cell'>No guest child processes spawned during analysis.</td></tr>"
 
     # Section 2: MITRE ATT&CK Matrix
-    mitre_techniques = verdict_info.get("mitreTechniques") or report_data.get("iocs", {}).get("mitre_techniques") or []
+    mitre_techniques = norm["mitre_techniques"]
     mitre_rows = []
     for m in mitre_techniques:
         tech_id = html.escape(_safe_str(m.get("id"), "T1059"))
         tech_name = html.escape(_safe_str(m.get("name"), "Generic Execution"))
         tactic = html.escape(_safe_str(m.get("tactic"), "Execution"))
-        count = _safe_str(m.get("count", 1))
+        count = html.escape(_safe_str(m.get("count", 1)))
         conf_val = f"{int(float(m.get('confidence', 0.8)) * 100)}%"
 
         mitre_rows.append(f"""
@@ -111,7 +287,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     mitre_table = "".join(mitre_rows) or "<tr><td colspan='5' class='empty-cell'>No specific MITRE ATT&amp;CK techniques identified.</td></tr>"
 
     # Section 3: Extracted Network IOCs & Dropped Files
-    network_sinks = report_data.get("network_sinks") or []
+    network_sinks = norm["network_sinks"]
     net_rows = []
     for s in network_sinks:
         proto = html.escape(_safe_str(s.get("type"), "TCP").upper())
@@ -119,7 +295,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         resp = html.escape(_safe_str(s.get("response"), "-"))
         status = html.escape(_safe_str(s.get("status"), "sinked"))
         rel_t = f"+{float(s.get('relative_sec', 0.0)):.2f}s"
-        bytes_n = _safe_str(s.get("bytes", 0))
+        bytes_n = html.escape(_safe_str(s.get("bytes", 0)))
 
         net_rows.append(f"""
         <tr>
@@ -127,18 +303,18 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
           <td><span class="badge-tag">{proto}</span></td>
           <td class="mono">{req}</td>
           <td class="mono">{resp}</td>
-          <td>{bytes_n} B</td>
+          <td style="white-space:nowrap;">{bytes_n} B</td>
           <td>{status}</td>
         </tr>
         """)
     net_table = "".join(net_rows) or "<tr><td colspan='6' class='empty-cell'>No outbound network interceptions or DNS queries observed.</td></tr>"
 
-    dropped_artifacts = report_data.get("dropped_artifacts") or report_data.get("iocs", {}).get("files") or []
+    dropped_artifacts = norm["dropped_artifacts"]
     dropped_rows = []
     for art in dropped_artifacts:
         path = html.escape(_safe_str(art.get("path") or art.get("name"), "-"))
         d_sha256 = html.escape(_safe_str(art.get("sha256"), "-"))
-        sz = _safe_str(art.get("size_bytes") or art.get("size"), 0)
+        sz = html.escape(_safe_str(art.get("size_bytes") if art.get("size_bytes") is not None else art.get("size", 0)))
         threat = html.escape(_safe_str(art.get("threat_verdict") or art.get("threat"), "info").upper())
         threat_color = "#dc2626" if threat == "MALICIOUS" else ("#d97706" if threat == "SUSPICIOUS" else "#16a34a")
 
@@ -146,19 +322,19 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         <tr>
           <td class="mono"><strong>{path}</strong></td>
           <td class="mono text-xs">{d_sha256}</td>
-          <td>{sz} B</td>
+          <td style="white-space:nowrap;">{sz} B</td>
           <td><span class="badge-mini" style="background:{threat_color};">{threat}</span></td>
         </tr>
         """)
     dropped_table = "".join(dropped_rows) or "<tr><td colspan='4' class='empty-cell'>No secondary payloads dropped on guest filesystem.</td></tr>"
 
     # Section 4: Verdict Provenance & Score Breakdown
-    score_breakdown = verdict_info.get("score_breakdown") or []
+    score_breakdown = norm["score_breakdown"]
     provenance_rows = []
     for item in score_breakdown:
         rule = html.escape(_safe_str(item.get("rule"), "Behavior Trigger"))
         tid = html.escape(_safe_str(item.get("technique_id"), "-"))
-        pts = item.get("points", 0)
+        pts = html.escape(_safe_str(item.get("points", 0)))
         cat = html.escape(_safe_str(item.get("category"), "telemetry"))
         reason = html.escape(_safe_str(item.get("reason"), "Observed indicator"))
 
@@ -171,7 +347,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
           <td class="text-sm">{reason}</td>
         </tr>
         """)
-    provenance_table = "".join(provenance_rows) or "<tr><td colspan='5' class='empty-cell'>Baseline heuristic score with zero high-confidence triggers.</td></tr>"
+    provenance_table = "".join(provenance_rows) or "<tr><td colspan='5' class='empty-cell'>Baseline clean session with zero malicious triggers.</td></tr>"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -481,7 +657,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         <tr>
           <th>Artifact Filesystem Path</th>
           <th>SHA-256 Checksum</th>
-          <th style="width:75px;">File Size</th>
+          <th style="min-width:90px; white-space:nowrap;">File Size</th>
           <th style="width:85px;">Static Verdict</th>
         </tr>
       </thead>
@@ -523,7 +699,7 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
     try:
         from reportlab.lib.pagesizes import A4
         from reportlab.lib import colors
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.platypus import KeepTogether, SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     except ImportError as err:
         raise RuntimeError("Neither Chromium nor ReportLab is available for PDF compilation") from err
@@ -566,6 +742,7 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         textColor=colors.HexColor("#0f172a"),
         spaceBefore=8,
         spaceAfter=4,
+        keepWithNext=True,
     )
     cell_style = ParagraphStyle(
         "DocCell",
@@ -582,22 +759,32 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         leading=9,
     )
 
-    session_id = _safe_str(report_data.get("session_id"), "standby")
-    sample_name = _safe_str(report_data.get("sample", {}).get("name"), "Unknown Sample")
-    verdict = _safe_str(report_data.get("verdict", {}).get("verdict"), "UNKNOWN").upper()
-    score = int(report_data.get("verdict", {}).get("score", 0))
+    norm = _normalize_report_data(report_data)
+    session_id = norm["session_id"]
+    sample_name = norm["sample_name"]
+    verdict = norm["verdict"]
+    score = norm["score"]
 
     story = []
     story.append(Paragraph("OPENWARE MALWARE ANALYSIS EXECUTIVE DOSSIER", title_style))
-    story.append(Paragraph(f"Session: {session_id} | Sample: {sample_name} | Generated via OutPost KVM Sandbox", subtitle_style))
+    story.append(
+        Paragraph(
+            f"Session: {xml_escape(session_id)} | Sample: {xml_escape(sample_name)} | Generated via OpenWare KVM Sandbox",
+            subtitle_style,
+        )
+    )
     story.append(Spacer(1, 10))
 
     # Verdict Box
-    verdict_color = colors.HexColor("#dc2626") if verdict == "MALICIOUS" or score >= 60 else colors.HexColor("#16a34a")
+    verdict_color = (
+        colors.HexColor("#dc2626")
+        if verdict == "MALICIOUS" or score >= 60
+        else (colors.HexColor("#d97706") if verdict == "SUSPICIOUS" or score >= 30 else colors.HexColor("#16a34a"))
+    )
     v_data = [
         [
-            Paragraph(f"<b>THREAT VERDICT:</b> {verdict}<br/>Score: <b>{score}/100</b>", cell_style),
-            Paragraph(f"<b>Target Sample:</b> {sample_name}<br/><b>Session ID:</b> {session_id}", cell_style),
+            Paragraph(f"<b>THREAT VERDICT:</b> {xml_escape(verdict)}<br/>Score: <b>{score}/100</b>", cell_style),
+            Paragraph(f"<b>Target Sample:</b> {xml_escape(sample_name)}<br/><b>Session ID:</b> {xml_escape(session_id)}", cell_style),
         ]
     ]
     v_table = Table(v_data, colWidths=[260, 260])
@@ -609,21 +796,36 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
     story.append(v_table)
     story.append(Spacer(1, 10))
 
+    def _p(text: str, style: Any, nbsp_prefix_len: int = 0) -> Paragraph:
+        prefix = "&#160;" * nbsp_prefix_len if nbsp_prefix_len > 0 else ""
+        return Paragraph(f"{prefix}{xml_escape(text)}", style)
+
     # Section 1: Process Hierarchy
     story.append(Paragraph("Section 1: Dynamic Process Tree &amp; Execution Hierarchy", h2_style))
-    proc_rows = [["PID", "PPID", "Executable", "Command Line", "Time", "Threat"]]
-    for proc in (report_data.get("process_tree") or [])[:15]:
-        proc_rows.append([
-            _safe_str(proc.get("pid"), "-"),
-            _safe_str(proc.get("ppid"), "-"),
-            _safe_str(proc.get("name") or proc.get("exe"), "-"),
-            _safe_str(proc.get("cmdline") or proc.get("command_line"), "-")[:45],
-            f"+{float(proc.get('spawn_time', 0.0)):.1f}s",
-            _safe_str(proc.get("severity"), "info").upper(),
+    proc_table_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("PID", "PPID", "Executable", "Command Line", "Time", "Threat")]
+    ]
+    for proc in norm["flat_processes"][:60]:
+        pf = _extract_proc_fields(proc)
+        depth = pf["depth"]
+        proc_table_rows.append([
+            _p(pf["pid"], cell_mono),
+            _p(pf["ppid"], cell_mono),
+            _p(pf["exe"], cell_style, nbsp_prefix_len=depth * 2),
+            _p(pf["cmdline"][:90], cell_mono),
+            _p(f"+{pf['start_time_sec']:.2f}s", cell_style),
+            _p(pf["severity"], cell_style),
         ])
-    if len(proc_rows) == 1:
-        proc_rows.append(["-", "-", "No child processes spawned", "-", "-", "-"])
-    p_tab = Table([[Paragraph(c, cell_mono if i in (0, 1, 3) else cell_style) for i, c in enumerate(r)] for r in proc_rows], colWidths=[35, 35, 90, 240, 50, 70])
+    if len(proc_table_rows) == 1:
+        proc_table_rows.append([
+            _p("-", cell_mono),
+            _p("-", cell_mono),
+            _p("No child processes spawned", cell_style),
+            _p("-", cell_mono),
+            _p("-", cell_style),
+            _p("-", cell_style),
+        ])
+    p_tab = Table(proc_table_rows, colWidths=[35, 35, 95, 235, 50, 70])
     p_tab.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
@@ -634,17 +836,24 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
 
     # Section 2: MITRE ATT&CK
     story.append(Paragraph("Section 2: MITRE ATT&amp;CK Matrix Mapping", h2_style))
-    mitre_rows = [["Technique ID", "Technique Name", "Tactic", "Count"]]
-    for m in (report_data.get("verdict", {}).get("mitreTechniques") or [])[:12]:
-        mitre_rows.append([
-            _safe_str(m.get("id"), "-"),
-            _safe_str(m.get("name"), "-"),
-            _safe_str(m.get("tactic"), "-"),
-            _safe_str(m.get("count", 1)),
+    mitre_table_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Technique ID", "Technique Name", "Tactic", "Count")]
+    ]
+    for m in norm["mitre_techniques"][:15]:
+        mitre_table_rows.append([
+            _p(_safe_str(m.get("id"), "-"), cell_mono),
+            _p(_safe_str(m.get("name"), "-"), cell_style),
+            _p(_safe_str(m.get("tactic"), "-"), cell_style),
+            _p(_safe_str(m.get("count", 1)), cell_style),
         ])
-    if len(mitre_rows) == 1:
-        mitre_rows.append(["-", "No techniques detected", "-", "-"])
-    m_tab = Table([[Paragraph(c, cell_mono if i == 0 else cell_style) for i, c in enumerate(r)] for r in mitre_rows], colWidths=[80, 220, 150, 70])
+    if len(mitre_table_rows) == 1:
+        mitre_table_rows.append([
+            _p("-", cell_mono),
+            _p("No techniques detected", cell_style),
+            _p("-", cell_style),
+            _p("-", cell_style),
+        ])
+    m_tab = Table(mitre_table_rows, colWidths=[80, 220, 150, 70])
     m_tab.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
@@ -653,20 +862,28 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
     story.append(m_tab)
     story.append(Spacer(1, 10))
 
-    # Section 3: Network IOCs & Dropped Artifacts
-    story.append(Paragraph("Section 3: Network Interceptions &amp; Dropped Files", h2_style))
-    net_rows = [["Time", "Type", "Request", "Response", "Bytes"]]
-    for s in (report_data.get("network_sinks") or [])[:10]:
-        net_rows.append([
-            f"+{float(s.get('relative_sec', 0.0)):.1f}s",
-            _safe_str(s.get("type"), "TCP").upper(),
-            _safe_str(s.get("request"), "-")[:50],
-            _safe_str(s.get("response"), "-")[:30],
-            f"{s.get('bytes', 0)} B",
+    # Section 3: Network IOCs
+    story.append(Paragraph("Section 3: Extracted Network IOCs &amp; Interceptions", h2_style))
+    net_table_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Time", "Type", "Request", "Response", "Bytes")]
+    ]
+    for s in norm["network_sinks"][:15]:
+        net_table_rows.append([
+            _p(f"+{float(s.get('relative_sec', 0.0)):.2f}s", cell_style),
+            _p(_safe_str(s.get("type"), "TCP").upper(), cell_style),
+            _p(_safe_str(s.get("request"), "-")[:60], cell_mono),
+            _p(_safe_str(s.get("response"), "-")[:35], cell_mono),
+            _p(f"{_safe_str(s.get('bytes', 0))} B", cell_style),
         ])
-    if len(net_rows) == 1:
-        net_rows.append(["-", "-", "No network sinks intercepted", "-", "-"])
-    n_tab = Table([[Paragraph(c, cell_mono if i in (2, 3) else cell_style) for i, c in enumerate(r)] for r in net_rows], colWidths=[45, 45, 230, 130, 70])
+    if len(net_table_rows) == 1:
+        net_table_rows.append([
+            _p("-", cell_style),
+            _p("-", cell_style),
+            _p("No network sinks intercepted", cell_mono),
+            _p("-", cell_mono),
+            _p("-", cell_style),
+        ])
+    n_tab = Table(net_table_rows, colWidths=[45, 45, 230, 130, 70])
     n_tab.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
@@ -675,25 +892,66 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
     story.append(n_tab)
     story.append(Spacer(1, 10))
 
-    # Section 4: Provenance
-    story.append(Paragraph("Section 4: Deterministic Verdict Provenance Breakdown", h2_style))
-    prov_rows = [["Detection Rule", "Technique", "Points", "Reason"]]
-    for item in (report_data.get("verdict", {}).get("score_breakdown") or [])[:10]:
-        prov_rows.append([
-            _safe_str(item.get("rule"), "-")[:35],
-            _safe_str(item.get("technique_id"), "-"),
-            f"+{item.get('points', 0)}",
-            _safe_str(item.get("reason"), "-")[:60],
+    # Section 3b: Dropped Files & Artifacts
+    story.append(Paragraph("Section 3b: Dropped Files &amp; Extracted Artifacts", h2_style))
+    drop_table_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Artifact Path", "SHA-256 Checksum", "File Size", "Static Verdict")]
+    ]
+    for art in norm["dropped_artifacts"][:15]:
+        sz = _safe_str(art.get("size_bytes") if art.get("size_bytes") is not None else art.get("size", 0))
+        threat = _safe_str(art.get("threat_verdict") or art.get("threat"), "info").upper()
+        drop_table_rows.append([
+            _p(_safe_str(art.get("path") or art.get("name"), "-"), cell_mono),
+            _p(_safe_str(art.get("sha256"), "-"), cell_mono),
+            _p(f"{sz} B", cell_style),
+            _p(threat, cell_style),
         ])
-    if len(prov_rows) == 1:
-        prov_rows.append(["-", "-", "0", "Baseline clean session"])
-    pr_tab = Table([[Paragraph(c, cell_mono if i == 1 else cell_style) for i, c in enumerate(r)] for r in prov_rows], colWidths=[150, 70, 50, 250])
+    if len(drop_table_rows) == 1:
+        drop_table_rows.append([
+            _p("No secondary payloads dropped on guest filesystem", cell_style),
+            _p("-", cell_mono),
+            _p("-", cell_style),
+            _p("-", cell_style),
+        ])
+    d_tab = Table(drop_table_rows, colWidths=[180, 195, 65, 80])
+    d_tab.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("PADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(d_tab)
+    story.append(Spacer(1, 10))
+
+    # Section 4: Provenance
+    prov_table_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Detection Rule", "Technique", "Points", "Reason")]
+    ]
+    for item in norm["score_breakdown"][:15]:
+        prov_table_rows.append([
+            _p(_safe_str(item.get("rule"), "-")[:45], cell_style),
+            _p(_safe_str(item.get("technique_id"), "-"), cell_mono),
+            _p(f"+{_safe_str(item.get('points', 0))}", cell_style),
+            _p(_safe_str(item.get("reason"), "-")[:80], cell_style),
+        ])
+    if len(prov_table_rows) == 1:
+        prov_table_rows.append([
+            _p("-", cell_style),
+            _p("-", cell_mono),
+            _p("0", cell_style),
+            _p("Baseline clean session with zero malicious triggers", cell_style),
+        ])
+    pr_tab = Table(prov_table_rows, colWidths=[150, 70, 50, 250], repeatRows=1)
     pr_tab.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
         ("PADDING", (0, 0), (-1, -1), 4),
     ]))
-    story.append(pr_tab)
+    story.append(
+        KeepTogether([
+            Paragraph("Section 4: Deterministic Verdict Provenance Breakdown", h2_style),
+            pr_tab,
+        ])
+    )
 
     doc.build(story)
     pdf_bytes = buffer.getvalue()

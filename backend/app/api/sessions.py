@@ -306,17 +306,35 @@ async def list_sessions() -> list[SessionStatus]:
 
 @router.get("/{session_id}")
 async def get_session(session_id: str) -> dict[str, Any]:
-    """Get live status and telemetry metrics for a session."""
+    """Get live status and telemetry metrics for a session (falling back to ThreatVault if archived)."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    if session:
+        return {
+            "session": session.status,
+            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "events_count": len(session.events_history),
+        }
 
-    return {
-        "session": session.status,
-        "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
-        "events_count": len(session.events_history),
-    }
+    from ..db.vault import ThreatVault
+
+    entry = ThreatVault.get_instance().get_entry(session_id, include_bundle=False)
+    if entry:
+        return {
+            "session": {
+                "session_id": entry.session_id,
+                "state": "completed",
+                "status": "completed",
+                "source": "vault",
+                "os_profile": entry.os_profile,
+            },
+            "status": "completed",
+            "source": "vault",
+            "vnc_url": "",
+            "events_count": entry.events_count,
+        }
+
+    raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
 
 @router.post("/{session_id}/extend")
@@ -826,6 +844,106 @@ async def get_session_iocs(session_id: str) -> dict[str, Any]:
     return session.get_iocs().to_dict()
 
 
+def _rebuild_report_from_vault(
+    session_id: str,
+    manager: SessionManager,
+) -> tuple[Path, dict[str, Any], str] | None:
+    """Reconstruct forensic report JSON & HTML from ThreatVault and cache into sessions_dir."""
+    import dataclasses
+
+    from ..analysis.reporter import generate_forensic_report, generate_html_report
+    from ..analysis.static_pipeline import StaticAnalysisResult
+    from ..db.vault import ThreatVault
+    from ..telemetry.models import GuestEvent, NetworkSinkEntry
+
+    vault = ThreatVault.get_instance()
+    entry = vault.get_entry(session_id, include_bundle=True)
+    if not entry:
+        return None
+
+    bundle = entry.full_bundle or {}
+    events_raw = bundle.get("events") or []
+    events = [GuestEvent.from_dict(ev) if isinstance(ev, dict) else ev for ev in events_raw]
+    sinks_raw = bundle.get("network_sinks") or []
+    sinks = [NetworkSinkEntry.from_dict(s) if isinstance(s, dict) else s for s in sinks_raw]
+
+    valid_sa_fields = {f.name for f in dataclasses.fields(StaticAnalysisResult)}
+    sa_raw = bundle.get("static_analysis")
+    if isinstance(sa_raw, dict):
+        sa_kwargs = {k: v for k, v in sa_raw.items() if k in valid_sa_fields}
+        sa_kwargs.setdefault("name", entry.sample_name or bundle.get("sample_name") or "sample.bin")
+        sa_kwargs.setdefault("size_bytes", entry.sample_size or bundle.get("sample_size") or 0)
+        sa_kwargs.setdefault(
+            "hashes",
+            {
+                "md5": entry.sample_md5 or bundle.get("sample_md5") or "",
+                "sha1": "",
+                "sha256": entry.sample_sha256 or bundle.get("sample_sha256") or "",
+            },
+        )
+        static_res = StaticAnalysisResult(**sa_kwargs)
+    else:
+        static_res = StaticAnalysisResult(
+            name=entry.sample_name or bundle.get("sample_name") or "sample.bin",
+            size_bytes=entry.sample_size or bundle.get("sample_size") or 0,
+            hashes={
+                "md5": entry.sample_md5 or bundle.get("sample_md5") or "",
+                "sha1": "",
+                "sha256": entry.sample_sha256 or bundle.get("sample_sha256") or "",
+            },
+            architecture=entry.os_profile or bundle.get("os_profile") or "Unknown",
+        )
+
+    session_dir = manager.sessions_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+
+    report_data, _ = generate_forensic_report(
+        session_id=session_id,
+        events=events,
+        network_sinks=sinks,
+        static_result=static_res,
+        duration_sec=int(bundle.get("duration_sec") or 120),
+        output_dir=None,
+        dropped_artifacts=bundle.get("dropped_artifacts") or [],
+        iocs=bundle.get("iocs") or {},
+        keyframes=bundle.get("keyframes") or [],
+    )
+
+    if entry.created_at_iso:
+        report_data["generated_at"] = entry.created_at_iso
+    report_data["os_profile"] = entry.os_profile
+
+    archived_verdict = bundle.get("verdict") if isinstance(bundle.get("verdict"), dict) else {}
+    rebuilt_verdict = report_data.get("verdict") or {}
+    archived_score = int(archived_verdict.get("score") or entry.verdict_score or 0)
+    rebuilt_score = int(rebuilt_verdict.get("score") or 0)
+    if archived_score > rebuilt_score:
+        rebuilt_verdict["verdict"] = str(
+            archived_verdict.get("verdict") or entry.verdict_severity or "UNKNOWN"
+        ).upper()
+        rebuilt_verdict["score"] = archived_score
+        rebuilt_verdict["confidence"] = float(
+            archived_verdict.get("confidence") or entry.verdict_confidence or 1.0
+        )
+        if archived_verdict.get("detectedSignatures"):
+            rebuilt_verdict["detectedSignatures"] = archived_verdict["detectedSignatures"]
+        if archived_verdict.get("mitreTechniques"):
+            rebuilt_verdict["mitreTechniques"] = archived_verdict["mitreTechniques"]
+        if archived_verdict.get("extractedConfigs"):
+            rebuilt_verdict["extractedConfigs"] = archived_verdict["extractedConfigs"]
+    if not rebuilt_verdict.get("score_breakdown") and archived_verdict.get("score_breakdown"):
+        rebuilt_verdict["score_breakdown"] = archived_verdict["score_breakdown"]
+    report_data["verdict"] = rebuilt_verdict
+
+    if not report_data.get("process_tree") and bundle.get("process_tree"):
+        report_data["process_tree"] = bundle["process_tree"]
+
+    html_content = generate_html_report(report_data)
+    (session_dir / "report.json").write_text(json.dumps(report_data, indent=2), encoding="utf-8")
+    (session_dir / "report.html").write_text(html_content, encoding="utf-8")
+    return session_dir, report_data, html_content
+
+
 @router.get("/{session_id}/iocs/export")
 async def export_session_iocs(session_id: str, format: str = "stix2") -> Response:
     """Export session IOC bundle as STIX 2.1 JSON, CSV, or TXT."""
@@ -856,12 +974,29 @@ async def export_session_iocs(session_id: str, format: str = "stix2") -> Respons
         session_dir = manager.sessions_dir / session_id
         report_file = session_dir / "report.json"
         if not report_file.exists():
-            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-        try:
-            rep = json.loads(report_file.read_text(encoding="utf-8"))
-            iocs = rep.get("iocs", {})
-        except Exception:
-            raise HTTPException(status_code=500, detail="Corrupt report file")
+            rebuilt = _rebuild_report_from_vault(session_id, manager)
+            if not rebuilt:
+                raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+            rep = rebuilt[1]
+        else:
+            try:
+                rep = json.loads(report_file.read_text(encoding="utf-8"))
+            except Exception:
+                raise HTTPException(status_code=500, detail="Corrupt report file")
+        iocs = rep.get("iocs", {})
+
+        domains = list(iocs.get("domains", []))
+        ips = list(iocs.get("ips", []))
+        hashes = list(iocs.get("hashes", []))
+        for net_entry in iocs.get("network", []):
+            if isinstance(net_entry, dict):
+                if net_entry.get("type") == "domain" and net_entry.get("value"):
+                    domains.append(str(net_entry["value"]))
+                elif net_entry.get("type") in ("ipv4", "ip") and net_entry.get("value"):
+                    ips.append(str(net_entry["value"]))
+        for f_entry in iocs.get("files", []):
+            if isinstance(f_entry, dict) and f_entry.get("sha256"):
+                hashes.append(str(f_entry["sha256"]))
 
         if fmt in ("stix2", "json"):
             content = json.dumps(iocs, indent=2)
@@ -869,22 +1004,22 @@ async def export_session_iocs(session_id: str, format: str = "stix2") -> Respons
             ext = "stix2.json"
         elif fmt == "csv":
             lines = ["ioc_type,value,confidence,description"]
-            for d in iocs.get("domains", []):
+            for d in domains:
                 lines.append(f"domain,{d},high,Observed DNS lookup")
-            for ip in iocs.get("ips", []):
+            for ip in ips:
                 lines.append(f"ipv4,{ip},high,Observed outbound connection")
-            for h in iocs.get("hashes", []):
+            for h in hashes:
                 lines.append(f"sha256,{h},high,Dropped artifact")
             content = "\n".join(lines)
             media_type = "text/csv"
             ext = "csv"
         elif fmt == "txt":
             lines = []
-            for d in iocs.get("domains", []):
+            for d in domains:
                 lines.append(f"Domain: {d}")
-            for ip in iocs.get("ips", []):
+            for ip in ips:
                 lines.append(f"IP: {ip}")
-            for h in iocs.get("hashes", []):
+            for h in hashes:
                 lines.append(f"SHA256: {h}")
             content = "\n".join(lines)
             media_type = "text/plain"
@@ -916,6 +1051,10 @@ async def get_session_report(session_id: str) -> dict[str, Any]:
         report_dict, _ = session.generate_report()
         return report_dict
 
+    rebuilt = _rebuild_report_from_vault(session_id, manager)
+    if rebuilt:
+        return rebuilt[1]
+
     raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
 
@@ -930,7 +1069,9 @@ async def download_session_report_json(session_id: str) -> FileResponse:
         if session:
             session.generate_report()
         else:
-            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+            rebuilt = _rebuild_report_from_vault(session_id, manager)
+            if not rebuilt:
+                raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     return FileResponse(
         path=str(report_file.resolve()),
@@ -951,7 +1092,10 @@ async def get_session_html_report(session_id: str, download: bool = False) -> Re
     elif session:
         _, html_content = session.generate_report()
     else:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+        rebuilt = _rebuild_report_from_vault(session_id, manager)
+        if not rebuilt:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+        html_content = rebuilt[2]
 
     headers = {}
     if download:
@@ -969,22 +1113,22 @@ async def download_session_report_pdf(session_id: str, force: bool = False) -> F
     session = manager.get_session(session_id)
     session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
 
-    if not session_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
     report_json_path = session_dir / "report.json"
     report_data = None
-    if not report_json_path.exists():
-        if session:
-            report_data, _ = session.generate_report()
-        else:
-            raise HTTPException(status_code=404, detail=f"Report data for session {session_id} not found")
-    else:
+    if report_json_path.exists():
         try:
             report_data = json.loads(report_json_path.read_text(encoding="utf-8"))
         except Exception:
-            if session:
-                report_data, _ = session.generate_report()
+            report_data = None
+
+    if report_data is None:
+        if session:
+            report_data, _ = session.generate_report()
+        else:
+            rebuilt = _rebuild_report_from_vault(session_id, manager)
+            if not rebuilt:
+                raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+            session_dir, report_data, _ = rebuilt
 
     pdf_path = generate_session_pdf(
         session_dir=session_dir,

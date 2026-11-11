@@ -94,10 +94,16 @@ export const VaultView: React.FC = () => {
             icon = '🧪';
           }
 
+          const rawTs = typeof item.created_at === 'number'
+            ? (item.created_at < 1e12 ? item.created_at * 1000 : item.created_at)
+            : Date.now();
+          const parsedDate = item.created_at_iso ? new Date(item.created_at_iso) : new Date(rawTs);
+          const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+
           return {
             session_id: item.session_id,
-            created_at: item.created_at || Date.now(),
-            created_at_iso: item.created_at_iso || new Date(item.created_at || Date.now()).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+            created_at: safeDate.getTime(),
+            created_at_iso: item.created_at_iso || safeDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
             sample_name: sName,
             sample_sha256: item.sample_sha256 || '0'.repeat(64),
             sample_md5: item.sample_md5 || '0'.repeat(32),
@@ -231,6 +237,7 @@ export const VaultView: React.FC = () => {
         if (os.includes('windows 7') && !filterEnvs['Windows 7']) return false;
         if (os.includes('windows 11') && !filterEnvs['Windows 11']) return false;
         if (os.includes('ubuntu') && !filterEnvs['Ubuntu']) return false;
+        if (os.includes('alpine') && !filterEnvs['Alpine']) return false;
 
         return true;
       })
@@ -670,7 +677,9 @@ export const VaultView: React.FC = () => {
           const isSusp = entry.verdict_severity === 'SUSPICIOUS' || (entry.verdict_score >= 30 && entry.verdict_score < 70);
           const verdictClass = isMal ? 'malicious' : isSusp ? 'suspicious' : 'clean';
           const verdictLabel = isMal ? 'Malicious activity' : isSusp ? 'Suspicious activity' : 'No threats detected';
-          const isUbuntu = entry.os_profile.toLowerCase().includes('ubuntu');
+          const osLower = entry.os_profile.toLowerCase();
+          const isUbuntu = osLower.includes('ubuntu');
+          const isAlpine = osLower.includes('alpine');
 
           return (
             <div
@@ -759,6 +768,11 @@ export const VaultView: React.FC = () => {
                     <svg viewBox="0 0 24 24" fill="#e95420" style={{ width: '20px', height: '20px' }}>
                       <circle cx="12" cy="12" r="10" fill="#e95420" />
                       <circle cx="12" cy="12" r="4" fill="#fff" />
+                    </svg>
+                  ) : isAlpine ? (
+                    <svg viewBox="0 0 24 24" fill="none" style={{ width: '20px', height: '20px' }}>
+                      <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
+                      <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
                     </svg>
                   ) : (
                     <svg viewBox="0 0 88 88" fill="#00a2e8" style={{ width: '20px', height: '20px' }}>

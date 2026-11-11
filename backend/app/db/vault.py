@@ -328,6 +328,14 @@ class ThreatVault:
             if j_p.exists():
                 json_path = str(j_p)
 
+        # Reconstruct process tree cleanly for durable bundle storage
+        from ..analysis.correlator import build_process_tree
+        from ..telemetry.models import GuestEvent, NetworkSinkEntry
+
+        norm_events = [ev if not isinstance(ev, dict) else GuestEvent.from_dict(ev) for ev in events_hist]
+        norm_sinks = [s if not isinstance(s, dict) else NetworkSinkEntry.from_dict(s) for s in sinks]
+        process_tree_nodes = build_process_tree(norm_events, network_sinks=norm_sinks)
+
         # Full rehydration bundle
         full_bundle = {
             "session_id": session.session_id,
@@ -343,7 +351,14 @@ class ThreatVault:
                 "detectedSignatures": detected_signatures,
                 "mitreTechniques": mitre_techs,
                 "extractedConfigs": ext_cfg,
+                "score_breakdown": list(getattr(verdict, "score_breakdown", []) or []),
+                "blind_spots": list(getattr(verdict, "blind_spots", []) or []),
+                "evasionScorecard": dict(getattr(verdict, "evasionScorecard", {}) or {}),
             },
+            "process_tree": [
+                node.to_dict() if hasattr(node, "to_dict") else node
+                for node in process_tree_nodes
+            ],
             "events": [ev.to_dict() if hasattr(ev, "to_dict") else ev for ev in events_hist],
             "network_sinks": [s.to_dict() if hasattr(s, "to_dict") else s for s in sinks],
             "keyframes": kfs,
@@ -355,7 +370,11 @@ class ThreatVault:
             "static_analysis": (
                 session.static_result.to_dict()
                 if getattr(session, "static_result", None) and hasattr(session.static_result, "to_dict")
-                else None
+                else (
+                    getattr(session, "static_result", None)
+                    if isinstance(getattr(session, "static_result", None), dict)
+                    else None
+                )
             ),
         }
 

@@ -147,3 +147,114 @@ async def test_session_verdict_and_process_tree_endpoints(temp_reports_env):
 
         # Cleanup
         await session.terminate()
+
+
+@pytest.mark.asyncio
+async def test_vault_fallback_when_session_dir_absent(temp_reports_env, monkeypatch):
+    """Verify session status, report, HTML, PDF, and IOC export rebuild from ThreatVault when /tmp session dir is absent."""
+    from app.analysis.static_pipeline import StaticAnalysisResult
+    from app.db.vault import ThreatVault
+
+    tmpdir, base_img, manager = temp_reports_env
+    vault = ThreatVault(db_path=tmpdir / "vault.db")
+    monkeypatch.setattr(ThreatVault, "get_instance", classmethod(lambda cls: vault))
+
+    session_id = "sess_vault_fallback_test"
+    cfg = SessionConfig(
+        session_id=session_id,
+        custom_base_image=base_img,
+        custom_sessions_dir=tmpdir / "sessions",
+        enable_network=True,
+    )
+    session = await manager.create_session(cfg)
+    await session.initialize()
+
+    session.events_history.extend([
+        GuestEvent(
+            session_id=session_id,
+            relative_sec=0.4,
+            category="process",
+            action="execve",
+            actor=ActorInfo(pid=100, ppid=1, exe="/tmp/dropper.sh", cmdline="/bin/sh /tmp/dropper.sh"),
+            severity="malicious",
+            tags=["T1059.004", "malware"],
+        ),
+        GuestEvent(
+            session_id=session_id,
+            relative_sec=1.9,
+            category="process",
+            action="execve",
+            actor=ActorInfo(pid=200, ppid=100, exe="/tmp/xmrig", cmdline="/tmp/xmrig -o evil.pool:3333 &"),
+            severity="malicious",
+            tags=["T1496"],
+        ),
+    ])
+    session.network_sinks.append(
+        NetworkSinkEntry(
+            id="sink_vf",
+            timestamp="2026-11-10T10:00:00Z",
+            relative_sec=2.1,
+            type="dns",
+            request="A evil.pool",
+            response="192.168.100.2",
+            pid=200,
+            bytes=64,
+            status="sinked",
+        )
+    )
+    session.static_result = StaticAnalysisResult(
+        name="dropper.sh",
+        size_bytes=510,
+        hashes={"md5": "abc", "sha1": "def", "sha256": "0123456789abcdef" * 4},
+        mime_type="text/x-shellscript",
+        architecture="POSIX shell script",
+        initial_risk="malicious",
+        capa_results={"capabilities": [], "attack_mapping": {}, "total_capabilities": 0, "namespaces": []},
+    )
+
+    entry = vault.archive_session(session)
+    assert len(entry.full_bundle.get("process_tree", [])) == 1
+    assert entry.full_bundle["process_tree"][0]["children"][0]["pid"] == 200
+    assert entry.full_bundle["verdict"].get("score_breakdown") is not None
+
+    # Evict from live SessionManager and wipe session_dir completely
+    await session.terminate()
+    manager._sessions.pop(session_id, None)
+    shutil.rmtree(tmpdir / "sessions" / session_id, ignore_errors=True)
+    assert not (tmpdir / "sessions" / session_id).exists()
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. GET /sessions/{id} returns completed without 404
+        r_status = await client.get(f"/api/v1/sessions/{session_id}")
+        assert r_status.status_code == 200
+        assert r_status.json()["status"] == "completed"
+        assert r_status.json()["source"] == "vault"
+
+        # 2. GET /report rebuilds report.json from vault
+        r_rep = await client.get(f"/api/v1/sessions/{session_id}/report")
+        assert r_rep.status_code == 200
+        rep = r_rep.json()
+        assert rep["session_id"] == session_id
+        assert rep["process_tree"][0]["children"][0]["pid"] == 200
+
+        # 3. GET /report.json, /report.html, /report.pdf, /iocs/export all return 200
+        shutil.rmtree(tmpdir / "sessions" / session_id, ignore_errors=True)
+        r_pdf = await client.get(f"/api/v1/sessions/{session_id}/report.pdf")
+        assert r_pdf.status_code == 200
+        assert r_pdf.content.startswith(b"%PDF-")
+
+        shutil.rmtree(tmpdir / "sessions" / session_id, ignore_errors=True)
+        r_json = await client.get(f"/api/v1/sessions/{session_id}/report.json")
+        assert r_json.status_code == 200
+
+        shutil.rmtree(tmpdir / "sessions" / session_id, ignore_errors=True)
+        r_html = await client.get(f"/api/v1/sessions/{session_id}/report.html")
+        assert r_html.status_code == 200
+        assert "dropper.sh" in r_html.text
+
+        shutil.rmtree(tmpdir / "sessions" / session_id, ignore_errors=True)
+        r_ioc = await client.get(f"/api/v1/sessions/{session_id}/iocs/export?format=csv")
+        assert r_ioc.status_code == 200
+        assert "ioc_type" in r_ioc.text
+
