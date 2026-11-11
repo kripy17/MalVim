@@ -34,6 +34,18 @@ SUSPICIOUS_DOMAINS = (
     ".serveo.net",
 )
 
+DOH_DOT_RESOLVERS = (
+    "dns.google",
+    "dns.google.com",
+    "cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "one.one.one.one",
+    "dns.quad9.net",
+    "doh.opendns.com",
+    "dns.adguard.com",
+    "dns.nextdns.io",
+)
+
 
 def decode_dns_name(data: bytes, offset: int = 12) -> tuple[str, int]:
     """Decode an RFC 1035 label-encoded domain name from raw wire format.
@@ -163,9 +175,28 @@ class DnsSinkProtocol(asyncio.DatagramProtocol):
                 self.transport.sendto(response_packet, addr)
 
             # Determine severity and MITRE tags
-            is_suspicious = any(domain.lower().endswith(s) for s in SUSPICIOUS_DOMAINS)
-            severity = "suspicious" if is_suspicious else "info"
-            tags = ["T1071.004", "c2-dynamic-dns"] if is_suspicious else ["dns-query"]
+            dom_l = domain.lower().rstrip(".")
+            is_doh_resolver = any(dom_l == r or dom_l.endswith(f".{r}") for r in DOH_DOT_RESOLVERS)
+            is_suspicious = any(dom_l.endswith(s) for s in SUSPICIOUS_DOMAINS)
+
+            if is_doh_resolver:
+                severity = "suspicious"
+                tags = ["T1071.004", "T1572", "doh-evasion"]
+                entry_type = "doh"
+                entry_status = "blocked"
+                entry_resp = f"{self.sink_ip} (DoH Resolver Blocked)"
+            elif is_suspicious:
+                severity = "suspicious"
+                tags = ["T1071.004", "c2-dynamic-dns"]
+                entry_type = "dns"
+                entry_status = "sinked"
+                entry_resp = self.sink_ip
+            else:
+                severity = "info"
+                tags = ["dns-query"]
+                entry_type = "dns"
+                entry_status = "sinked"
+                entry_resp = self.sink_ip
 
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             rel_sec = round(time.time() - self.start_time, 3)
@@ -174,11 +205,12 @@ class DnsSinkProtocol(asyncio.DatagramProtocol):
                 id=str(uuid.uuid4())[:8],
                 timestamp=now_iso,
                 relative_sec=rel_sec,
-                type="dns",
+                type=entry_type,
                 request=f"{type_name} {domain}",
-                response=self.sink_ip,
+                response=entry_resp,
                 bytes=len(data) + len(response_packet),
-                status="sinked",
+                status=entry_status,
+                sni=domain if is_doh_resolver else "",
             )
 
             guest_event = GuestEvent(

@@ -40,6 +40,18 @@ interface VncDeckProps {
   }>;
   onReturnToLive?: () => void;
   osProfile?: string;
+  isPaused?: boolean;
+  onPausedChange?: (paused: boolean) => void;
+}
+
+interface TerminalEntry {
+  id: string;
+  command: string;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  error?: string;
+  timestamp: string;
 }
 
 export const VncDeck: React.FC<VncDeckProps> = ({
@@ -57,8 +69,11 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   keyframes = [],
   onReturnToLive,
   osProfile,
+  isPaused: isPausedProp = false,
+  onPausedChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const terminalEndRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
   const retryTimeoutRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -74,6 +89,13 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isInjecting, setIsInjecting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'screen' | 'terminal'>('screen');
+  const [isPaused, setIsPaused] = useState<boolean>(isPausedProp);
+  const [isControlBusy, setIsControlBusy] = useState<boolean>(false);
+  const [checkpoints, setCheckpoints] = useState<Array<{ tag: string; created_at?: string }>>([]);
+  const [cmdInput, setCmdInput] = useState<string>('');
+  const [isExecRunning, setIsExecRunning] = useState<boolean>(false);
+  const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
 
   const { setShowDetonateModal, switchSession } = useTelemetryContext();
 
@@ -359,35 +381,219 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     }
   };
 
+  const isLiveMode =
+    connectionMode === 'live_ws' &&
+    Boolean(sessionId) &&
+    sessionId !== 'standby' &&
+    timeTravelTime === null;
+
+  useEffect(() => {
+    setIsPaused(isPausedProp);
+  }, [isPausedProp]);
+
+  useEffect(() => {
+    setIsPaused(false);
+    onPausedChange?.(false);
+    setCheckpoints([]);
+    setTerminalEntries([]);
+    setCmdInput('');
+  }, [sessionId]);
+
+  useEffect(() => {
+    terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [terminalEntries, viewMode]);
+
+  const showToast = useCallback((msg: string, ms = 2800) => {
+    setToastMessage(msg);
+    window.setTimeout(() => setToastMessage(null), ms);
+  }, []);
+
+  const postSessionControl = async (endpoint: string, body?: Record<string, unknown>) => {
+    if (!sessionId || sessionId === 'standby') {
+      throw new Error('Controls require an active live microVM session.');
+    }
+    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/${endpoint}`, {
+      method: 'POST',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.detail || `Hypervisor control failed (${res.status})`);
+    }
+    return data;
+  };
+
+  const handleTogglePause = async () => {
+    if (!isLiveMode || isControlBusy) return;
+    setIsControlBusy(true);
+    const nextPaused = !isPaused;
+    try {
+      const data = await postSessionControl(nextPaused ? 'pause' : 'resume');
+      const confirmed = Boolean(data?.is_paused ?? nextPaused);
+      setIsPaused(confirmed);
+      onPausedChange?.(confirmed);
+      showToast(confirmed ? 'VM execution paused (QMP stop)' : 'VM execution resumed (QMP cont)');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to toggle VM pause state', 3500);
+    } finally {
+      setIsControlBusy(false);
+    }
+  };
+
+  const handleSaveCheckpoint = async () => {
+    if (!isLiveMode || isControlBusy) return;
+    setIsControlBusy(true);
+    const tag = `ckpt_${checkpoints.length + 1}`;
+    try {
+      const data = await postSessionControl('checkpoint/save', { tag });
+      if (Array.isArray(data?.checkpoints)) {
+        setCheckpoints(data.checkpoints);
+      } else {
+        setCheckpoints((prev) => [...prev, { tag: data?.tag || tag }]);
+      }
+      showToast(`Saved VM checkpoint "${data?.tag || tag}"`);
+    } catch (err: any) {
+      showToast(err?.message || 'Checkpoint save failed', 3500);
+    } finally {
+      setIsControlBusy(false);
+    }
+  };
+
+  const handleRevertCheckpoint = async () => {
+    if (!isLiveMode || isControlBusy || checkpoints.length === 0) return;
+    const latestTag = checkpoints[checkpoints.length - 1]?.tag;
+    if (!latestTag) return;
+    setIsControlBusy(true);
+    try {
+      await postSessionControl('checkpoint/revert', { tag: latestTag });
+      setIsPaused(false);
+      onPausedChange?.(false);
+      connectRFB();
+      showToast(`Reverted VM to checkpoint "${latestTag}"`);
+    } catch (err: any) {
+      showToast(err?.message || 'Checkpoint revert failed', 3500);
+    } finally {
+      setIsControlBusy(false);
+    }
+  };
+
+  const handleRebootVm = async () => {
+    if (!isLiveMode || isControlBusy) return;
+    setIsControlBusy(true);
+    try {
+      await postSessionControl('restart');
+      setIsPaused(false);
+      onPausedChange?.(false);
+      connectRFB();
+      showToast('Hardware system_reset issued to live guest VM');
+    } catch (err: any) {
+      showToast(err?.message || 'VM reboot failed', 3500);
+    } finally {
+      setIsControlBusy(false);
+    }
+  };
+
+  const handleExecCommand = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const command = cmdInput.trim();
+    if (!command || !isLiveMode || isExecRunning || !sessionId) return;
+    setIsExecRunning(true);
+    setCmdInput('');
+    const id = `cmd_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+    const timestamp = new Date().toLocaleTimeString();
+    try {
+      const data = await postSessionControl('exec', { command, timeout_sec: 15 });
+      setTerminalEntries((prev) => [
+        ...prev,
+        {
+          id,
+          command,
+          exitCode: typeof data?.exit_code === 'number' ? data.exit_code : 0,
+          stdout: data?.stdout || '',
+          stderr: data?.stderr || '',
+          timestamp,
+        },
+      ]);
+    } catch (err: any) {
+      setTerminalEntries((prev) => [
+        ...prev,
+        {
+          id,
+          command,
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          error: err?.message || 'Guest shell execution failed',
+          timestamp,
+        },
+      ]);
+    } finally {
+      setIsExecRunning(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Deck Header */}
-      <div className="py-2 px-3 border-b border-slate-800 flex items-center justify-between bg-[#080C14]/90">
-        <div className="flex items-center gap-2">
-          <div className="p-1 rounded bg-indigo-500/10 text-indigo-400">
-            <Monitor className="h-4 w-4" />
+      <div className="py-1.5 px-3 border-b border-slate-800 flex items-center justify-between gap-2 bg-[#080C14]/90">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="p-1 rounded bg-indigo-500/10 text-indigo-400 shrink-0">
+            {viewMode === 'screen' ? <Monitor className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-xs tracking-tight text-primary">
-              GUEST DESKTOP VIEWPORT
-            </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              {connectionMode === 'live_ws' && timeTravelTime === null && sessionId !== 'standby'
-                ? 'Real noVNC RFB'
-                : sessionId === 'standby' || !sessionId
-                ? 'STANDBY READY'
-                : 'ARCHIVE KEYFRAME'}
-            </span>
+          <span className="font-semibold text-[11px] tracking-tight text-primary truncate">
+            GUEST DESKTOP
+          </span>
+          <div
+            role="tablist"
+            aria-label="Guest viewport mode"
+            className="flex items-center bg-[#071524] border border-[#143554] rounded p-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'screen'}
+              onClick={() => setViewMode('screen')}
+              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer ${
+                viewMode === 'screen'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              Screen (noVNC)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'terminal'}
+              onClick={() => setViewMode('terminal')}
+              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer ${
+                viewMode === 'terminal'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              Terminal (Guest Shell)
+            </button>
           </div>
+          <span className="hidden lg:inline-block text-[9.5px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
+            {isLiveMode
+              ? 'Real noVNC RFB'
+              : sessionId === 'standby' || !sessionId
+              ? 'STANDBY READY'
+              : 'VAULT ARCHIVE'}
+          </span>
         </div>
 
         {/* Viewport Meta & Status */}
-        <div className="flex items-center gap-3 text-xs font-mono">
+        <div className="flex items-center gap-2.5 text-xs font-mono shrink-0">
           <div className="flex items-center gap-1.5 text-faint">
             <span
               className={`w-2 h-2 rounded-full ${
                 timeTravelTime !== null
                   ? 'bg-purple-400 animate-pulse'
+                  : isPaused && isLiveMode
+                  ? 'bg-amber-400 animate-pulse'
                   : connectionStatus === 'connected'
                   ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50'
                   : connectionStatus === 'connecting'
@@ -395,9 +601,15 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                   : 'bg-slate-600'
               }`}
             />
-            <span className="text-[11px] text-muted">
+            <span
+              className={`text-[10.5px] ${
+                isPaused && isLiveMode ? 'text-amber-300 font-bold' : 'text-muted'
+              }`}
+            >
               {timeTravelTime !== null
                 ? 'TIMETRAVEL'
+                : isPaused && isLiveMode
+                ? 'PAUSED'
                 : connectionStatus === 'connected'
                 ? 'RFB LIVE'
                 : connectionStatus === 'connecting'
@@ -405,17 +617,115 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 : 'STANDBY'}
             </span>
           </div>
-          {connectionStatus === 'connected' && (
-            <div className="hidden sm:flex items-center gap-1 text-[11px] text-faint">
+          {connectionStatus === 'connected' && viewMode === 'screen' && (
+            <div className="hidden xl:flex items-center gap-1 text-[10.5px] text-faint">
               <span className="text-cyan-400 font-bold">{vncUrl.replace('ws://', '')}</span>
             </div>
           )}
         </div>
       </div>
 
+      {/* Interactive Guest Shell Panel (when Terminal tab active) */}
+      {viewMode === 'terminal' && (
+        <div className="relative flex-1 bg-[#050d17] text-slate-200 font-mono flex flex-col overflow-hidden">
+          {!isLiveMode ? (
+            <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-xs flex items-center gap-2 shrink-0">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Read-only mode: Guest shell execution over VirtIO is available only while a live microVM session is running.
+              </span>
+            </div>
+          ) : (
+            <div className="px-3 py-1.5 bg-[#071524] border-b border-[#143554] text-[10.5px] text-cyan-300 flex items-center justify-between shrink-0">
+              <span>VirtIO Guest Shell Connected ({osProfile || 'guest'})</span>
+              <button
+                type="button"
+                onClick={() => setTerminalEntries([])}
+                className="text-slate-400 hover:text-white cursor-pointer text-[10px]"
+              >
+                Clear output
+              </button>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs leading-relaxed">
+            {terminalEntries.length === 0 ? (
+              <div className="text-slate-500 text-[11px] py-4 text-center">
+                {isLiveMode
+                  ? 'Enter a command below to execute inside the live sandboxed guest via VirtIO.'
+                  : 'No live hypervisor channel attached in Standby / Vault Replay.'}
+              </div>
+            ) : (
+              terminalEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="bg-[#081523] border border-[#143554]/80 rounded p-2 space-y-1"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-cyan-300 font-bold">$ {entry.command}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {entry.error
+                        ? 'ERROR'
+                        : `exit ${entry.exitCode ?? 0} · ${entry.timestamp}`}
+                    </span>
+                  </div>
+                  {entry.stdout && (
+                    <pre className="text-emerald-200 whitespace-pre-wrap break-all text-[11px]">
+                      {entry.stdout}
+                    </pre>
+                  )}
+                  {entry.stderr && (
+                    <pre className="text-rose-300 whitespace-pre-wrap break-all text-[11px]">
+                      {entry.stderr}
+                    </pre>
+                  )}
+                  {entry.error && (
+                    <div className="text-rose-400 text-[11px]">{entry.error}</div>
+                  )}
+                </div>
+              ))
+            )}
+            <div ref={terminalEndRef} />
+          </div>
+
+          <form
+            onSubmit={handleExecCommand}
+            className="p-2 bg-[#071524] border-t border-[#143554] flex items-center gap-2 shrink-0"
+          >
+            <span className="text-cyan-400 font-bold text-xs">$</span>
+            <input
+              type="text"
+              value={cmdInput}
+              onChange={(e) => setCmdInput(e.target.value)}
+              disabled={!isLiveMode || isExecRunning}
+              placeholder={
+                isLiveMode
+                  ? osProfile?.toLowerCase().includes('windows')
+                    ? 'Enter PowerShell command (e.g. Get-Process)...'
+                    : 'Enter guest shell command (e.g. ps aux, id, netstat -tunap)...'
+                  : 'Read-only (unavailable without a live VM session)'
+              }
+              className="flex-1 bg-[#040c14] border border-[#143554] focus:border-cyan-500 rounded px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+            <button
+              type="submit"
+              disabled={!isLiveMode || isExecRunning || !cmdInput.trim()}
+              title={!isLiveMode ? 'Available only during live VM detonation' : 'Execute command inside guest'}
+              className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {isExecRunning ? 'Running...' : 'Run'}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Main Canvas Viewport Area */}
       <div
-        className="relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-default select-none"
+        className={
+          viewMode === 'screen'
+            ? 'relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-default select-none'
+            : 'hidden'
+        }
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -624,88 +934,133 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       </div>
 
       {/* VM In-Guest Quick-Action Bar */}
-      <div
-        className="vm-guest-toolbar flex items-center justify-between pl-3 pr-6 h-8 bg-[#071524] border-t border-[#143554] overflow-x-auto no-scrollbar"
-        style={{ paddingRight: '22px' }}
-      >
-        <div className="vm-guest-btn-group flex items-center gap-1.5 flex-nowrap shrink-0">
+      <div className="vm-guest-toolbar flex items-center justify-between px-2.5 h-8 bg-[#071524] border-t border-[#143554] overflow-x-auto no-scrollbar">
+        <div className="vm-guest-btn-group flex items-center gap-1 flex-nowrap shrink-0">
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            type="button"
+            disabled={!isLiveMode}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={handleCtrlAltDel}
-            title="Send Ctrl+Alt+Del interrupt to VM"
+            title={isLiveMode ? 'Send Ctrl+Alt+Del interrupt to VM' : 'Available only during live VM detonation'}
           >
             ⌨️ Ctrl+Alt+Del
           </button>
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            type="button"
+            disabled={!isLiveMode}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => sendKeyCombo(0xffeb, 'MetaLeft')}
-            title="Toggle Windows Start menu"
+            title={isLiveMode ? 'Toggle Windows Start menu' : 'Available only during live VM detonation'}
           >
-            🪟 Win Key
+            🪟 Win
           </button>
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            type="button"
+            disabled={!isLiveMode}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => {
               const text = prompt('Type text or URL to paste into guest:');
               if (text && rfbRef.current && connectionStatus === 'connected') {
                 for (let i = 0; i < text.length; i++) {
                   rfbRef.current.sendKey(text.charCodeAt(i), 'Key' + text[i].toUpperCase());
                 }
-                setToastMessage(`Pasted "${text.slice(0, 20)}..." to VM`);
-                setTimeout(() => setToastMessage(null), 2500);
+                showToast(`Pasted "${text.slice(0, 20)}..." to VM`);
               }
             }}
-            title="Inject clipboard text into VM"
+            title={isLiveMode ? 'Inject clipboard text into VM' : 'Available only during live VM detonation'}
           >
-            📋 Paste to VM
+            📋 Paste
           </button>
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            type="button"
+            disabled={!isLiveMode}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => {
+              if (!isLiveMode) return;
               if (onFastForward) {
                 onFastForward();
               } else if (sessionId && sessionId !== 'standby') {
                 fetch(`/api/v1/sessions/${sessionId}/fast_forward?seconds=60`, { method: 'POST' }).catch(() => {});
                 onExtendTime();
-              } else {
-                onExtendTime();
               }
-              setToastMessage('Fast-forwarded 60 seconds (anti-evasion skip sleep)');
-              setTimeout(() => setToastMessage(null), 2500);
+              showToast('Fast-forwarded 60 seconds (anti-evasion skip sleep)');
             }}
-            title="Fast-forward active sleep delays (+60s)"
+            title={isLiveMode ? 'Fast-forward active sleep delays (+60s)' : 'Available only during live VM detonation'}
           >
-            ⚡ Skip Sleep
+            ⚡ Skip
           </button>
         </div>
 
-        <div className="vm-guest-btn-group flex items-center gap-1.5 flex-nowrap shrink-0 mr-4">
+        <div className="vm-guest-btn-group flex items-center gap-1 flex-nowrap shrink-0">
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
-            onClick={() => {
-              if (onRestartTask) {
-                onRestartTask();
-              } else if (sessionId && sessionId !== 'standby') {
-                fetch(`/api/v1/sessions/${sessionId}/restart`, { method: 'POST' }).catch(() => {});
-                connectRFB();
-              } else {
-                connectRFB();
-              }
-            }}
-            title="Reboot virtual machine to clean state"
+            type="button"
+            disabled={!isLiveMode || isControlBusy}
+            className={`vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed ${
+              isPaused && isLiveMode ? 'border-amber-500/60 text-amber-300 bg-amber-500/15' : ''
+            }`}
+            onClick={handleTogglePause}
+            title={
+              !isLiveMode
+                ? 'Available only during live VM detonation'
+                : isPaused
+                ? 'Resume paused VM execution (QMP cont)'
+                : 'Pause live VM execution (QMP stop)'
+            }
+          >
+            {isPaused && isLiveMode ? '▶ Resume' : '⏸ Pause'}
+          </button>
+          <button
+            type="button"
+            disabled={!isLiveMode || isControlBusy}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            onClick={handleSaveCheckpoint}
+            title={isLiveMode ? 'Save VM checkpoint via QMP savevm' : 'Available only during live VM detonation'}
+          >
+            💾 Save
+          </button>
+          <button
+            type="button"
+            disabled={!isLiveMode || isControlBusy || checkpoints.length === 0}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            onClick={handleRevertCheckpoint}
+            title={
+              !isLiveMode
+                ? 'Available only during live VM detonation'
+                : checkpoints.length === 0
+                ? 'Save a checkpoint first before reverting'
+                : 'Revert VM to latest QMP checkpoint (loadvm)'
+            }
+          >
+            ⏪ Revert
+          </button>
+          <button
+            type="button"
+            disabled={!isLiveMode || isControlBusy}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            onClick={handleRebootVm}
+            title={isLiveMode ? 'Reboot live virtual machine (QMP system_reset)' : 'Available only during live VM detonation'}
           >
             🔄 Reboot
           </button>
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            type="button"
+            disabled={!isLiveMode && connectionStatus !== 'connected'}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={handleCaptureScreenshot}
-            title="Capture instant full-res screenshot"
+            title={
+              isLiveMode || connectionStatus === 'connected'
+                ? 'Capture instant full-res screenshot'
+                : 'Available only during active framebuffer stream'
+            }
           >
-            📸 Snapshot
+            📸 Shot
           </button>
           <button
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/50 font-bold"
+            type="button"
+            disabled={!isLiveMode}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/50 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => {
+              if (!isLiveMode) return;
               if (window.confirm('Trigger Emergency Panic Kill (<10ms)? This will immediately terminate the microVM.')) {
                 if (rfbRef.current) {
                   try {
@@ -720,13 +1075,16 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 } else if (sessionId && sessionId !== 'standby') {
                   fetch(`/api/v1/sessions/${sessionId}/panic`, { method: 'POST' }).catch(() => {});
                 }
-                setToastMessage('MicroVM terminated via SIGKILL (<10ms)');
-                setTimeout(() => setToastMessage(null), 3000);
+                showToast('MicroVM terminated via SIGKILL (<10ms)');
               }
             }}
-            title="Dispatches instantaneous SIGKILL to QEMU microVM (<10ms)"
+            title={
+              isLiveMode
+                ? 'Dispatches instantaneous SIGKILL to QEMU microVM (<10ms)'
+                : 'Available only during live VM detonation'
+            }
           >
-            ☠️ Panic Kill
+            ☠️ Kill
           </button>
         </div>
       </div>

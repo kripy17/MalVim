@@ -143,6 +143,7 @@ class HypervisorSession:
         self.asset_tag = f"Asset-{random.randint(100000, 999999)}"
         self.smbios_serial = f"CN0G{random.randint(10000000, 99999999)}"
         self._is_fast_forwarded: bool = False
+        self.checkpoints: list[dict[str, Any]] = []
 
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -173,6 +174,9 @@ class HypervisorSession:
             f"virtio-blk-pci,drive=hd0,serial={self.drive_serial}",
             "-vga",
             "std",
+            "-usb",
+            "-device",
+            "usb-tablet",
             "-vnc",
             f"127.0.0.1:{self.vnc_display},websocket={self.ws_port}",
             "-serial",
@@ -638,6 +642,153 @@ class HypervisorSession:
             "chmod": chmod,
         })
 
+    async def _send_qmp(
+        self,
+        execute: str,
+        arguments: dict[str, Any] | None = None,
+        timeout: float = 2.5,
+    ) -> dict[str, Any]:
+        """Execute a QMP command over the session's UNIX control socket."""
+        if not self.qmp_socket_path.exists():
+            raise HypervisorError(f"QMP control socket unavailable for session {self.session_id}")
+
+        async def _read_qmp_reply(reader: asyncio.StreamReader) -> dict[str, Any]:
+            while True:
+                raw = await asyncio.wait_for(reader.readline(), timeout=timeout)
+                if not raw:
+                    raise HypervisorError("QMP socket closed unexpectedly")
+                msg = json.loads(raw.decode("utf-8", errors="replace"))
+                if isinstance(msg, dict) and ("return" in msg or "error" in msg):
+                    return msg
+
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_unix_connection(str(self.qmp_socket_path.resolve())),
+                timeout=timeout,
+            )
+        except OSError as err:
+            raise HypervisorError(f"Failed connecting to QMP socket: {err}") from err
+
+        try:
+            await asyncio.wait_for(reader.readline(), timeout=timeout)  # QMP greeting
+            writer.write(b'{"execute": "qmp_capabilities"}\n')
+            await writer.drain()
+            cap_reply = await _read_qmp_reply(reader)
+            if "error" in cap_reply:
+                desc = cap_reply["error"].get("desc", str(cap_reply["error"]))
+                raise HypervisorError(f"QMP capabilities negotiation failed: {desc}")
+
+            payload: dict[str, Any] = {"execute": execute}
+            if arguments is not None:
+                payload["arguments"] = arguments
+            writer.write((json.dumps(payload) + "\n").encode("utf-8"))
+            await writer.drain()
+
+            reply = await _read_qmp_reply(reader)
+            if "error" in reply:
+                desc = reply["error"].get("desc", str(reply["error"]))
+                raise HypervisorError(f"QMP command '{execute}' failed: {desc}")
+            return reply
+        except HypervisorError:
+            raise
+        except Exception as err:
+            raise HypervisorError(f"QMP command '{execute}' error: {err}") from err
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+    async def pause(self) -> SessionStatus:
+        """Pause guest VM execution cleanly via QMP stop."""
+        await self._send_qmp("stop")
+        self.status.is_paused = True
+        logger.info("Paused VM execution for session %s via QMP", self.session_id)
+        return self.status
+
+    async def resume(self) -> SessionStatus:
+        """Resume paused guest VM execution cleanly via QMP cont."""
+        await self._send_qmp("cont")
+        self.status.is_paused = False
+        logger.info("Resumed VM execution for session %s via QMP", self.session_id)
+        return self.status
+
+    async def save_checkpoint(self, tag: str = "ckpt_1") -> list[dict[str, Any]]:
+        """Save live VM memory + disk checkpoint via QMP savevm."""
+        safe_tag = re.sub(r"[^a-zA-Z0-9_.-]", "_", (tag or "").strip()) or f"ckpt_{len(self.checkpoints) + 1}"
+        reply = await self._send_qmp(
+            "human-monitor-command",
+            {"command-line": f"savevm {safe_tag}"},
+            timeout=10.0,
+        )
+        ret_str = str(reply.get("return") or "")
+        if "error" in ret_str.lower() or "does not support" in ret_str.lower():
+            raise HypervisorError(f"QMP savevm failed: {ret_str.strip()}")
+
+        t_rel = round(max(0.0, time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time())), 2)
+        entry = {
+            "tag": safe_tag,
+            "created_at": time.time(),
+            "relative_sec": t_rel,
+            "note": ret_str.strip() or "Snapshot committed",
+        }
+        self.checkpoints = [c for c in self.checkpoints if c["tag"] != safe_tag]
+        self.checkpoints.append(entry)
+        self.status.checkpoints = list(self.checkpoints)
+        logger.info("Saved checkpoint '%s' for session %s at T+%.2fs", safe_tag, self.session_id, t_rel)
+        return list(self.checkpoints)
+
+    async def revert_checkpoint(self, tag: str = "ckpt_1") -> dict[str, Any]:
+        """Revert live VM state to a previously saved checkpoint via QMP loadvm."""
+        safe_tag = re.sub(r"[^a-zA-Z0-9_.-]", "_", (tag or "").strip())
+        if not safe_tag:
+            if self.checkpoints:
+                safe_tag = str(self.checkpoints[-1]["tag"])
+            else:
+                raise HypervisorError("No checkpoint tag provided or recorded for session")
+
+        reply = await self._send_qmp(
+            "human-monitor-command",
+            {"command-line": f"loadvm {safe_tag}"},
+            timeout=10.0,
+        )
+        ret_str = str(reply.get("return") or "")
+        if "error" in ret_str.lower() or "could not find" in ret_str.lower():
+            raise HypervisorError(f"QMP loadvm failed: {ret_str.strip()}")
+
+        self.status.is_paused = False
+        logger.info("Reverted session %s to checkpoint '%s'", self.session_id, safe_tag)
+        return {
+            "reverted_to": safe_tag,
+            "is_paused": self.status.is_paused,
+            "checkpoints": list(self.checkpoints),
+        }
+
+    async def reboot(self) -> dict[str, Any]:
+        """Reset live guest VM via QMP system_reset."""
+        await self._send_qmp("system_reset")
+        self.status.is_paused = False
+        logger.info("Issued QMP system_reset for session %s", self.session_id)
+        return {"reset": True, "session_id": self.session_id}
+
+    async def execute_guest_command(self, command: str, timeout: float = 10.0) -> dict[str, Any]:
+        """Dispatch a shell/PowerShell command via VirtIO control channel and return structured output."""
+        if not command or not command.strip():
+            raise HypervisorError("Command cannot be empty")
+        if not self.status.state.is_active or not self._virtio_reader:
+            raise HypervisorError("Live guest shell channel is unavailable")
+        try:
+            return await self._virtio_reader.execute_command(
+                "exec",
+                {"command": command, "timeout": timeout},
+                timeout=timeout + 1.0,
+            )
+        except TimeoutError as err:
+            raise HypervisorError(f"Guest command timed out after {timeout:.1f}s") from err
+        except ConnectionError as err:
+            raise HypervisorError(str(err)) from err
+
     async def capture_keyframe(self, label: str = "Execution") -> dict[str, Any] | None:
         """Capture guest desktop screenshot via QMP screendump with fallback canvas."""
         self.screenshots_dir.mkdir(parents=True, exist_ok=True)
@@ -650,24 +801,9 @@ class HypervisorSession:
         captured = False
         if self.qmp_socket_path.exists():
             try:
-                reader, writer = await asyncio.wait_for(
-                    asyncio.open_unix_connection(str(self.qmp_socket_path.resolve())),
-                    timeout=0.6,
-                )
-                try:
-                    await asyncio.wait_for(reader.readline(), timeout=0.4)
-                    writer.write(b'{"execute": "qmp_capabilities"}\n')
-                    await writer.drain()
-                    await asyncio.wait_for(reader.readline(), timeout=0.4)
-                    cmd = json.dumps({"execute": "screendump", "arguments": {"filename": str(ppm_path.resolve())}}) + "\n"
-                    writer.write(cmd.encode("utf-8"))
-                    await writer.drain()
-                    await asyncio.wait_for(reader.readline(), timeout=0.6)
-                    if ppm_path.exists() and ppm_path.stat().st_size > 0:
-                        captured = True
-                finally:
-                    writer.close()
-                    await writer.wait_closed()
+                await self._send_qmp("screendump", {"filename": str(ppm_path.resolve())}, timeout=1.0)
+                if ppm_path.exists() and ppm_path.stat().st_size > 0:
+                    captured = True
             except Exception as err:
                 logger.debug("QMP screendump error for %s: %s", self.session_id, err)
 
@@ -1020,6 +1156,9 @@ class HypervisorSession:
                     self.status.error_message = f"Hypervisor crashed or exited with code {exit_code}"
                     self.status.state = SessionState.FAILED
                     break
+
+                if self.status.is_paused:
+                    continue
 
                 self.status.time_remaining_sec -= 1
 

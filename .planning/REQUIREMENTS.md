@@ -1,7 +1,8 @@
-# Requirements: OpenWare Milestones v1.1, v1.2, v1.3, v1.4, v1.5 & v1.6
+# Requirements: OpenWare Milestones v1.1 – v1.7 (Phases 12–18)
 
-**Defined:** 2026-11-08  
-**Core Value:** 100% authentic local malware execution and forensic telemetry with 1:1 visual parity to `experiments/anyrun_recreation/anyrun_full_clone.html`, air-gapped standalone packaging, multi-OS detonation execution, genuine forensic artifact export, validated Windows 10 Sysmon/pe-sieve hypervisor integration, and server-side executive PDF dossier compilation.
+**Updated:** 2026-11-11  
+**Master Reference:** [`docs/MASTER_ROADMAP.md`](../docs/MASTER_ROADMAP.md)  
+**Core Value:** 100% authentic local malware execution and forensic telemetry with clean-room MIT compliance, air-gapped standalone packaging, multi-OS detonation execution, genuine forensic artifact export, validated Windows 10 Sysmon/pe-sieve hypervisor integration, server-side executive PDF dossier compilation, and complete Master v1.0 hypervisor control & detection closure.
 
 ## Milestone v1.1 Requirements (UI Parity - Validated)
 
@@ -74,6 +75,15 @@
 - [x] **PDF-02**: FastAPI endpoint `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, attachment header, and on-disk caching at `sessions_dir/{session_id}/report.pdf`.
 - [x] **PDF-03**: `ExportReportModal.tsx` directly downloads the compiled server PDF with `window.print()` fallback on offline failure.
 
+## Milestone v1.7 Requirements (Master v1.0 Closure — Validated)
+
+### 12. Hypervisor `usb-tablet`, QMP Lifecycle, Guest Shell & Native Detections (Phase 18)
+- [x] **CTRL-01**: QEMU `-usb -device usb-tablet` cursor synchronization, reusable QMP helper `_send_qmp()`, VM lifecycle methods (`pause`, `resume`, `save_checkpoint`, `revert_checkpoint`, `reboot`), and FastAPI routes (`/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`).
+- [x] **CTRL-02**: VirtIO guest shell execution across `guest/agent.py`, `guest/win_agent.py`, `VirtioReader`, `HypervisorSession.execute_guest_command()`, and `POST /api/v1/sessions/{id}/exec`.
+- [x] **CTRL-03**: `VncDeck` `[ Screen (noVNC) ]` / `[ Terminal (Guest Shell) ]` tabs and interactive VM toolbar controls with clean disabled states on Standby and Vault Replay.
+- [x] **DET-01**: Clean-room MIT YAML `SigmaEngine` + curated YAML rules in `backend/app/analysis/sigma_rules/` integrated into `verdict.py` `score_breakdown`.
+- [x] **DET-02**: TLS ClientHello JA3 fingerprinting in `pcap_parser.py` and DoH/DoT/QUIC + JA3 IDS/blind-spot detection across `dns_sink.py`, `ids_engine.py`, and `blind_spots.py`.
+
 ## Traceability Matrix
 
 | Requirement | Phase | Status |
@@ -89,3 +99,5 @@
 | EXP-01..EXP-03 | Phase 15 | Validated |
 | WIN-01..WIN-04 | Phase 16 | Validated |
 | PDF-01..PDF-03 | Phase 17 | Validated |
+| CTRL-01..CTRL-03 | Phase 18 | Validated |
+| DET-01, DET-02 | Phase 18 | Validated |

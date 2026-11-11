@@ -68,6 +68,7 @@ export const AnalystCockpit: React.FC = () => {
   const [showIocModal, setShowIocModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showRestartModal, setShowRestartModal] = useState(false);
+  const [isVmPaused, setIsVmPaused] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
 
@@ -93,6 +94,10 @@ export const AnalystCockpit: React.FC = () => {
       loadSession(querySessionId);
     }
   }, [searchParams, session.id, loadSession]);
+
+  useEffect(() => {
+    setIsVmPaused(false);
+  }, [session.id]);
 
   const threatTags = useMemo(() => {
     if (session.id === 'standby') {
@@ -334,13 +339,14 @@ export const AnalystCockpit: React.FC = () => {
                 }
                 extendTime();
               }}
-              onRestartTask={() => setShowRestartModal(true)}
               sessionId={session.id}
               connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
               timeTravelTime={timeTravelTime}
               keyframes={keyframes}
               onReturnToLive={() => setTimeTravelTime(null)}
               osProfile={session.osProfile}
+              isPaused={isVmPaused}
+              onPausedChange={setIsVmPaused}
             />
           </div>
 
@@ -601,8 +607,20 @@ export const AnalystCockpit: React.FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className={wsConnected ? 'text-[#2ecc71] font-bold' : session.id === 'standby' ? 'text-slate-400 font-bold' : 'text-[#00b4d8] font-bold'}>
-            {wsConnected
+          <span
+            className={
+              isVmPaused && isLiveStreaming
+                ? 'text-amber-400 font-bold'
+                : wsConnected
+                ? 'text-[#2ecc71] font-bold'
+                : session.id === 'standby'
+                ? 'text-slate-400 font-bold'
+                : 'text-[#00b4d8] font-bold'
+            }
+          >
+            {isVmPaused && isLiveStreaming
+              ? '⏸ VM EXECUTION PAUSED'
+              : wsConnected
               ? '● LIVE KVM TAP ACTIVE'
               : session.id === 'standby'
               ? '○ STANDBY ENGINE READY'

@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -227,6 +228,33 @@ class VirtioReader:
         self.events_received = 0
         self.bytes_read = 0
         self.malformed_lines_count = 0
+        self._pending_commands: dict[str, asyncio.Future[dict[str, Any]]] = {}
+
+    async def execute_command(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Dispatch a correlated RPC command over VirtIO serial and await structured output."""
+        if self._writer is None:
+            raise ConnectionError("VirtIO serial control channel is not connected")
+
+        cmd_id = str(payload.get("cmd_id") or uuid.uuid4().hex[:12])
+        rpc_payload = dict(payload)
+        rpc_payload["action"] = action
+        rpc_payload["cmd_id"] = cmd_id
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_commands[cmd_id] = fut
+        try:
+            sent = await self.send_command(rpc_payload)
+            if not sent:
+                raise ConnectionError("Failed writing command to VirtIO serial socket")
+            return await asyncio.wait_for(fut, timeout=timeout)
+        finally:
+            self._pending_commands.pop(cmd_id, None)
 
     async def send_command(self, payload: dict[str, Any]) -> bool:
         """Write newline-delimited JSON command over VirtIO serial socket."""
@@ -328,6 +356,20 @@ class VirtioReader:
                 else:
                     event = enrich_event_heuristics(event)
 
+                # Resolve correlated bidirectional RPC command future if waiting
+                if event.action == "command_output" and event.target and event.target.details:
+                    cmd_id = str(event.target.details.get("cmd_id") or "")
+                    if cmd_id and cmd_id in self._pending_commands:
+                        fut = self._pending_commands.pop(cmd_id)
+                        if not fut.done():
+                            fut.set_result({
+                                "cmd_id": cmd_id,
+                                "command": str(event.target.details.get("command") or ""),
+                                "exit_code": int(event.target.details.get("exit_code", 0)),
+                                "stdout": str(event.target.details.get("stdout") or ""),
+                                "stderr": str(event.target.details.get("stderr") or ""),
+                            })
+
                 self.events_received += 1
                 self.events_history.append(event)
                 await self.events_queue.put(event)
@@ -348,6 +390,10 @@ class VirtioReader:
     async def close(self) -> None:
         """Close connection cleanly."""
         self._running = False
+        for fut in list(self._pending_commands.values()):
+            if not fut.done():
+                fut.cancel()
+        self._pending_commands.clear()
         if self._writer:
             try:
                 self._writer.close()

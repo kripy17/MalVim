@@ -7,6 +7,7 @@ records into structured NetworkSinkEntry models.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import socket
 import struct
@@ -45,6 +46,115 @@ class PacketRecord:
     src_port: int | None = None
     dst_port: int | None = None
     payload: bytes = b""
+    ja3: str = ""
+    sni: str = ""
+
+
+def _is_grease(val: int) -> bool:
+    """Return True if a 16-bit TLS identifier matches RFC 8701 GREASE (0x?A?A)."""
+    return (val & 0x0F0F) == 0x0A0A and (val >> 8) == (val & 0xFF)
+
+
+def extract_tls_client_hello_ja3(payload: bytes) -> tuple[str, str, str]:
+    """Extract (ja3_hash, ja3_string, sni) from a raw TLS ClientHello payload.
+
+    Returns ("", "", "") cleanly when `payload` is not a complete TLS ClientHello.
+    """
+    try:
+        # TLS Record (5 bytes): 0x16 Handshake, TLS 0x03xx
+        if len(payload) < 48 or payload[0] != 0x16 or payload[1] != 0x03:
+            return "", "", ""
+
+        # Handshake header (4 bytes): 0x01 ClientHello
+        if payload[5] != 0x01:
+            return "", "", ""
+
+        client_version = struct.unpack(">H", payload[9:11])[0]
+        cursor = 11 + 32  # Skip 32-byte Random
+        if cursor >= len(payload):
+            return "", "", ""
+
+        sid_len = payload[cursor]
+        cursor += 1 + sid_len
+        if cursor + 2 > len(payload):
+            return "", "", ""
+
+        cs_len = struct.unpack(">H", payload[cursor : cursor + 2])[0]
+        cursor += 2
+        if cursor + cs_len > len(payload):
+            return "", "", ""
+
+        ciphers: list[str] = []
+        for idx in range(0, cs_len - 1, 2):
+            cs = struct.unpack(">H", payload[cursor + idx : cursor + idx + 2])[0]
+            if not _is_grease(cs):
+                ciphers.append(str(cs))
+        cursor += cs_len
+        if cursor >= len(payload):
+            return "", "", ""
+
+        comp_len = payload[cursor]
+        cursor += 1 + comp_len
+
+        extensions: list[str] = []
+        curves: list[str] = []
+        point_formats: list[str] = []
+        sni = ""
+
+        if cursor + 2 <= len(payload):
+            ext_total_len = struct.unpack(">H", payload[cursor : cursor + 2])[0]
+            cursor += 2
+            ext_end = min(len(payload), cursor + ext_total_len)
+
+            while cursor + 4 <= ext_end:
+                ext_type, ext_len = struct.unpack(">HH", payload[cursor : cursor + 4])
+                cursor += 4
+                if cursor + ext_len > ext_end:
+                    break
+                ext_data = payload[cursor : cursor + ext_len]
+                cursor += ext_len
+
+                if _is_grease(ext_type):
+                    continue
+
+                extensions.append(str(ext_type))
+
+                if ext_type == 0x0000 and len(ext_data) >= 2:
+                    sni_list_len = struct.unpack(">H", ext_data[:2])[0]
+                    p = 2
+                    limit = min(len(ext_data), 2 + sni_list_len)
+                    while p + 3 <= limit:
+                        name_type = ext_data[p]
+                        name_len = struct.unpack(">H", ext_data[p + 1 : p + 3])[0]
+                        p += 3
+                        if p + name_len <= limit and name_type == 0:
+                            sni = ext_data[p : p + name_len].decode("utf-8", errors="ignore")
+                            break
+                        p += name_len
+                elif ext_type == 0x000A and len(ext_data) >= 2:
+                    grp_len = struct.unpack(">H", ext_data[:2])[0]
+                    limit = min(len(ext_data), 2 + grp_len)
+                    for i in range(2, limit - 1, 2):
+                        grp = struct.unpack(">H", ext_data[i : i + 2])[0]
+                        if not _is_grease(grp):
+                            curves.append(str(grp))
+                elif ext_type == 0x000B and len(ext_data) >= 1:
+                    fmt_len = ext_data[0]
+                    limit = min(len(ext_data), 1 + fmt_len)
+                    for b in ext_data[1:limit]:
+                        point_formats.append(str(b))
+
+        ja3_string = ",".join([
+            str(client_version),
+            "-".join(ciphers),
+            "-".join(extensions),
+            "-".join(curves),
+            "-".join(point_formats),
+        ])
+        ja3_hash = hashlib.md5(ja3_string.encode("ascii")).hexdigest()
+        return ja3_hash, ja3_string, sni
+    except Exception:
+        return "", "", ""
 
 
 @dataclass
@@ -178,6 +288,32 @@ def parse_pcap_stream(stream: BinaryIO) -> tuple[PcapSummary, list[PacketRecord]
                             )
                     except Exception:
                         pass
+                elif dst_port == 443 or src_port == 443:
+                    network_sinks.append(
+                        NetworkSinkEntry(
+                            id=str(uuid.uuid4())[:8],
+                            timestamp=time_iso,
+                            relative_sec=rel_sec,
+                            type="quic",
+                            request=f"QUIC UDP/{dst_port} -> {dst_ip}:{dst_port}",
+                            response="Blocked QUIC UDP/443 evasion tunnel",
+                            bytes=orig_len,
+                            status="blocked",
+                        )
+                    )
+                elif dst_port == 853 or src_port == 853:
+                    network_sinks.append(
+                        NetworkSinkEntry(
+                            id=str(uuid.uuid4())[:8],
+                            timestamp=time_iso,
+                            relative_sec=rel_sec,
+                            type="dot",
+                            request=f"DoT/DoQ UDP/853 -> {dst_ip}:{dst_port}",
+                            response="Blocked encrypted DNS UDP/853 evasion",
+                            bytes=orig_len,
+                            status="blocked",
+                        )
+                    )
 
             # TCP
             elif proto_num == 6 and len(l4_bytes) >= 20:
@@ -212,18 +348,36 @@ def parse_pcap_stream(stream: BinaryIO) -> tuple[PcapSummary, list[PacketRecord]
                             )
                             break
                     else:
-                        # Detect TLS Client Hello (0x16 0x03)
-                        if (dst_port == 443 or src_port == 443) and payload.startswith(b"\x16\x03"):
+                        # Detect TLS Client Hello (0x16 0x03) on HTTPS (443) or DoT (853)
+                        if payload.startswith(b"\x16\x03") and (
+                            dst_port in (443, 853) or src_port in (443, 853)
+                        ):
+                            ja3_hash, ja3_string, sni = extract_tls_client_hello_ja3(payload)
+                            record.ja3 = ja3_hash
+                            record.sni = sni
+                            is_dot = dst_port == 853 or src_port == 853
+                            sni_suffix = f" ({sni})" if sni else ""
                             network_sinks.append(
                                 NetworkSinkEntry(
                                     id=str(uuid.uuid4())[:8],
                                     timestamp=time_iso,
                                     relative_sec=rel_sec,
-                                    type="https",
-                                    request=f"TLS handshake -> {dst_ip}:443",
-                                    response="ClientHello",
+                                    type="dot" if is_dot else "https",
+                                    request=(
+                                        f"DoT handshake -> {dst_ip}:853{sni_suffix}"
+                                        if is_dot
+                                        else f"TLS handshake -> {dst_ip}:{dst_port}{sni_suffix}"
+                                    ),
+                                    response=(
+                                        "Blocked DoT port 853"
+                                        if is_dot
+                                        else (f"ClientHello JA3={ja3_hash}" if ja3_hash else "ClientHello")
+                                    ),
                                     bytes=orig_len,
-                                    status="intercepted",
+                                    status="blocked" if is_dot else "intercepted",
+                                    sni=sni,
+                                    ja3=ja3_hash,
+                                    ja3_string=ja3_string,
                                 )
                             )
 

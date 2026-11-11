@@ -3280,37 +3280,42 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 22px 0 12px;
+      padding: 0 8px;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 10px;
       z-index: 15;
     }
 
     .vm-guest-btn-group {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
     }
 
     .vm-guest-btn {
       background: #0d2238;
       border: 1px solid #143554;
       color: #cfddec;
-      padding: 3px 8px;
+      padding: 2px 5px;
       border-radius: 3px;
-      font-size: 10.5px;
+      font-size: 9.5px;
       font-family: var(--font-mono);
       cursor: pointer;
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       transition: all 0.15s;
     }
 
-    .vm-guest-btn:hover {
+    .vm-guest-btn:hover:not(:disabled) {
       background: #143554;
       color: #00b4d8;
       border-color: #00b4d8;
+    }
+
+    .vm-guest-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
     }
 
     /* Network Stream Drawer Sub-Tabs */

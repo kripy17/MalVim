@@ -6,55 +6,41 @@ OpenWare is a local-first, air-gapped malware analysis workbench built on Linux 
 
 ## Core Value
 
-100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox).
+100% authentic local malware execution and forensic telemetry with zero external leaks, paired with high-density, professional visual analysis cockpits matching commercial sandboxes (ANY.RUN, Joe Sandbox). See [`docs/MASTER_ROADMAP.md`](../docs/MASTER_ROADMAP.md) for the complete 19-phase master architecture and engineering tracks.
 
-## Current Milestone: v1.6 Headless Server-Side PDF Dossier Generation & Export Integration (Archived ✓)
+## Current Milestone: v1.7 Master v1.0 Closure (Phase 18) — Completed ✓
 
-Deliver an air-gapped server-side PDF dossier compilation engine (`report.pdf`), FastAPI endpoint wiring (`GET /api/v1/sessions/{session_id}/report.pdf`), on-disk caching, and frontend modal export integration.
+Closed remaining Master Phases 10–11 gaps:
+- QEMU `-device usb-tablet`, QMP `stop`/`cont`/`savevm`/`loadvm`/`system_reset` lifecycle, and bidirectional VirtIO guest shell (`/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`, `/exec`).
+- `VncDeck` Screen vs. Terminal (Guest Shell) mode tabs, interactive Pause/Checkpoint/Reboot toolbar controls with clean Standby/Vault Replay disabled states and zero toolbar overflow.
+- Native clean-room MIT YAML Sigma rule engine wired into `verdict.py` `score_breakdown`, JA3 TLS ClientHello fingerprinting in `pcap_parser.py`, and DoH/DoT/QUIC evasion detection in `dns_sink.py` / `ids_engine.py` / `blind_spots.py`.
 
-## Requirements
+## Requirements Ledger
 
-### Validated
-- [x] Phases 1–10: QEMU KVM hypervisor controller, VirtIO tap, fake network sink, PCAP recorder, deterministic scoring, and OCR scrubber.
-- [x] Phase 11A–11E: Modular routing, auto-collapsing Navigation Rail, interactive modal suite (`ExportReportModal`, `MitreMatrixModal`, `IocModal`, `DownloadSampleModal`, `RestartTaskModal`, `LicenseInfoModal`, `AdvancedProcessModal`), and persistent cockpit bottom bar.
-- [x] Phase 12 (Milestone v1.1 UI Parity):
-  - [x] **UI-01**: `/welcome` Welcome Dashboard visual alignment with world map overlay, microVM readiness matrix, and quick detonation dropzone.
-  - [x] **UI-02**: `/vault` Threat Vault desktop snapshot thumbnails, hover popovers, and filtered telemetry feeds.
-  - [x] **UI-03**: `/sandbox` Analyst Cockpit right-deck layout, compact 26px process tree rows, non-overflowing circular score gauge, and interactive modal dialogs.
-  - [x] **UI-04**: `/report` Forensic Dossier executive summary, IOC export bundle, and ATT&CK matrix visualization.
-  - [x] **UI-05**: `/tools/cyberchef` CyberChef Deobfuscation Studio 4-column layout with seamless stager payload handoff.
-- [x] Phase 13 (Milestone v1.2 Standalone Packaging):
-  - [x] **PROD-01**: Air-gapped self-hosted fonts (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, `@fontsource/jetbrains-mono`) with 0 external Google Fonts CDN links.
-  - [x] **PROD-02**: FastAPI single-port SPA serving on port 8000 (`/assets` static mount + `/{full_path:path}` client-side fallback to `frontend/dist/index.html`).
-  - [x] **PROD-03**: `scripts/dev.sh --prod` standalone production launcher (builds Vite frontend bundle and starts single-port Uvicorn gateway).
-- [x] Phase 14 (Milestone v1.3 Multi-OS Engine):
-  - [x] **ENG-01**: Parameterized CLI runner `scripts/execute_live_detonation.py` with `--sample`, `--os`, `--timeout`, and `--headless` flags.
-  - [x] **ENG-02**: Dynamic preflight validation for guest base image artifacts (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`).
-  - [x] **ENG-03**: Multi-OS live detonation execution, clean COW unlinking, and SQLite `vault.db` session persistence verified for Alpine and Ubuntu.
-  - [x] **ENG-04**: Structured JSON reporting artifacts persisted in `experiments/detonation_<os>_<timestamp>.json`.
-- [x] Phase 15 (Milestone v1.4 Artifact & Report Export Wiring):
-  - [x] **EXP-01**: `ExportReportModal.tsx` real browser download dispatches for JSON Report, HTML Dossier, Wireshark PCAP, STIX 2.1 / IOCs, Executive PDF, and defanged master sample with visual toast/spinner feedback.
-  - [x] **EXP-02**: `DownloadSampleModal.tsx` real defanged malware sample download via `/api/v1/sessions/{id}/sample` upon confirmation.
-  - [x] **EXP-03**: Cockpit and Report view synchronization: active `sessionId` correctly passed to export and download modals, with direct download endpoints fallback for offline session directories.
-- [x] Phase 16 (Milestone v1.5 Windows 10 Telemetry & Memory Carving Live Validation):
-  - [x] **WIN-01**: Windows 10 QEMU/KVM hypervisor flags verified (Q35 chipset, SMP 2 cores, 4096MB RAM, `virtio-serial-pci` IPC channel, dynamic VNC/WS display allocation, Dell/AMI SMBIOS string injection).
-  - [x] **WIN-02**: Sysmon XML event normalization (Event IDs 1, 3, 8/10, 11, 13, 22) and pe-sieve memory carving unit test suite (17/17 tests passing).
-  - [x] **WIN-03**: Parameterized Windows 10 live detonation dispatch (`--os windows_10 --sample samples/eicar.com`), COW overlay creation/unlinking, and SQLite `vault.db` session archival.
-  - [x] **WIN-04**: Frontend sample upload extension auto-mapping (`.exe`, `.dll`, `.sys`, `.bat`, `.ps1`, `.vbs`, `.msi`, `.com` -> `windows_10`) and dynamic microVM readiness status badge verified.
-- [x] Phase 17 (Milestone v1.6 Headless Server-Side PDF Dossier Generation):
-  - [x] **PDF-01**: Clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` with executive verdict banner, process causality hierarchy, MITRE ATT&CK mapping, network IOCs, and verdict provenance breakdown. Headless Chromium execution with pure-python ReportLab fallback.
-  - [x] **PDF-02**: FastAPI endpoint `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, attachment header, and on-disk caching at `sessions_dir/{session_id}/report.pdf`.
-  - [x] **PDF-03**: `ExportReportModal.tsx` directly downloads the compiled server PDF with `window.print()` fallback on offline failure.
-- [x] 183 passing backend tests in `pytest backend/tests/`.
+### Validated (Phases 1–18)
+- [x] **Phases 1–10**: QEMU KVM hypervisor controller, VirtIO tap, Windows Sysmon + `pe-sieve`, fake network sink, PCAP recorder, CAPA/FLOSS/RAT decoders, honeytokens, ransomware canaries, deterministic scoring, and OCR scrubber (`b1f996c`).
+- [x] **Phase 11A–11E**: Modular routing, auto-collapsing Navigation Rail, interactive modal suite (`ExportReportModal`, `MitreMatrixModal`, `IocModal`, `DownloadSampleModal`, `RestartTaskModal`, `LicenseInfoModal`, `AdvancedProcessModal`), and persistent cockpit bottom bar.
+- [x] **Phase 12 (Milestone v1.1 UI Parity — `27755a9`)**: **UI-01**..**UI-05** across all 5 primary views (`/welcome`, `/vault`, `/sandbox`, `/report`, `/tools/cyberchef`).
+- [x] **Phase 13 (Milestone v1.2 Standalone Packaging — `76e3c25`)**: **PROD-01**..**PROD-03** air-gapped Fontsource bundling, single-port SPA serving on port 8000, and `./scripts/dev.sh --prod`.
+- [x] **Phase 14 (Milestone v1.3 Multi-OS Engine — `2dd3e55`)**: **ENG-01**..**ENG-04** parameterized CLI runner (`scripts/execute_live_detonation.py`), guest image preflight checks, and live Alpine/Ubuntu detonations.
+- [x] **Phase 15 (Milestone v1.4 Artifact Export — `c794c54`)**: **EXP-01**..**EXP-03** browser download dispatches for JSON, HTML, PCAP, STIX 2.1/CSV IOCs, and defanged `.malware` samples.
+- [x] **Phase 16 (Milestone v1.5 Windows 10 Validation — `827503c`)**: **WIN-01**..**WIN-04** Q35/Hyper-V flags, Sysmon XML & pe-sieve suite, live Windows 10 `eicar.com` detonation, and file extension auto-mapping.
+- [x] **Phase 17 (Milestone v1.6 – v1.6.2 PDF Dossier & De-Mock Closure — `51e61ea`, `6e5a242`)**: **PDF-01**..**PDF-03** server-side Chromium/ReportLab `report.pdf` compilation, cold Vault reconstruction hardening, complete modal/drawer/scrubber/tree de-mocking, layout parity, and 184/184 passing tests.
+- [x] **Phase 18 (Milestone v1.7 Master v1.0 Closure)**:
+  - [x] **CTRL-01**: QEMU `-usb -device usb-tablet`, QMP `_send_qmp()` helper, `pause`/`resume`/`save_checkpoint`/`revert_checkpoint`/`reboot`, and FastAPI control endpoints (`/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`).
+  - [x] **CTRL-02**: Bidirectional VirtIO guest shell command execution in `guest/agent.py`, `guest/win_agent.py`, `VirtioReader`, `HypervisorSession.execute_guest_command()`, and `POST /api/v1/sessions/{id}/exec`.
+  - [x] **CTRL-03**: `VncDeck` `[ Screen (noVNC) ]` / `[ Terminal (Guest Shell) ]` tabs and interactive VM toolbar controls with read-only Standby/Replay safeguards.
+  - [x] **DET-01**: Native clean-room MIT YAML `SigmaEngine` + starter rule library wired into `verdict.py` `score_breakdown`.
+  - [x] **DET-02**: Pure-Python TLS ClientHello JA3 fingerprinting in `pcap_parser.py` and DoH/DoT/QUIC + JA3 IDS rules (`SID 2024016`–`2024018`) in `dns_sink.py` / `ids_engine.py` / `blind_spots.py`.
 
-### Active
-- None (All milestones v1.1 through v1.6 validated).
+### Planned (Phases 19–27)
+- Tracked sequentially in `.planning/ROADMAP.md` mapped 1:1 to `docs/MASTER_ROADMAP.md` (Master Phases 12–19 and Cross-Cutting Tracks A–C).
 
 ### Out of Scope
 - Cloud telemetry streaming or SaaS reliance (OpenWare remains 100% air-gapped and local-first).
-- GPL licensed libraries (strictly MIT/BSD clean-room implementations).
+- GPL licensed libraries (strictly clean-room MIT/BSD implementations).
 
 ## Constraints
-- Zero regressions in existing backend FastAPI endpoints and 181 pytest tests.
-- Zero horizontal layout overflows on standard 1440x900 viewports.
-- TypeScript strict compliance (`npm run build` must compile with 0 errors).
+- Zero regressions across existing backend FastAPI endpoints and `pytest backend/tests/` suite.
+- Zero horizontal layout overflows on standard `1440×900` viewports.
+- TypeScript strict compliance (`tsc --noEmit` & `vite build` compile with 0 errors).

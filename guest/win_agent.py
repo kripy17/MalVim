@@ -889,6 +889,58 @@ class WindowsAgent:
                     "severity": "info",
                 })
 
+        elif action == "exec":
+            cmd_id = str(cmd.get("cmd_id") or "")
+            command_str = str(cmd.get("command") or "")
+            bounded_timeout = min(max(float(cmd.get("timeout", 10.0) or 10.0), 0.5), 30.0)
+            max_out = 64 * 1024
+            if command_str.strip():
+                shell_argv = (
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command_str]
+                    if sys.platform == "win32"
+                    else ["/bin/sh", "-c", command_str]
+                )
+                try:
+                    res = subprocess.run(
+                        shell_argv,
+                        capture_output=True,
+                        text=True,
+                        timeout=bounded_timeout,
+                    )
+                    exit_code = int(res.returncode)
+                    stdout = (res.stdout or "")[:max_out]
+                    stderr = (res.stderr or "")[:max_out]
+                except subprocess.TimeoutExpired as err:
+                    exit_code = 124
+                    stdout = (err.stdout.decode("utf-8", errors="replace") if isinstance(err.stdout, bytes) else (err.stdout or ""))[:max_out]
+                    stderr = f"Command timed out after {bounded_timeout:.1f}s"
+                except Exception as err:
+                    exit_code = 1
+                    stdout = ""
+                    stderr = str(err)
+
+                self.channel.emit({
+                    "type": "system:command_output",
+                    "category": "system",
+                    "action": "command_output",
+                    "actor": {
+                        "pid": os.getpid(),
+                        "exe": shell_argv[0],
+                        "cmdline": command_str,
+                    },
+                    "target": {
+                        "type": "system",
+                        "details": {
+                            "cmd_id": cmd_id,
+                            "command": command_str,
+                            "exit_code": exit_code,
+                            "stdout": stdout,
+                            "stderr": stderr,
+                        },
+                    },
+                    "severity": "info",
+                })
+
         elif action == "terminate":
             logger.info("Executing final memory scan and persistence audit before shutdown...")
             for ev in run_memory_scan(tools_dir=self.tools_dir, dump_dir=self.dumps_dir):

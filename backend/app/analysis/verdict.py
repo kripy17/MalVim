@@ -314,6 +314,26 @@ def calculate_verdict(
                     technique_counts[a_tech] = technique_counts.get(a_tech, 0) + 1
                     dynamic_techniques.add(a_tech)
 
+    # 3b. Evaluate clean-room Sigma YAML behavioral & network rules
+    try:
+        from .sigma_engine import get_sigma_engine
+
+        for m in get_sigma_engine().evaluate(events=events, network_sinks=network_sinks):
+            detected_signatures.add(f"Sigma: {m.title}")
+            score += m.points
+            score_candidates.append({
+                "rule": f"Sigma: {m.title}",
+                "technique_id": m.technique_id or "T1059",
+                "points": m.points,
+                "reason": m.description or f"Sigma {m.level} rule '{m.rule_id}' matched",
+                "category": "sigma",
+            })
+            if m.technique_id:
+                technique_counts[m.technique_id] = technique_counts.get(m.technique_id, 0) + 1
+                dynamic_techniques.add(m.technique_id)
+    except Exception:
+        pass
+
     # 4. Apply technique weights
     for tech_id in technique_counts:
         # Base technique or subtechnique lookup

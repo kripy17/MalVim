@@ -1,0 +1,19 @@
+title: Cryptominer Stratum Pool or XMRig Execution
+id: malvim-sigma-0005
+status: experimental
+level: high
+description: Detects cryptomining pool connection arguments or XMRig worker invocations.
+tags:
+  - attack.impact
+  - attack.t1496
+logsource:
+  category: process_creation
+detection:
+  selection_miner:
+    CommandLine|contains:
+      - stratum+tcp://
+      - stratum+ssl://
+      - xmrig
+      - --donate-level
+      - pool.supportxmr.com
+  condition: selection_miner

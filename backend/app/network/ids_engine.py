@@ -447,6 +447,90 @@ class NetworkIdsEngine:
             )
         )
 
+        # 16. Encrypted DNS Bypass (DoH / DoT) Tunnel Probe
+        def match_doh_dot_evasion(flow: NetworkSinkEntry) -> tuple[bool, str]:
+            ftype = flow.type.lower()
+            req = flow.request or ""
+            sni = getattr(flow, "sni", "") or ""
+            path = getattr(flow, "path", "") or ""
+            hay = f"{req} {sni} {path}".lower()
+            if ftype in ("doh", "dot"):
+                return True, f"{ftype.upper()} channel: {sni or req}"
+            if ":853" in req or "/dns-query" in hay:
+                return True, req or path
+            for resolver in (
+                "dns.google",
+                "cloudflare-dns.com",
+                "mozilla.cloudflare-dns.com",
+                "dns.quad9.net",
+                "doh.opendns.com",
+                "dns.adguard.com",
+            ):
+                if resolver in hay:
+                    return True, f"DoH resolver {resolver}"
+            return False, ""
+
+        self.rules.append(
+            IdsRule(
+                sid=2024016,
+                name="ET POLICY Encrypted DNS Bypass (DoH / DoT) Evasion Probe",
+                severity="high",
+                category="evasion",
+                protocols=("dns", "doh", "dot", "http", "https"),
+                pattern_desc="DNS-over-HTTPS / DNS-over-TLS resolver or port 853 bypass attempt",
+                matcher=match_doh_dot_evasion,
+                mitre_technique="T1572",
+            )
+        )
+
+        # 17. QUIC UDP/443 Tunnel Evasion Probe
+        def match_quic_evasion(flow: NetworkSinkEntry) -> tuple[bool, str]:
+            if flow.type.lower() == "quic":
+                return True, flow.request
+            if "quic" in (flow.request or "").lower() or "udp/443" in (flow.request or "").lower():
+                return True, flow.request
+            return False, ""
+
+        self.rules.append(
+            IdsRule(
+                sid=2024017,
+                name="ET POLICY QUIC UDP/443 Encrypted Evasion Tunnel",
+                severity="medium",
+                category="evasion",
+                protocols=("quic", "raw_tcp", "https"),
+                pattern_desc="QUIC UDP/443 traffic attempting to bypass TCP TLS proxy interception",
+                matcher=match_quic_evasion,
+                mitre_technique="T1572",
+            )
+        )
+
+        # 18. Known Malicious / C2 TLS JA3 Fingerprint
+        known_malicious_ja3 = {
+            "e7d705a3286e19ea42f587b344ee6865": "Tor / Onion TLS Client",
+            "6734f37431670b3ab4292b8f60f29984": "Trickbot TLS Beacon",
+            "72a589da586844d7f0818ce684948eea": "Cobalt Strike / Meterpreter TLS",
+            "a0e9f5d64349fb13191bc781f81f42e1": "Go Malware HTTP/TLS Implant",
+        }
+
+        def match_malicious_ja3(flow: NetworkSinkEntry) -> tuple[bool, str]:
+            ja3 = (getattr(flow, "ja3", "") or "").lower().strip()
+            if ja3 and ja3 in known_malicious_ja3:
+                return True, f"JA3={ja3} ({known_malicious_ja3[ja3]})"
+            return False, ""
+
+        self.rules.append(
+            IdsRule(
+                sid=2024018,
+                name="ET MALWARE Known C2 / Implant JA3 TLS Fingerprint",
+                severity="high",
+                category="malware_c2",
+                protocols=("https", "dot"),
+                pattern_desc="TLS ClientHello JA3 MD5 matched known C2 framework/implant profile",
+                matcher=match_malicious_ja3,
+                mitre_technique="T1071.001",
+            )
+        )
+
     def inspect_flow(self, flow: NetworkSinkEntry) -> list[IdsAlert]:
         """Evaluate a single network transaction against all IDS rules (<0.1ms)."""
         alerts: list[IdsAlert] = []

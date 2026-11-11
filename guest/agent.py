@@ -867,6 +867,54 @@ class InGuestAgent:
             logger.error("Failed to inject file to %s: %s", target_path, err)
             return False
 
+    def execute_command(self, cmd_id: str, command: str, timeout: float = 10.0) -> None:
+        """Execute an interactive analyst command via /bin/sh and emit bounded output."""
+        bounded_timeout = min(max(float(timeout or 10.0), 0.5), 30.0)
+        max_out = 64 * 1024
+        try:
+            proc = subprocess.run(
+                ["/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=bounded_timeout,
+            )
+            exit_code = int(proc.returncode)
+            stdout = (proc.stdout or "")[:max_out]
+            stderr = (proc.stderr or "")[:max_out]
+        except subprocess.TimeoutExpired as err:
+            exit_code = 124
+            stdout = (err.stdout.decode("utf-8", errors="replace") if isinstance(err.stdout, bytes) else (err.stdout or ""))[:max_out]
+            stderr = f"Command timed out after {bounded_timeout:.1f}s"
+        except Exception as err:
+            exit_code = 1
+            stdout = ""
+            stderr = str(err)
+
+        self.channel.emit({
+            "type": "system:command_output",
+            "category": "system",
+            "action": "command_output",
+            "timestamp_ns": time.time_ns(),
+            "actor": {
+                "pid": os.getpid(),
+                "comm": "agent",
+                "exe": "/bin/sh",
+                "cmdline": command,
+            },
+            "target": {
+                "type": "system",
+                "details": {
+                    "cmd_id": cmd_id,
+                    "command": command,
+                    "exit_code": exit_code,
+                    "stdout": stdout,
+                    "stderr": stderr,
+                },
+            },
+            "severity": "info",
+            "source": "virtio_serial",
+        })
+
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:
         """Poll /proc for active processes and handle host commands."""
         known_pids: dict[int, dict[str, Any]] = {}
@@ -906,6 +954,12 @@ class InGuestAgent:
                             b64 = cmd_data.get("content_b64") or cmd_data.get("content", "")
                             chmod_val = cmd_data.get("chmod", "0755")
                             self.inject_file(target_path, b64, chmod_val)
+                        elif action == "exec":
+                            cmd_id = str(cmd_data.get("cmd_id") or "")
+                            command_str = str(cmd_data.get("command") or "")
+                            timeout_val = float(cmd_data.get("timeout", 10.0))
+                            if command_str.strip():
+                                self.execute_command(cmd_id, command_str, timeout=timeout_val)
                     except Exception as e:
                         logger.warning("Failed to parse host command: %s", e)
 

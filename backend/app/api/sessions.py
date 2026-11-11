@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Body, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -368,6 +368,127 @@ async def panic_session(session_id: str) -> dict[str, Any]:
         return {"status": "panicked", "session": status_info}
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
+class CheckpointRequest(BaseModel):
+    tag: str = Field(default="ckpt_1", max_length=64)
+
+
+class GuestExecRequest(BaseModel):
+    command: str = Field(..., min_length=1, max_length=4096)
+    timeout_sec: float = Field(default=10.0, ge=0.5, le=30.0)
+
+
+def _require_live_session(session_id: str) -> Any:
+    """Resolve an active in-memory HypervisorSession or raise 404/409."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    if not session.status.state.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Session {session_id} is not actively running (state={session.status.state.value})",
+        )
+    return session
+
+
+@router.post("/{session_id}/pause")
+async def pause_session_endpoint(session_id: str) -> dict[str, Any]:
+    """Pause live guest VM execution via QMP stop."""
+    session = _require_live_session(session_id)
+    try:
+        st = await session.pause()
+        return {"status": "paused", "session_id": session_id, "is_paused": st.is_paused}
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/resume")
+async def resume_session_endpoint(session_id: str) -> dict[str, Any]:
+    """Resume paused guest VM execution via QMP cont."""
+    session = _require_live_session(session_id)
+    try:
+        st = await session.resume()
+        return {"status": "running", "session_id": session_id, "is_paused": st.is_paused}
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/checkpoint/save")
+async def save_checkpoint_endpoint(
+    session_id: str,
+    body: CheckpointRequest | None = Body(default=None),
+) -> dict[str, Any]:
+    """Save live VM memory/disk checkpoint via QMP savevm."""
+    session = _require_live_session(session_id)
+    tag = body.tag if body else f"ckpt_{len(session.checkpoints) + 1}"
+    try:
+        checkpoints = await session.save_checkpoint(tag=tag)
+        return {
+            "status": "saved",
+            "session_id": session_id,
+            "tag": checkpoints[-1]["tag"] if checkpoints else tag,
+            "checkpoints": checkpoints,
+        }
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/checkpoint/revert")
+async def revert_checkpoint_endpoint(
+    session_id: str,
+    body: CheckpointRequest | None = Body(default=None),
+) -> dict[str, Any]:
+    """Revert live VM state to a saved QMP checkpoint via loadvm."""
+    session = _require_live_session(session_id)
+    tag = body.tag if body else (session.checkpoints[-1]["tag"] if session.checkpoints else "ckpt_1")
+    try:
+        result = await session.revert_checkpoint(tag=tag)
+        return {"status": "reverted", "session_id": session_id, **result}
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/restart")
+async def restart_session_endpoint(session_id: str) -> dict[str, Any]:
+    """Issue hardware QMP system_reset to reboot the live guest VM."""
+    session = _require_live_session(session_id)
+    try:
+        result = await session.reboot()
+        return {"status": "restarted", **result}
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/exec")
+async def exec_guest_command_endpoint(
+    session_id: str,
+    body: GuestExecRequest,
+) -> dict[str, Any]:
+    """Execute a shell/PowerShell command inside the live guest over VirtIO."""
+    session = _require_live_session(session_id)
+    try:
+        result = await session.execute_guest_command(
+            body.command,
+            timeout=body.timeout_sec,
+        )
+        return {
+            "session_id": session_id,
+            "command": result.get("command", body.command),
+            "exit_code": result.get("exit_code", 0),
+            "stdout": result.get("stdout", ""),
+            "stderr": result.get("stderr", ""),
+        }
+    except HypervisorError as err:
+        msg = str(err).lower()
+        code = 504 if "timed out" in msg else (503 if "unavailable" in msg or "not connected" in msg else 409)
+        raise HTTPException(status_code=code, detail=str(err)) from err
 
 
 @router.delete("/{session_id}")

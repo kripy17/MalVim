@@ -54,6 +54,8 @@ class NetworkSinkEntry:
     ids_alerts: list[dict[str, Any]] = field(default_factory=list)
     tls_decrypted: bool = False
     sni: str = ""
+    ja3: str = ""
+    ja3_string: str = ""
     request_body: str | None = None
     response_body: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
@@ -78,6 +80,8 @@ class NetworkSinkEntry:
             ids_alerts=list(data.get("ids_alerts", [])),
             tls_decrypted=bool(data.get("tls_decrypted", False)),
             sni=str(data.get("sni", "")),
+            ja3=str(data.get("ja3", "")),
+            ja3_string=str(data.get("ja3_string", "")),
             request_body=data.get("request_body"),
             response_body=data.get("response_body"),
             headers=dict(data.get("headers", {})),

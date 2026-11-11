@@ -78,7 +78,35 @@ class BlindSpotDetector:
                     "remediation": "Detonate in controlled internet bridge if secondary stages are required",
                 })
 
-        # 4. Short Execution Window (<5.0s)
+        # 4. Encrypted DNS (DoH/DoT) or QUIC Evasion Detected
+        doh_quic_flows = []
+        if network_sinks:
+            for s in network_sinks:
+                stype = (getattr(s, "type", "") or "").lower()
+                req = (getattr(s, "request", "") or "").lower()
+                sni = (getattr(s, "sni", "") or "").lower()
+                if (
+                    stype in ("doh", "dot", "quic")
+                    or ":853" in req
+                    or "/dns-query" in req
+                    or any(r in f"{req} {sni}" for r in ("dns.google", "cloudflare-dns.com", "dns.quad9.net"))
+                ):
+                    doh_quic_flows.append(s)
+
+        if doh_quic_flows or any("doh-evasion" in e.tags or "T1572" in e.tags for e in events):
+            blind_spots.append({
+                "type": "doh_quic_evasion",
+                "title": "Encrypted DNS / QUIC Evasion Attempted",
+                "description": (
+                    "Guest attempted encrypted DoH/DoT/QUIC transport to bypass plain DNS/TLS proxy interception. "
+                    "Traffic was flagged/blocked by sandbox anti-evasion controls."
+                ),
+                "impact": "Medium",
+                "mitre_id": "T1572",
+                "remediation": "Inspect destination SNI/JA3 metadata and TLS/QUIC egress block logs",
+            })
+
+        # 5. Short Execution Window (<5.0s)
         max_relative_sec = 0.0
         if events:
             max_relative_sec = max((e.relative_sec for e in events if getattr(e, "relative_sec", None) is not None), default=0.0)

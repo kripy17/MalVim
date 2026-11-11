@@ -1,9 +1,9 @@
 # Project State
 
-**Current Milestone**: v1.6 Headless Server-Side PDF Dossier Generation & Export Integration  
-**Current Phase**: Phase 17 (Headless Server-Side PDF Dossier Generation & Export Integration)  
-**Status**: Milestone v1.6 Executed & Verified ✓  
-**Last Updated**: 2026-11-09  
+**Current Milestone**: v1.7 Master v1.0 Closure (Phase 18)  
+**Current Phase**: Phase 18 (QMP Pause/Checkpoint/Restart, `usb-tablet`, Guest Shell, Sigma Engine, DoH/QUIC Block & JA3 Fingerprinting)  
+**Status**: Completed ✓ (Ready for Phase 19: Phishing, Email & Complex File Harnesses)  
+**Last Updated**: 2026-11-11  
 
 ## Summary
 - **Milestone v1.1 (Clean-Room ANY.RUN Parity)**: Archived with 100% requirements verified, 181/181 backend tests passing, and 24/24 UI audit score.
@@ -26,3 +26,11 @@
     - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 3.38s).
     - `pytest backend/tests/` -> 183/183 tests passed (100% pass across all 37 test modules in 13.42s).
     - `curl -sI http://127.0.0.1:8000/api/v1/sessions/{id}/report.pdf` -> HTTP 200 OK (`application/pdf`, 124KB `%PDF-1.4%`).
+- **Milestone v1.7 (Master v1.0 Closure — Phase 18)**:
+  - **Roadmap Sync**: Synchronized `docs/MASTER_ROADMAP.md` and reconciled Phases 1–27 across `.planning/{ROADMAP,PROJECT,REQUIREMENTS,STATE}.md`.
+  - **Hypervisor Control & VirtIO Guest Shell (`CTRL-01..03`)**: Added `-usb -device usb-tablet`, `_send_qmp()`, `/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`, bidirectional `/exec` across `VirtioReader` + `guest/agent.py` + `guest/win_agent.py`, and `VncDeck` Screen/Terminal tabs + toolbar controls synced with `AnalystCockpit.tsx`.
+  - **Detection Engine Expansions (`DET-01..02`)**: Implemented clean-room MIT YAML `SigmaEngine` + 6 starter rules integrated into `verdict.py` `score_breakdown`, GREASE-filtered TLS ClientHello JA3 extraction in `pcap_parser.py`, and DoH/DoT/QUIC + JA3 IDS/blind-spot rules across `dns_sink.py`, `ids_engine.py`, and `blind_spots.py`.
+  - **Verification Gate**:
+    - `frontend`: `(cd frontend && ./node_modules/.bin/tsc -b) && npm --prefix frontend run build` -> 0 errors (7.05s).
+    - `backend`: `PYTHONPATH=backend .venv/bin/pytest backend/tests/ -v` -> 190/190 tests passed (41.11s).
+    - Playwright (`1440×900`) & Cold Vault (`/report.json`, `/report.pdf` for `sess_det_1a1c07ff458` and `sess_det_1a1c0a6cdbc`) -> 200 OK, zero overflow (`scrollWidth=756 == clientWidth`), zero console/HTTP/WS errors.

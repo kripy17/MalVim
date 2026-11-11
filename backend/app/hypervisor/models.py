@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 
 class SessionState(str, Enum):
@@ -89,3 +90,5 @@ class SessionStatus:
     error_message: str | None = None
     os_profile: OSProfile = OSProfile.LINUX_ALPINE
     blind_spots: list[dict[str, str]] = field(default_factory=list)
+    is_paused: bool = False
+    checkpoints: list[dict[str, Any]] = field(default_factory=list)

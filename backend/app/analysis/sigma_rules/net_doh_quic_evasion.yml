@@ -1,0 +1,27 @@
+title: DNS-over-HTTPS, DNS-over-TLS, or QUIC Sandbox Evasion
+id: malvim-sigma-0006
+status: experimental
+level: medium
+description: Detects encrypted resolver probes (DoH/DoT) or UDP/443 QUIC tunnels attempting to bypass plain-DNS sinkholing.
+tags:
+  - attack.command_and_control
+  - attack.t1071.004
+  - attack.t1572
+logsource:
+  category: network_connection
+detection:
+  selection_proto:
+    Protocol:
+      - doh
+      - dot
+      - quic
+  selection_doh_host:
+    QueryName|contains:
+      - dns.google
+      - cloudflare-dns.com
+      - dns.quad9.net
+      - mozilla.cloudflare-dns.com
+      - /dns-query
+  selection_dot_port:
+    DestinationPort: "853"
+  condition: selection_proto or selection_doh_host or selection_dot_port
