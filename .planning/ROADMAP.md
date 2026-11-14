@@ -44,10 +44,13 @@
 - Analyst field notes and annotations CRUD track with Section 5 ReportLab PDF and HTML dossier integration.
 - Frontend Cockpit `[ SQL Hunt ]` tab (hotkey `8`), schema drawer, sortable results table, ExportReportModal exports and SOAR panel, and Threat Vault case bundle upload.
 
-### Phase 22 (Milestone v1.11 — Master Phase 15: Threat Intel Pivots, Similarity & OpenWare MCP) — Planned
-- Official OpenWare MCP server (`openware_search_vault`, `openware_get_session_telemetry`, `openware_get_process_tree`).
-- Malpedia catalog/alias normalization, 1-click VirusTotal/MalwareBazaar/ThreatFox/OTX/Shodan/AbuseIPDB/URLhaus pivots.
-- Imphash, `SSDEEP`, `TLSH`, and ordered ATT&CK sequence similarity hashes + <1s Vault cross-pivot search across 500+ runs and global PID click-to-filter.
+### Phase 22 (Milestone v1.11 — Master Phase 15: Threat Intel Pivots, Similarity & OpenWare MCP) — Completed
+- Official OpenWare MCP server (`openware_search_vault`, `openware_get_session_telemetry`, `openware_get_process_tree`, `openware_query_sql`, `openware_get_report`) over stdio JSON-RPC 2.0 with stderr-only logging.
+- Malpedia catalog of 35 prominent enterprise & commodity malware families with deterministic alias/signature normalization and verdict enrichment.
+- Fuzzy and behavioral similarity engine calculating PE `imphash`, `ssdeep`, `TLSH`, and chronological MITRE ATT&CK sequence hashes with composite 0.0–100.0 pairwise similarity scoring.
+- High-velocity indexed SQLite Threat Vault cross-pivot search (`vault_iocs`, `vault_similarity`) achieving sub-second execution (<10ms across 500+ records) and session indicator cross-linkages.
+- 1-Click External Threat Intelligence Pivots (`threatIntelPivots.ts`, `IntelPivotDropdown.tsx`) across VirusTotal, MalwareBazaar, ThreatFox, AlienVault OTX, Shodan, AbuseIPDB, Censys, IPinfo, URLhaus, Cisco Talos, and WHOIS.
+- Global process-scoped click-to-filter banner (`🔍 FILTER ACTIVE: Process PID ${selectedPid}`) filtering Actions / Network Sinks view, highlighting process tree, and adding DuckDB PID filter helper in SQL Hunt.
 
 ### Phase 23 (Milestone v2.0 — Master Phase 16: Mid-Run Forking & Differential Detonation) — Planned
 - Snapshot-based mid-run branching (`T` -> $N$ parallel child forks), differential detonation comparison matrix (Admin vs Standard, US vs CIS locale), retroactive Vault Sigma/YARA hunting, and experimental QEMU `-icount rr`.

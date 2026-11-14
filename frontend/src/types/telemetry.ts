@@ -213,6 +213,16 @@ export interface VerdictSummary {
   evasionScorecard?: EvasionScorecard;
   score_breakdown?: ScoreBreakdownItem[];
   blind_spots?: BlindSpotItem[];
+  malpedia?: {
+    canonical_name: string;
+    family_id: string;
+    category: string;
+    aliases?: string[];
+    common_actors?: string[];
+    description?: string;
+    mitre_techniques?: string[];
+    references?: string[];
+  };
 }
 
 export interface NetworkIoc {

@@ -118,6 +118,7 @@ class VerdictSummary:
     evasionScorecard: dict[str, Any] | None = None
     score_breakdown: list[dict[str, Any]] = field(default_factory=list)
     blind_spots: list[dict[str, str]] = field(default_factory=list)
+    malpedia: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -690,6 +691,16 @@ def calculate_verdict(
 
     mitre_list.sort(key=lambda x: x["count"], reverse=True)
 
+    from .malpedia import enrich_verdict_with_malpedia
+    enriched_tmp = enrich_verdict_with_malpedia(
+        {
+            "extractedConfigs": extracted_configs,
+            "detectedSignatures": list(detected_signatures),
+        },
+        static_sa=static_result.to_dict() if static_result else None,
+    )
+    malpedia_entry = enriched_tmp.get("malpedia")
+
     return VerdictSummary(
         verdict=verdict,
         confidence=confidence,
@@ -701,4 +712,5 @@ def calculate_verdict(
         evasionScorecard=evasion_scorecard,
         score_breakdown=score_breakdown,
         blind_spots=blind_spots,
+        malpedia=malpedia_entry,
     )

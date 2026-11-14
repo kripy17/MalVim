@@ -1,8 +1,8 @@
 # Project State
 
-**Current Milestone**: v1.10 DuckDB Columnar Telemetry, OCSF/ECS & Signed Case Bundles (Phase 21 / Master Phase 14)  
-**Current Phase**: Phase 21 (In-Process DuckDB Columnar Sandbox, OCSF v1.1.0 & ECS v8.x Normalizers, Signed .openware Bundles, STIX 2.1/MISP/OpenIOC Exporters, SIEM/SOAR Dispatcher, Analyst Notes Track, Cockpit [ SQL Hunt ] Deck)  
-**Status**: Completed ✓ (Ready for Phase 22: Threat Intel Pivots, Similarity & OpenWare MCP)  
+**Current Milestone**: v2.0 Mid-Run Forking & Differential Detonation (Phase 23 / Master Phase 16)  
+**Current Phase**: Phase 23 (Snapshot-based mid-run branching, differential detonation comparison matrix, retroactive Vault Sigma/YARA hunting, experimental QEMU `-icount rr`)  
+**Status**: Ready for Execution (Phase 22 Completed ✓)  
 **Last Updated**: 2026-11-14  
 
 ## Summary

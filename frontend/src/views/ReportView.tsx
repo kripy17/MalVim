@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { ExportReportModal, DownloadSampleModal } from '../components/modals';
+import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
 
 export const ReportView: React.FC = () => {
   const navigate = useNavigate();
@@ -311,6 +312,32 @@ export const ReportView: React.FC = () => {
                 ))}
               </div>
             )}
+            {verdict.malpedia && (
+              <div className="mt-2.5 p-2 rounded bg-indigo-950/60 border border-indigo-500/50 flex items-center justify-between text-xs font-mono">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm">🛡️</span>
+                  <div>
+                    <span className="text-indigo-300 font-bold">Malpedia Canonical:</span>{' '}
+                    <strong className="text-white">{verdict.malpedia.canonical_name}</strong>{' '}
+                    <span className="text-indigo-400 text-[11px]">({verdict.malpedia.family_id})</span>
+                    <span className="ml-2 px-1.5 py-0.2 rounded bg-indigo-900 text-indigo-200 border border-indigo-700 uppercase text-[9px]">
+                      {verdict.malpedia.category}
+                    </span>
+                  </div>
+                </div>
+                {verdict.malpedia.references && verdict.malpedia.references.length > 0 && (
+                  <a
+                    href={verdict.malpedia.references[0]}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-cyan-400 hover:text-cyan-300 text-[11px] underline flex items-center gap-0.5"
+                  >
+                    <span>CAAD Link</span>
+                    <span>↗</span>
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="exec-env-col">
@@ -340,7 +367,10 @@ export const ReportView: React.FC = () => {
         {/* Cryptographic Hash Grid */}
         <div className="report-hash-grid">
           <div className="hash-grid-cell">
-            <span className="hash-key">SHA-256</span>
+            <div className="flex items-center justify-between">
+              <span className="hash-key">SHA-256</span>
+              {sha256 !== 'N/A' && <IntelPivotDropdown value={sha256} type="hash" compact />}
+            </div>
             <code className="hash-val" onClick={() => sha256 !== 'N/A' && handleCopy(sha256, 'SHA-256')}>
               {sha256}{sha256 !== 'N/A' ? ' 📋' : ''}
             </code>
@@ -350,7 +380,10 @@ export const ReportView: React.FC = () => {
             <code className="hash-val">{sha1}</code>
           </div>
           <div className="hash-grid-cell">
-            <span className="hash-key">MD5</span>
+            <div className="flex items-center justify-between">
+              <span className="hash-key">MD5</span>
+              {md5 !== 'N/A' && <IntelPivotDropdown value={md5} type="hash" compact />}
+            </div>
             <code className="hash-val" onClick={() => md5 !== 'N/A' && handleCopy(md5, 'MD5')}>
               {md5}{md5 !== 'N/A' ? ' 📋' : ''}
             </code>

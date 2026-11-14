@@ -22,6 +22,7 @@ import {
   Sparkles,
   Send,
 } from 'lucide-react';
+import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
 
 export interface VaultSessionEntry {
   session_id: string;
@@ -348,7 +349,7 @@ export const SampleVaultModal: React.FC<SampleVaultModalProps> = ({
 
                         {/* SHA-256 */}
                         <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                             <span>{entry.sample_sha256.slice(0, 10)}...</span>
                             <button
                               onClick={() => copyToClipboard(entry.sample_sha256, entry.session_id)}
@@ -361,6 +362,9 @@ export const SampleVaultModal: React.FC<SampleVaultModalProps> = ({
                                 <Copy className="h-3 w-3" />
                               )}
                             </button>
+                            {entry.sample_sha256 && !entry.sample_sha256.startsWith('sim_') && (
+                              <IntelPivotDropdown value={entry.sample_sha256} type="hash" compact />
+                            )}
                           </div>
                         </td>
 

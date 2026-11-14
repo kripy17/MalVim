@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Database, Search } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
+import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
 
 export interface VaultSessionEntry {
   session_id: string;
@@ -877,15 +878,20 @@ export const VaultView: React.FC = () => {
                   <span className="hash-key">TIME:</span>
                   <span style={{ color: '#00b4d8', fontWeight: 700 }}>{entry.duration || '01:42'}</span>
                 </div>
-                <div className="hash-line">
-                  <span className="hash-key">SHA256:</span>
-                  <span
-                    className="hash-val font-mono"
-                    title="Click to copy full SHA256"
-                    onClick={(e) => handleCopy(e, entry.sample_sha256)}
-                  >
-                    {entry.sample_sha256.substring(0, 24)}... 📋
-                  </span>
+                <div className="hash-line flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="hash-key">SHA256:</span>
+                    <span
+                      className="hash-val font-mono truncate"
+                      title="Click to copy full SHA256"
+                      onClick={(e) => handleCopy(e, entry.sample_sha256)}
+                    >
+                      {entry.sample_sha256.substring(0, 18)}... 📋
+                    </span>
+                  </div>
+                  {entry.sample_sha256 && !entry.sample_sha256.startsWith('sim_') && (
+                    <IntelPivotDropdown value={entry.sample_sha256} type="hash" compact />
+                  )}
                 </div>
               </div>
             </div>

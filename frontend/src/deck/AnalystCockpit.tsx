@@ -112,6 +112,24 @@ export const AnalystCockpit: React.FC = () => {
     return [];
   }, [session.id, verdict]);
 
+  const selectedProcessName = useMemo(() => {
+    if (selectedPid === null) return null;
+    const findInTree = (nodes: any[]): string | null => {
+      for (const n of nodes) {
+        if (n.pid === selectedPid) return n.comm || n.cmdline || `PID ${n.pid}`;
+        if (n.children && n.children.length > 0) {
+          const res = findInTree(n.children);
+          if (res) return res;
+        }
+      }
+      return null;
+    };
+    const nameFromTree = findInTree(processTree || []);
+    if (nameFromTree) return nameFromTree;
+    const ev = (events || []).find((e) => e.actor?.pid === selectedPid);
+    return ev?.actor?.exe || ev?.actor?.cmdline || `PID ${selectedPid}`;
+  }, [selectedPid, processTree, events]);
+
   const activityBars = useMemo(() => {
     const numBars = 6;
     if (session.id === 'standby' || events.length === 0) {
@@ -561,6 +579,26 @@ export const AnalystCockpit: React.FC = () => {
 
           {/* Live Causality Deck Body */}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            {selectedPid !== null && (
+              <div className="bg-emerald-950/90 border-b border-emerald-600/60 px-3 py-1 flex items-center justify-between text-xs text-emerald-300 font-mono shrink-0 shadow-sm animate-in fade-in duration-100">
+                <div className="flex items-center gap-2">
+                  <span className="text-emerald-400 font-bold">🔍 FILTER ACTIVE:</span>
+                  <span>
+                    Process PID <strong className="text-emerald-200">{selectedPid}</strong>
+                    {selectedProcessName ? ` (${selectedProcessName})` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPid(null)}
+                  className="px-2 py-0.5 rounded bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 hover:text-white border border-emerald-700/60 transition-colors flex items-center gap-1 text-[11px] font-sans cursor-pointer"
+                  title="Clear process filter"
+                >
+                  <span>Clear Filter</span>
+                  <span className="font-bold">✕</span>
+                </button>
+              </div>
+            )}
             <CausalityDeck
               tree={processTree}
               events={filteredEvents}

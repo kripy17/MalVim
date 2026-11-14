@@ -30,11 +30,12 @@ interface QueryResult {
 
 interface SqlHuntViewProps {
   sessionId?: string;
+  selectedPid?: number | null;
 }
 
 const DEFAULT_SQL = 'SELECT process_name, count(*) as count FROM events GROUP BY process_name ORDER BY count DESC LIMIT 20;';
 
-export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId }) => {
+export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId, selectedPid }) => {
   const [query, setQuery] = useState<string>(DEFAULT_SQL);
   const [presets, setPresets] = useState<SqlPreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('top_processes');
@@ -189,6 +190,20 @@ export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId }) => {
               <option value="custom">Custom Query...</option>
             </select>
           </div>
+
+          {selectedPid !== undefined && selectedPid !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery(`SELECT * FROM events WHERE pid = ${selectedPid} ORDER BY timestamp ASC LIMIT 50;`);
+                setSelectedPresetId('custom');
+              }}
+              className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/60 text-emerald-300 text-xs flex items-center gap-1 transition-colors"
+              title={`Filter DuckDB query for PID ${selectedPid}`}
+            >
+              <span>Filter by PID {selectedPid}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

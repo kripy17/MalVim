@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..core.config import settings
 from ..db.vault import ThreatVault
+from ..db.vault_search import get_session_cross_pivots, search_vault_cross_pivots
 from ..integrations.webhooks import WebhookDispatcher
 from ..reporting.case_bundle import import_case_bundle, verify_case_bundle
 
@@ -54,6 +55,36 @@ async def get_vault_statistics() -> dict[str, Any]:
     """Retrieve aggregated threat intelligence metrics across all historical detonations."""
     vault = ThreatVault.get_instance()
     return vault.get_stats()
+
+
+@router.get("/search")
+async def search_vault_indicators(
+    q: str = Query(..., description="Indicator value to search across vault history"),
+    type: str = Query(default="all", description="Indicator type: all, hash, ip, domain, url, mutex, ja3, registry"),
+    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of matches to return"),
+) -> dict[str, Any]:
+    """Execute high-velocity indexed indicator search across historical vault detonations."""
+    matches = search_vault_cross_pivots(query=q, ioc_type=type, limit=limit)
+    return {
+        "query": q,
+        "type": type,
+        "count": len(matches),
+        "matches": [m.to_dict() for m in matches],
+    }
+
+
+@router.get("/cross_pivots/{session_id}")
+async def get_session_indicators_cross_pivots(
+    session_id: str,
+    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of cross-pivot linkages"),
+) -> dict[str, Any]:
+    """Retrieve all cross-session indicator linkages for a specific detonation session."""
+    pivots = get_session_cross_pivots(session_id=session_id, limit=limit)
+    return {
+        "session_id": session_id,
+        "count": len(pivots),
+        "pivots": pivots,
+    }
 
 
 @router.get("/{session_id}")

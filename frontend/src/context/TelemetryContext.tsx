@@ -13,6 +13,8 @@ export interface TelemetryContextType extends TelemetryFeedReturn {
   sendPayloadToCyberChef: (payload: string) => void;
   detonateModalInitialTab: 'file' | 'url';
   setDetonateModalInitialTab: (tab: 'file' | 'url') => void;
+  selectedProcessName: string | null;
+  setSelectedProcessName: (name: string | null) => void;
 }
 
 const TelemetryContext = createContext<TelemetryContextType | null>(null);
@@ -31,6 +33,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [showDetonateModal, setShowDetonateModal] = useState<boolean>(false);
   const [showHotkeyHelpModal, setShowHotkeyHelpModal] = useState<boolean>(false);
   const [detonateModalInitialTab, setDetonateModalInitialTab] = useState<'file' | 'url'>('file');
+  const [selectedProcessName, setSelectedProcessName] = useState<string | null>(null);
 
   const sendPayloadToCyberChef = (payload: string) => {
     setActiveCyberChefInput(payload);
@@ -47,6 +50,8 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     sendPayloadToCyberChef,
     detonateModalInitialTab,
     setDetonateModalInitialTab,
+    selectedProcessName,
+    setSelectedProcessName,
   };
 
   return (

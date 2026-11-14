@@ -189,7 +189,12 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           />
         )}
         {currentTab === 'network' && (
-          <NetworkSinksView sinks={networkSinks} sessionId={sessionId} />
+          <NetworkSinksView
+            sinks={networkSinks}
+            sessionId={sessionId}
+            selectedPid={selectedPid}
+            onClearPidFilter={() => onSelectPid(null)}
+          />
         )}
         {currentTab === 'registry' && (
           <RegistryView events={events} sessionId={sessionId} />
@@ -211,7 +216,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           />
         )}
         {currentTab === 'sql' && (
-          <SqlHuntView sessionId={sessionId} />
+          <SqlHuntView sessionId={sessionId} selectedPid={selectedPid} />
         )}
       </div>
     </div>

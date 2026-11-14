@@ -15,13 +15,21 @@ import {
   Radio,
 } from 'lucide-react';
 import { NetworkSinkEntry } from '../../types/telemetry';
+import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
 
 interface NetworkSinksViewProps {
   sinks: NetworkSinkEntry[];
   sessionId?: string;
+  selectedPid?: number | null;
+  onClearPidFilter?: () => void;
 }
 
-export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessionId }) => {
+export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({
+  sinks,
+  sessionId,
+  selectedPid,
+  onClearPidFilter,
+}) => {
   const [filterQuery, setFilterQuery] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [selectedSink, setSelectedSink] = useState<NetworkSinkEntry | null>(null);
@@ -78,6 +86,9 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
 
   const filteredSinks = useMemo(() => {
     let list = sinks;
+    if (selectedPid !== undefined && selectedPid !== null) {
+      list = list.filter((s) => s.pid === selectedPid);
+    }
     if (alertsOnly) {
       list = list.filter((s) => s.ids_alerts && s.ids_alerts.length > 0);
     }
@@ -92,7 +103,7 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
         (s.ids_alerts &&
           s.ids_alerts.some((a) => a.name.toLowerCase().includes(q) || String(a.sid).includes(q)))
     );
-  }, [sinks, filterQuery, alertsOnly]);
+  }, [sinks, selectedPid, filterQuery, alertsOnly]);
 
   const extractMethodOrQuery = (s: NetworkSinkEntry) => {
     if (s.type === 'dns') {
@@ -158,6 +169,21 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
               <ShieldAlert className="h-3 w-3" />
               <span>Alerts ({alertCount})</span>
             </button>
+            {selectedPid !== undefined && selectedPid !== null && (
+              <span className="px-2 py-0.5 rounded text-[11px] bg-emerald-950/80 text-emerald-300 font-semibold border border-emerald-700/80 flex items-center gap-1">
+                <span>PID {selectedPid}</span>
+                {onClearPidFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearPidFilter}
+                    className="hover:text-white ml-0.5"
+                    title="Clear PID Filter"
+                  >
+                    ✕
+                  </button>
+                )}
+              </span>
+            )}
           </div>
 
           {/* Mini Flow Counters */}
@@ -213,11 +239,26 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
               <div className="flex flex-col items-center justify-center h-48 text-center text-slate-500">
                 <Globe className="h-7 w-7 mb-2 text-cyan-400/40" />
                 <div className="font-semibold text-xs text-slate-300">
-                  {alertsOnly ? 'No IDS alerts triggered in current flows' : 'No network flows captured yet'}
+                  {selectedPid !== undefined && selectedPid !== null
+                    ? `No network activity recorded for PID ${selectedPid}`
+                    : alertsOnly
+                    ? 'No IDS alerts triggered in current flows'
+                    : 'No network flows captured yet'}
                 </div>
                 <div className="text-[11px] mt-1 max-w-sm text-slate-500 font-sans">
-                  Outbound DNS queries, TLS handshakes, and HTTP payloads are intercepted in real-time by the VirtIO network tap.
+                  {selectedPid !== undefined && selectedPid !== null
+                    ? 'This process has not initiated any socket, DNS, or HTTP connections.'
+                    : 'Outbound DNS queries, TLS handshakes, and HTTP payloads are intercepted in real-time by the VirtIO network tap.'}
                 </div>
+                {selectedPid !== undefined && selectedPid !== null && onClearPidFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearPidFilter}
+                    className="mt-3 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 rounded text-xs font-mono transition-colors"
+                  >
+                    Clear PID Filter
+                  </button>
+                )}
               </div>
             ) : (
               <div>
@@ -286,6 +327,11 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({ sinks, sessi
                         >
                           {host}
                         </span>
+                        <IntelPivotDropdown
+                          value={host}
+                          type={/^[0-9.]+$/.test(host) ? 'ip' : 'domain'}
+                          compact
+                        />
                         <button
                           onClick={(e) => {
                             e.stopPropagation();

@@ -821,9 +821,11 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         if verdict == "MALICIOUS" or score >= 60
         else (colors.HexColor("#d97706") if verdict == "SUSPICIOUS" or score >= 30 else colors.HexColor("#16a34a"))
     )
+    mal = report_data.get("verdict", {}).get("malpedia") or {}
+    mal_text = f"<br/><b>Malpedia Family:</b> {xml_escape(mal.get('canonical_name', ''))} [{xml_escape(mal.get('category', ''))}]" if mal.get("canonical_name") else ""
     v_data = [
         [
-            Paragraph(f"<b>THREAT VERDICT:</b> {xml_escape(verdict)}<br/>Score: <b>{score}/100</b>", cell_style),
+            Paragraph(f"<b>THREAT VERDICT:</b> {xml_escape(verdict)}<br/>Score: <b>{score}/100</b>{mal_text}", cell_style),
             Paragraph(f"<b>Target Sample:</b> {xml_escape(sample_name)}<br/><b>Session ID:</b> {xml_escape(session_id)}", cell_style),
         ]
     ]

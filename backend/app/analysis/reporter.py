@@ -793,6 +793,13 @@ def generate_forensic_report(
         "timeline": timeline,
     }
 
+    from .similarity import compute_attack_sequence_hash
+    sim_hashes_dict = dict(static_dict.get("similarity_hashes") or {}) if static_dict else {}
+    attack_seq_h, tech_seq = compute_attack_sequence_hash(verdict.mitreTechniques)
+    sim_hashes_dict["attack_sequence_hash"] = attack_seq_h
+    sim_hashes_dict["technique_sequence"] = tech_seq
+    report_data["similarity_hashes"] = sim_hashes_dict
+
     html_content = generate_html_report(report_data)
 
     if output_dir:

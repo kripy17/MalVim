@@ -21,6 +21,7 @@ import {
   NetworkIoc,
   FileIoc,
 } from '../../types/telemetry';
+import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
 
 export interface SecondaryPayload {
   payload_id: string;
@@ -520,6 +521,7 @@ export const IocView: React.FC<IocViewProps> = ({
 
                     {/* OSINT Links */}
                     <div className="w-24 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                      <IntelPivotDropdown value={f.sha256} type="hash" compact />
                       <a
                         href={`https://www.virustotal.com/gui/file/${f.sha256}`}
                         target="_blank"
@@ -624,7 +626,12 @@ export const IocView: React.FC<IocViewProps> = ({
                     </div>
 
                     {/* OSINT Links */}
-                    <div className="w-32 shrink-0 flex items-center justify-end gap-2 text-[10px]">
+                    <div className="w-32 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                      <IntelPivotDropdown
+                        value={n.value}
+                        type={n.type === 'ipv4' ? 'ip' : n.type === 'domain' ? 'domain' : 'url'}
+                        compact
+                      />
                       {n.type === 'ipv4' ? (
                         <>
                           <a

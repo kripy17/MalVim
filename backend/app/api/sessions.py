@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,9 @@ from ..reporting.openioc_exporter import export_openioc_xml
 from ..reporting.case_bundle import build_case_bundle
 from ..integrations.soar_forwarders import forward_session_telemetry
 from ..telemetry.annotations import AnalystNote, load_notes, save_note, delete_note, update_note
+from ..analysis.malpedia import enrich_verdict_with_malpedia, normalize_family
+from ..analysis.similarity import SimilarityHashes, compute_attack_sequence_hash
+from ..db.vault_search import find_similar_sessions
 
 logger = logging.getLogger("malvim.api.sessions")
 
@@ -1817,6 +1820,62 @@ async def delete_session_note(session_id: str, note_id: str) -> dict[str, Any]:
         "status": "deleted",
         "note_id": note_id,
     }
+
+
+@router.get("/{session_id}/similarity")
+async def get_session_similarity(
+    session_id: str,
+    limit: int = Query(default=10, ge=1, le=50, description="Max similar sessions to return"),
+) -> dict[str, Any]:
+    """Retrieve fuzzy and behavioral similarity hashes and find similar historical vault sessions."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    static_sa = report_data.get("static_analysis") or {}
+    sa_hashes = static_sa.get("hashes") or {}
+    sim_h = static_sa.get("similarity_hashes") or {}
+
+    imphash = str(sim_h.get("imphash") or sa_hashes.get("imphash") or "")
+    ssdeep_val = str(sim_h.get("ssdeep") or sa_hashes.get("ssdeep") or "")
+    tlsh_val = str(sim_h.get("tlsh") or sa_hashes.get("tlsh") or "")
+
+    tech_list = report_data.get("verdict", {}).get("mitreTechniques") or []
+    attack_seq_hash, tech_seq = compute_attack_sequence_hash(tech_list)
+
+    similarity_hashes = SimilarityHashes(
+        imphash=imphash,
+        ssdeep=ssdeep_val,
+        tlsh=tlsh_val,
+        attack_sequence_hash=attack_seq_hash,
+        technique_sequence=tech_seq,
+    )
+
+    similar = find_similar_sessions(session_id, limit=limit)
+
+    return {
+        "session_id": session_id,
+        "similarity_hashes": similarity_hashes.to_dict(),
+        "similar_sessions": similar,
+        "count": len(similar),
+    }
+
+
+@router.get("/{session_id}/malpedia")
+async def get_session_malpedia(session_id: str) -> dict[str, Any]:
+    """Retrieve normalized Malpedia malware family attribution intelligence for this session."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    verdict_data = report_data.get("verdict") or {}
+    static_sa = report_data.get("static_analysis") or {}
+
+    enriched = enrich_verdict_with_malpedia(verdict=verdict_data, static_sa=static_sa)
+
+    return {
+        "session_id": session_id,
+        "malpedia": enriched.get("malpedia"),
+    }
+
 
 
 

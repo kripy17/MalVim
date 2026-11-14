@@ -157,6 +157,38 @@ class ThreatVault:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_severity ON sessions(verdict_severity)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_os ON sessions(os_profile)")
 
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS vault_iocs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    ioc_type TEXT NOT NULL,
+                    ioc_value TEXT NOT NULL,
+                    context TEXT DEFAULT '',
+                    first_seen REAL NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_iocs_val ON vault_iocs(ioc_value)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_iocs_type ON vault_iocs(ioc_type)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_iocs_sess ON vault_iocs(session_id)")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS vault_similarity (
+                    session_id TEXT PRIMARY KEY,
+                    sample_sha256 TEXT NOT NULL,
+                    imphash TEXT DEFAULT '',
+                    ssdeep TEXT DEFAULT '',
+                    tlsh TEXT DEFAULT '',
+                    attack_seq_hash TEXT DEFAULT '',
+                    technique_sequence TEXT DEFAULT '[]',
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_sim_imphash ON vault_similarity(imphash)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_sim_attack ON vault_similarity(attack_seq_hash)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_sim_sha ON vault_similarity(sample_sha256)")
+
         logger.debug("Initialized Threat Vault SQLite database at %s", self.db_path)
         self.purge_test_entries()
 
@@ -189,6 +221,8 @@ class ThreatVault:
             cursor = conn.cursor()
             cursor.execute(f"DELETE FROM sessions WHERE {clause}", test_patterns)
             purged = cursor.rowcount
+            cursor.execute("DELETE FROM vault_iocs WHERE session_id NOT IN (SELECT session_id FROM sessions)")
+            cursor.execute("DELETE FROM vault_similarity WHERE session_id NOT IN (SELECT session_id FROM sessions)")
         if purged > 0:
             logger.info("Purged %d test/synthetic records from Threat Vault at %s", purged, self.db_path)
         return purged
@@ -242,6 +276,117 @@ class ThreatVault:
             network_sinks_count=int(row["network_sinks_count"] or 0),
             keyframes_count=int(row["keyframes_count"] or 0),
             full_bundle=full_bundle,
+        )
+
+    def _index_session_iocs_and_similarity(
+        self,
+        conn: sqlite3.Connection,
+        entry: VaultEntry,
+        full_bundle: dict[str, Any],
+    ) -> None:
+        """Extract and index atomic IOCs and similarity hashes for fast cross-search."""
+        conn.execute("DELETE FROM vault_iocs WHERE session_id = ?", (entry.session_id,))
+        conn.execute("DELETE FROM vault_similarity WHERE session_id = ?", (entry.session_id,))
+
+        iocs_to_insert: set[tuple[str, str, str]] = set()
+
+        if entry.sample_sha256 and not entry.sample_sha256.startswith("sim_"):
+            iocs_to_insert.add(("hash", entry.sample_sha256.lower(), "sample_sha256"))
+        if entry.sample_md5:
+            iocs_to_insert.add(("hash", entry.sample_md5.lower(), "sample_md5"))
+
+        static_sa = full_bundle.get("static_analysis") or {}
+        if isinstance(static_sa, dict):
+            sa_hashes = static_sa.get("hashes") or {}
+            if isinstance(sa_hashes, dict):
+                for h_type in ("sha1", "sha256", "md5", "imphash"):
+                    val = sa_hashes.get(h_type)
+                    if val and isinstance(val, str):
+                        iocs_to_insert.add(("hash", val.lower(), f"sample_{h_type}"))
+
+        ioc_sum = entry.ioc_summary or {}
+        if isinstance(ioc_sum, dict):
+            for ip in (ioc_sum.get("ips") or ioc_sum.get("ipv4") or []):
+                if ip and isinstance(ip, str):
+                    iocs_to_insert.add(("ip", ip.strip(), "ioc_summary"))
+            for domain in (ioc_sum.get("domains") or []):
+                if domain and isinstance(domain, str):
+                    iocs_to_insert.add(("domain", domain.strip().lower(), "ioc_summary"))
+            for url in (ioc_sum.get("urls") or []):
+                if url and isinstance(url, str):
+                    iocs_to_insert.add(("url", url.strip(), "ioc_summary"))
+            for hash_val in (ioc_sum.get("hashes") or []):
+                if hash_val and isinstance(hash_val, str):
+                    iocs_to_insert.add(("hash", hash_val.strip().lower(), "ioc_summary"))
+            for mutex in (ioc_sum.get("mutexes") or []):
+                if mutex and isinstance(mutex, str):
+                    iocs_to_insert.add(("mutex", mutex.strip(), "ioc_summary"))
+            for reg in (ioc_sum.get("registry_keys") or ioc_sum.get("registry") or []):
+                if reg and isinstance(reg, str):
+                    iocs_to_insert.add(("registry", reg.strip(), "ioc_summary"))
+            for ja3 in (ioc_sum.get("ja3_hashes") or ioc_sum.get("ja3") or []):
+                if ja3 and isinstance(ja3, str):
+                    iocs_to_insert.add(("ja3", ja3.strip().lower(), "ioc_summary"))
+
+        sinks = full_bundle.get("network_sinks") or []
+        if isinstance(sinks, list):
+            for s in sinks:
+                if isinstance(s, dict):
+                    rip = s.get("remote_ip")
+                    if rip and isinstance(rip, str) and rip not in ("127.0.0.1", "0.0.0.0", "::1"):
+                        iocs_to_insert.add(("ip", rip.strip(), f"sink_{s.get('protocol', 'tcp')}"))
+                    domain = s.get("domain") or s.get("hostname")
+                    if domain and isinstance(domain, str):
+                        iocs_to_insert.add(("domain", domain.strip().lower(), f"sink_{s.get('protocol', 'tcp')}"))
+                    ja3 = s.get("ja3")
+                    if ja3 and isinstance(ja3, str):
+                        iocs_to_insert.add(("ja3", ja3.strip().lower(), "sink_ja3"))
+
+        if iocs_to_insert:
+            ioc_rows = [
+                (entry.session_id, itype, ival, icontext, entry.created_at)
+                for itype, ival, icontext in iocs_to_insert
+                if ival
+            ]
+            conn.executemany(
+                """
+                INSERT INTO vault_iocs (session_id, ioc_type, ioc_value, context, first_seen)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                ioc_rows,
+            )
+
+        imphash = ""
+        ssdeep_val = ""
+        tlsh_val = ""
+        if isinstance(static_sa, dict):
+            sa_hashes = static_sa.get("hashes") or {}
+            sim_hashes = static_sa.get("similarity_hashes") or {}
+            imphash = str(sim_hashes.get("imphash") or sa_hashes.get("imphash") or "")
+            ssdeep_val = str(sim_hashes.get("ssdeep") or sa_hashes.get("ssdeep") or "")
+            tlsh_val = str(sim_hashes.get("tlsh") or sa_hashes.get("tlsh") or "")
+
+        from ..analysis.similarity import compute_attack_sequence_hash
+        tech_list = entry.mitre_techniques or full_bundle.get("verdict", {}).get("mitreTechniques") or []
+        attack_seq_hash, tech_seq = compute_attack_sequence_hash(tech_list)
+
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO vault_similarity (
+                session_id, sample_sha256, imphash, ssdeep, tlsh,
+                attack_seq_hash, technique_sequence, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry.session_id,
+                entry.sample_sha256,
+                imphash,
+                ssdeep_val,
+                tlsh_val,
+                attack_seq_hash,
+                json.dumps(tech_seq),
+                entry.created_at,
+            ),
         )
 
     def archive_session(self, session: Any) -> VaultEntry:
@@ -437,6 +582,7 @@ class ThreatVault:
                     json.dumps(entry.full_bundle),
                 ),
             )
+            self._index_session_iocs_and_similarity(conn, entry, full_bundle)
 
         logger.info(
             "Archived session %s in Threat Vault (Score: %d, Verdict: %s)",
@@ -537,6 +683,7 @@ class ThreatVault:
                     json.dumps(entry.full_bundle),
                 ),
             )
+            self._index_session_iocs_and_similarity(conn, entry, report_data)
         return entry
 
     def list_entries(
@@ -616,6 +763,8 @@ class ThreatVault:
         """Delete an archived session record from the vault."""
         with self._connect() as conn:
             cursor = conn.cursor()
+            cursor.execute("DELETE FROM vault_iocs WHERE session_id = ?", (session_id,))
+            cursor.execute("DELETE FROM vault_similarity WHERE session_id = ?", (session_id,))
             cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             return cursor.rowcount > 0
 

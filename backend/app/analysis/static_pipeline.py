@@ -19,6 +19,12 @@ from typing import Any
 
 from .capa_engine import CapaAnalysisResult, analyze_binary
 from .decoders.manager import run_family_decoders
+from .similarity import (
+    SimilarityHashes,
+    compute_imphash,
+    compute_ssdeep,
+    compute_tlsh,
+)
 
 logger = logging.getLogger("malvim.analysis.static_pipeline")
 
@@ -45,6 +51,7 @@ class StaticAnalysisResult:
     tags: list[str] = field(default_factory=list)
     capa_results: CapaAnalysisResult | None = None
     obfuscated_strings: list[dict[str, Any]] = field(default_factory=list)
+    similarity_hashes: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -215,6 +222,23 @@ def analyze_sample(
         "sha256": hashlib.sha256(data).hexdigest(),
     }
 
+    imphash = compute_imphash(data)
+    ssdeep_val = compute_ssdeep(data)
+    tlsh_val = compute_tlsh(data)
+
+    if imphash:
+        hashes["imphash"] = imphash
+    if ssdeep_val:
+        hashes["ssdeep"] = ssdeep_val
+    if tlsh_val:
+        hashes["tlsh"] = tlsh_val
+
+    similarity_hashes = SimilarityHashes(
+        imphash=imphash,
+        ssdeep=ssdeep_val,
+        tlsh=tlsh_val,
+    ).to_dict()
+
     architecture, mime_type = detect_architecture(data, filename=name)
 
     # 1. Run YARA scan
@@ -278,4 +302,5 @@ def analyze_sample(
         tags=list(set(tags)),
         capa_results=capa_results,
         obfuscated_strings=obfuscated_strings,
+        similarity_hashes=similarity_hashes,
     )
