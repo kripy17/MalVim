@@ -64,6 +64,41 @@ class SessionConfig:
     custom_base_image: Path | None = None
     custom_sessions_dir: Path | None = None
     os_profile: OSProfile = OSProfile.LINUX_ALPINE
+    record_replay_mode: str = "disabled"
+    replay_file: Path | None = None
+
+
+@dataclass
+class ForkOptions:
+    """Options for branching a live detonation session into a child fork."""
+
+    branch_name: str
+    time_shift_sec: int = 0
+    c2_responder_rule: dict[str, Any] | None = None
+    simulated_input: str = ""
+    description: str = ""
+
+
+@dataclass
+class SessionForkMetadata:
+    """Lineage and provenance metadata for a child session fork."""
+
+    parent_session_id: str
+    child_session_id: str
+    forked_at_timestamp: float
+    forked_at_sec: float
+    branch_name: str
+    options: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "parent_session_id": self.parent_session_id,
+            "child_session_id": self.child_session_id,
+            "forked_at_timestamp": self.forked_at_timestamp,
+            "forked_at_sec": round(self.forked_at_sec, 2),
+            "branch_name": self.branch_name,
+            "options": self.options,
+        }
 
 
 @dataclass
@@ -92,3 +127,5 @@ class SessionStatus:
     blind_spots: list[dict[str, str]] = field(default_factory=list)
     is_paused: bool = False
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
+    parent_session_id: str | None = None
+    fork_metadata: dict[str, Any] | None = None

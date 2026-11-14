@@ -105,6 +105,78 @@ def create_cow_overlay(
     return overlay_path, elapsed_ms
 
 
+def create_child_fork_overlay(
+    parent_overlay: Path,
+    child_overlay: Path,
+    qemu_img_bin: str = "qemu-img",
+) -> tuple[Path, float]:
+    """Fast-create a child copy-on-write qcow2 overlay chained to parent_overlay.
+
+    Executes:
+        qemu-img create -f qcow2 -b <parent_overlay> -F qcow2 <child_overlay>
+
+    Provides instant mid-run branching with zero data copy, preserving parent overlay immutability.
+
+    Returns:
+        tuple of (child_overlay, creation_time_ms)
+
+    Raises:
+        OverlayError: If creation fails or times out.
+        FileNotFoundError: If parent_overlay does not exist.
+    """
+    if not parent_overlay.exists():
+        raise FileNotFoundError(f"Parent overlay not found at {parent_overlay}")
+
+    child_overlay.parent.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        qemu_img_bin,
+        "create",
+        "-f",
+        "qcow2",
+        "-b",
+        str(parent_overlay.resolve()),
+        "-F",
+        "qcow2",
+        str(child_overlay.resolve()),
+    ]
+
+    logger.debug("Executing child fork COW overlay creation: %s", " ".join(cmd))
+    t0 = time.perf_counter()
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as err:
+        raise OverlayError(f"qemu-img timed out after 5.0s creating fork overlay {child_overlay}") from err
+    except FileNotFoundError as err:
+        raise OverlayError(f"qemu-img binary not found at '{qemu_img_bin}'") from err
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+    if proc.returncode != 0:
+        raise OverlayError(
+            f"qemu-img create child fork failed (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
+
+    if not child_overlay.exists():
+        raise OverlayError(f"Child fork qcow2 overlay reported created but missing at {child_overlay}")
+
+    logger.info(
+        "Child fork COW overlay created successfully at %s (chained to %s) in %.2f ms",
+        child_overlay,
+        parent_overlay.name,
+        elapsed_ms,
+    )
+    return child_overlay, elapsed_ms
+
+
 def inspect_overlay(overlay_path: Path, qemu_img_bin: str = "qemu-img") -> dict[str, str]:
     """Inspect qcow2 metadata to verify backing file association."""
     if not overlay_path.exists():

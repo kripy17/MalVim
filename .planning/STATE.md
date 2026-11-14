@@ -1,9 +1,21 @@
 # Project State
 
-**Current Milestone**: v2.0 Mid-Run Forking & Differential Detonation (Phase 23 / Master Phase 16)  
-**Current Phase**: Phase 23 (Snapshot-based mid-run branching, differential detonation comparison matrix, retroactive Vault Sigma/YARA hunting, experimental QEMU `-icount rr`)  
-**Status**: Ready for Execution (Phase 22 Completed ✓)  
+**Current Milestone**: v2.1 Volatility 3 Memory Forensics & Auto Rule Synthesis (Phase 24 / Master Phase 17)  
+**Current Phase**: Phase 24 (Volatility 3 memory analysis, T1-T2 segment diffs, auto-generation of Sigma/YARA/Suricata rules, benign corpus validation, Purple-Team mode)  
+**Status**: Ready for Planning / Execution (Phase 23 Completed ✓)  
 **Last Updated**: 2026-11-14  
+
+## Summary
+- **Milestone v2.0 (Mid-Run Forking, Differential Detonation Matrix, & Retro-Hunting — Phase 23)**:
+  - **Mid-Run Forking (`FORK-01`)**: Implemented copy-on-write overlay chaining (`create_child_fork_overlay` via `qemu-img create -f qcow2 -b <parent> -F qcow2 <child>`) in `overlay.py` and `session_manager.py`. Enables instantaneous snapshot-based branching at execution timestamp $T$ with inherited process DAG, memory state, and telemetry. Wired `ForkSessionModal.tsx` in Cockpit with Time Fast-Forward (+1h, +1d, +30d), C2 Responder tasking, and Interactive branching strategies.
+  - **Differential Detonation Matrix (`DIFF-01`)**: Built `backend/app/analysis/differential.py` computing comparative matrices between runs (Scoreboard Delta Banner, aligned process tree diff with unique_a/unique_b/shared status, network sink diffs with byte deltas, dropped artifact diffs). Automatically flags anti-analysis evasion tactics: Geofencing/Anti-CIS, Privilege Gating, Network Egress Activation, and Time Evasion.
+  - **Threat Vault Retroactive Rule Hunting (`HUNT-01`)**: Created `backend/app/analysis/retro_hunter.py` with multi-threaded parallel rule evaluation across historical Threat Vault sessions (<2.0s latency) for both Sigma (YAML) and YARA rules. Provides exact forensic snippet citations (PID, process name, command-line, file offset).
+  - **Deterministic Record/Replay Harness (`RR-01`)**: Implemented `backend/app/hypervisor/qemu_replay.py` with `QemuRecordReplayConfig` generating `-icount shift=auto,rr=record|replay,rrfile=...` and strictly enforcing TCG software emulation mode.
+  - **Frontend Views & Navigation (`UI-01`)**: Implemented `/differential` (`DifferentialView.tsx`) and `/tools/retro-hunt` (`RetroHuntView.tsx`) with dark AnyRun blueprint design, zero horizontal overflow at `1440×900`, keyboard navigation, and `NavigationRail.tsx` integration.
+  - **Verification**:
+    - Backend test suite: `pytest backend/tests/` -> **240/240 passing tests (100%) in 14.48s**.
+    - Frontend build: `tsc -b && vite build` -> **0 errors** in 2.61s (`dist/assets/index-BlO0oF4p.js 955.70 kB`).
+    - Playwright Chromium visual audit: `node scripts/verify_phase23_ui.cjs` -> **0 errors, 0 overflow at 1440×900**.  
 
 ## Summary
 - **Milestone v1.1 (Clean-Room ANY.RUN Parity)**: Archived with 100% requirements verified, 181/181 backend tests passing, and 24/24 UI audit score.

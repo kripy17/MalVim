@@ -36,8 +36,9 @@ from ..network.http_sink import HttpSink
 from ..network.mitm_proxy import HttpsMitmProxy
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
-from .models import OSProfile, SessionConfig, SessionState, SessionStatus
-from .overlay import cleanup_cow_overlay, create_cow_overlay
+from .models import ForkOptions, OSProfile, SessionConfig, SessionForkMetadata, SessionState, SessionStatus
+from .overlay import cleanup_cow_overlay, create_child_fork_overlay, create_cow_overlay
+from .qemu_replay import QemuRecordReplayConfig
 from .virtio_reader import VirtioReader
 
 logger = logging.getLogger("malvim.hypervisor.session_manager")
@@ -149,6 +150,12 @@ class HypervisorSession:
         self.smbios_serial = f"CN0G{random.randint(10000000, 99999999)}"
         self._is_fast_forwarded: bool = False
         self.checkpoints: list[dict[str, Any]] = []
+
+        self.parent_session_id: str | None = None
+        self.parent_overlay_path: Path | None = None
+        self.fork_metadata: SessionForkMetadata | None = None
+        self.record_replay_mode: str = getattr(config, "record_replay_mode", "disabled")
+        self.replay_file: Path | None = getattr(config, "replay_file", None)
 
         self._virtio_reader: VirtioReader | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -300,6 +307,16 @@ class HypervisorSession:
         else:
             args.extend(["-net", "none"])
 
+        if self.record_replay_mode in ("record", "replay"):
+            target_replay = self.replay_file or (
+                self.session_dir / "record.bin"
+                if self.record_replay_mode == "record"
+                else self.session_dir / "replay.bin"
+            )
+            rr_cfg = QemuRecordReplayConfig(self.record_replay_mode, target_replay)
+            args.extend(rr_cfg.build_qemu_args())
+            args = rr_cfg.enforce_tcg_args(args)
+
         return args
 
     async def initialize(self) -> None:
@@ -309,29 +326,43 @@ class HypervisorSession:
 
         self.session_dir.mkdir(parents=True, exist_ok=True)
 
-        base_image = self.config.custom_base_image or OS_BASE_IMAGES.get(
-            self.config.os_profile, settings.base_image_path
-        )
-        if not base_image.exists():
-            err = (
-                f"OS image '{self.config.os_profile.value}' not found at '{base_image}'. "
-                f"Please provision image in guest/images/ or run ./guest/build_windows.sh"
+        # Chained overlay creation for child forks
+        if self.parent_overlay_path and Path(self.parent_overlay_path).exists():
+            try:
+                _, creation_ms = create_child_fork_overlay(
+                    parent_overlay=Path(self.parent_overlay_path),
+                    child_overlay=self.overlay_path,
+                    qemu_img_bin=settings.QEMU_IMG_BIN,
+                )
+                self.status.overlay_creation_time_ms = creation_ms
+            except Exception as err:
+                self.status.state = SessionState.FAILED
+                self.status.error_message = str(err)
+                raise HypervisorError(f"Failed to create child fork COW overlay: {err}") from err
+        else:
+            base_image = self.config.custom_base_image or OS_BASE_IMAGES.get(
+                self.config.os_profile, settings.base_image_path
             )
-            self.status.state = SessionState.FAILED
-            self.status.error_message = err
-            raise FileNotFoundError(err)
+            if not base_image.exists():
+                err = (
+                    f"OS image '{self.config.os_profile.value}' not found at '{base_image}'. "
+                    f"Please provision image in guest/images/ or run ./guest/build_windows.sh"
+                )
+                self.status.state = SessionState.FAILED
+                self.status.error_message = err
+                raise FileNotFoundError(err)
 
-        try:
-            _, creation_ms = create_cow_overlay(
-                base_image=base_image,
-                overlay_path=self.overlay_path,
-                qemu_img_bin=settings.QEMU_IMG_BIN,
-            )
-            self.status.overlay_creation_time_ms = creation_ms
-        except Exception as err:
-            self.status.state = SessionState.FAILED
-            self.status.error_message = str(err)
-            raise HypervisorError(f"Failed to create COW overlay: {err}") from err
+            try:
+                _, creation_ms = create_cow_overlay(
+                    base_image=base_image,
+                    overlay_path=self.overlay_path,
+                    qemu_img_bin=settings.QEMU_IMG_BIN,
+                )
+                self.status.overlay_creation_time_ms = creation_ms
+            except Exception as err:
+                self.status.state = SessionState.FAILED
+                self.status.error_message = str(err)
+                raise HypervisorError(f"Failed to create COW overlay: {err}") from err
 
         logger.info(
             "Session %s initialized (overlay created in %.2f ms)",
@@ -1428,3 +1459,144 @@ class SessionManager:
             logger.info("Shutting down %d active hypervisor sessions...", len(active))
             await asyncio.gather(*(s.terminate("server_shutdown") for s in active))
             self._allocated_displays.clear()
+
+    async def fork_session(
+        self,
+        parent_session_id: str,
+        options: ForkOptions,
+    ) -> HypervisorSession:
+        """Fork a session at timestamp T into a child branch."""
+        parent = self._sessions.get(parent_session_id)
+        if not parent:
+            raise KeyError(f"Parent session {parent_session_id} not found")
+
+        # 1. Pause parent VM cleanly if active
+        was_active = parent.status.state.is_active
+        if was_active:
+            try:
+                await parent.pause()
+            except Exception as exc:
+                logger.warning("Could not pause parent session %s via QMP: %s", parent_session_id, exc)
+
+        t_now = time.time()
+        forked_at_sec = round(
+            max(0.0, t_now - (parent.status.started_at_epoch or parent.status.created_at_epoch or t_now)),
+            2,
+        )
+
+        # 2. Generate child session ID & branch name
+        branch_name = (options.branch_name or "").strip() or f"branch_{int(t_now)}"
+        safe_branch = re.sub(r"[^a-zA-Z0-9_.-]", "_", branch_name)
+        child_session_id = f"{parent_session_id}_{safe_branch}_{uuid.uuid4().hex[:4]}"
+
+        # 3. Create child session configuration
+        child_config = SessionConfig(
+            session_id=child_session_id,
+            sample_path=parent.config.sample_path,
+            timeout_sec=parent.config.timeout_sec,
+            ram_mb=parent.config.ram_mb,
+            smp_cores=parent.config.smp_cores,
+            enable_kvm=parent.config.enable_kvm,
+            enable_virtio=parent.config.enable_virtio,
+            enable_network=parent.config.enable_network,
+            custom_base_image=parent.config.custom_base_image,
+            custom_sessions_dir=self._sessions_dir,
+            os_profile=parent.config.os_profile,
+        )
+
+        async with self._lock:
+            display, ws_port = self._allocate_ports()
+            child_session = HypervisorSession(
+                config=child_config,
+                vnc_display=display,
+                ws_port=ws_port,
+                base_sessions_dir=self._sessions_dir,
+            )
+            child_session.parent_session_id = parent_session_id
+            if parent.overlay_path.exists():
+                child_session.parent_overlay_path = parent.overlay_path
+            self._sessions[child_session_id] = child_session
+
+        # 4. Copy telemetry and metadata from parent
+        child_session.events_history = [e for e in parent.events_history]
+        child_session.network_sinks = [s for s in parent.network_sinks]
+        child_session.keyframes = [k for k in parent.keyframes]
+        child_session.sample_name = parent.sample_name
+        child_session.sample_bytes = parent.sample_bytes
+        child_session.target_url = parent.target_url
+        child_session.client_mode = parent.client_mode
+        child_session.static_result = parent.static_result
+        child_session.process_strings = {pid: list(strs) for pid, strs in parent.process_strings.items()}
+        child_session.dropped_artifacts = dict(parent.dropped_artifacts)
+
+        fork_meta = SessionForkMetadata(
+            parent_session_id=parent_session_id,
+            child_session_id=child_session_id,
+            forked_at_timestamp=t_now,
+            forked_at_sec=forked_at_sec,
+            branch_name=branch_name,
+            options={
+                "time_shift_sec": options.time_shift_sec,
+                "c2_responder_rule": options.c2_responder_rule,
+                "simulated_input": options.simulated_input,
+                "description": options.description,
+            },
+        )
+        child_session.fork_metadata = fork_meta
+        child_session.status.parent_session_id = parent_session_id
+        child_session.status.fork_metadata = fork_meta.to_dict()
+
+        # 5. Initialize child session (COW overlay chaining)
+        try:
+            await child_session.initialize()
+        except Exception as exc:
+            logger.warning("Child session %s initialize warning: %s", child_session_id, exc)
+
+        # 6. Apply fork options
+        if options.time_shift_sec > 0:
+            child_session.extend_time(options.time_shift_sec)
+
+        # 7. Resume parent VM if it was active
+        if was_active:
+            try:
+                await parent.resume()
+            except Exception as exc:
+                logger.warning("Could not resume parent session %s via QMP: %s", parent_session_id, exc)
+
+        # 8. Index into ThreatVault
+        try:
+            from ..db.vault import ThreatVault
+            vault = ThreatVault.get_instance()
+            vault.record_fork(
+                parent_session_id=parent_session_id,
+                child_session_id=child_session_id,
+                branch_name=branch_name,
+                forked_at_timestamp=t_now,
+                forked_at_sec=forked_at_sec,
+                options=fork_meta.options,
+            )
+        except Exception as v_err:
+            logger.warning("Failed indexing fork in ThreatVault: %s", v_err)
+
+        return child_session
+
+    def get_session_forks(self, parent_session_id: str) -> list[dict[str, Any]]:
+        """List all child forks branched from a session."""
+        forks_from_memory: list[dict[str, Any]] = []
+        for s in self._sessions.values():
+            if s.parent_session_id == parent_session_id and s.fork_metadata:
+                forks_from_memory.append(s.fork_metadata.to_dict())
+
+        try:
+            from ..db.vault import ThreatVault
+            vault = ThreatVault.get_instance()
+            vault_forks = vault.get_forks_for_session(parent_session_id)
+            seen_child_ids = {f["child_session_id"] for f in forks_from_memory}
+            for vf in vault_forks:
+                if vf["child_session_id"] not in seen_child_ids:
+                    forks_from_memory.append(vf)
+                    seen_child_ids.add(vf["child_session_id"])
+        except Exception:
+            pass
+
+        return forks_from_memory

@@ -16,6 +16,7 @@ import {
   RestartTaskModal,
   LicenseInfoModal,
 } from '../components/modals';
+import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
@@ -68,6 +69,7 @@ export const AnalystCockpit: React.FC = () => {
   const [showIocModal, setShowIocModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showRestartModal, setShowRestartModal] = useState(false);
+  const [showForkModal, setShowForkModal] = useState(false);
   const [isVmPaused, setIsVmPaused] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
@@ -491,6 +493,14 @@ export const AnalystCockpit: React.FC = () => {
                   >
                     ⓘ
                   </span>
+                  {(session.id.includes('_fork_') || session.id.includes('_branch_') || (session as any).parent_session_id || (session as any).parentSessionId) && (
+                    <span
+                      className="px-1.5 py-0.5 rounded bg-purple-950/60 border border-purple-500/50 text-purple-300 font-mono text-[10px] flex items-center gap-1 font-semibold whitespace-nowrap shrink-0"
+                      title="Child fork branched from parent detonation"
+                    >
+                      🔱 Forked Branch
+                    </span>
+                  )}
                 </h2>
               </div>
 
@@ -550,6 +560,13 @@ export const AnalystCockpit: React.FC = () => {
                     className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>🔄 Restart</span>
+                  </button>
+                  <button
+                    onClick={() => setShowForkModal(true)}
+                    className="hbtn bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/50 text-[#00b4d8] text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    title="Branch Detonation into Child Fork"
+                  >
+                    <span>🔱 Fork</span>
                   </button>
                 </div>
               </div>
@@ -741,6 +758,11 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showRestartModal}
         onClose={() => setShowRestartModal(false)}
         onRestart={() => restartScenario()}
+      />
+      <ForkSessionModal
+        isOpen={showForkModal}
+        onClose={() => setShowForkModal(false)}
+        parentSessionId={session.id}
       />
       <LicenseInfoModal
         isOpen={showLicenseModal}

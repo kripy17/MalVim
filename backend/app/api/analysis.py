@@ -203,3 +203,23 @@ async def analyze_document_endpoint(
     except Exception as exc:
         logger.warning("Document triage error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Document analysis failed: {exc}")
+
+
+class DifferentialAnalysisRequest(BaseModel):
+    session_a_id: str
+    session_b_id: str
+
+
+@router.post("/differential", status_code=status.HTTP_200_OK)
+async def compare_sessions_differential(
+    payload: DifferentialAnalysisRequest,
+) -> dict[str, Any]:
+    """Execute side-by-side behavioral matrix diff and evasion analysis between two sessions."""
+    from ..analysis.differential import DifferentialAnalyzer
+    try:
+        rep = DifferentialAnalyzer.compare_sessions(payload.session_a_id, payload.session_b_id)
+        return rep.to_dict()
+    except Exception as exc:
+        logger.exception("Differential analysis error: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Differential analysis failed: {exc}")
+

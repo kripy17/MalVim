@@ -1877,5 +1877,113 @@ async def get_session_malpedia(session_id: str) -> dict[str, Any]:
     }
 
 
+class ForkSessionRequest(BaseModel):
+    branch_name: str = Field(default="", description="Human-readable branch label")
+    time_shift_sec: int = Field(default=0, ge=0, description="Time fast-forward jump in seconds")
+    c2_responder_rule: dict[str, Any] | None = Field(default=None, description="Custom simulated C2 responder rule")
+    simulated_input: str = Field(default="", description="Simulated user or agent input keystrokes/stdin")
+    description: str = Field(default="", description="Analyst reason or branch notes")
+
+
+@router.post("/{session_id}/fork")
+async def fork_session_endpoint(
+    session_id: str,
+    payload: ForkSessionRequest,
+) -> dict[str, Any]:
+    """Branch a running or completed session at timestamp T into a child fork."""
+    manager = get_manager()
+    try:
+        from ..hypervisor.models import ForkOptions
+        options = ForkOptions(
+            branch_name=payload.branch_name,
+            time_shift_sec=payload.time_shift_sec,
+            c2_responder_rule=payload.c2_responder_rule,
+            simulated_input=payload.simulated_input,
+            description=payload.description,
+        )
+        child = await manager.fork_session(session_id, options)
+        return {
+            "status": "forked",
+            "parent_session_id": session_id,
+            "child_session_id": child.session_id,
+            "branch_name": child.fork_metadata.branch_name if child.fork_metadata else payload.branch_name,
+            "vnc_port": child.vnc_port,
+            "ws_port": child.ws_port,
+            "fork_metadata": child.fork_metadata.to_dict() if child.fork_metadata else None,
+        }
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Parent session {session_id} not found")
+    except Exception as exc:
+        logger.error("Fork session failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Failed to fork session: {exc}")
+
+
+@router.get("/{session_id}/forks")
+async def get_session_forks_endpoint(session_id: str) -> dict[str, Any]:
+    """Retrieve all child branches forked from this session."""
+    manager = get_manager()
+    forks = manager.get_session_forks(session_id)
+    return {
+        "session_id": session_id,
+        "forks": forks,
+        "count": len(forks),
+    }
+
+
+class DifferentialDetonateRequest(BaseModel):
+    sample_sha256: str = Field(..., description="Target sample SHA256")
+    profile_a: str = Field(default="linux_alpine", description="First OS/environment profile")
+    profile_b: str = Field(default="linux_ubuntu", description="Second OS/environment profile")
+
+
+@router.post("/differential_detonate")
+async def differential_detonate_endpoint(
+    payload: DifferentialDetonateRequest,
+) -> dict[str, Any]:
+    """Queue parallel differential detonations of a sample under two distinct environment profiles."""
+    from ..db.vault import ThreatVault
+    vault = ThreatVault.get_instance()
+    entry = None
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT session_id FROM sessions WHERE sample_sha256 = ? LIMIT 1", (payload.sample_sha256,))
+        row = cursor.fetchone()
+        if row:
+            entry = vault.get_entry(row["session_id"])
+
+    manager = get_manager()
+    sess_a_id = f"diff_a_{uuid.uuid4().hex[:6]}"
+    sess_b_id = f"diff_b_{uuid.uuid4().hex[:6]}"
+
+    from ..hypervisor.models import OSProfile, SessionConfig
+    def _parse_profile(prof_str: str) -> OSProfile:
+        p = prof_str.lower()
+        if "ubuntu" in p:
+            return OSProfile.LINUX_UBUNTU
+        if "win11" in p or "windows_11" in p:
+            return OSProfile.WINDOWS_11
+        if "win" in p:
+            return OSProfile.WINDOWS_10
+        return OSProfile.LINUX_ALPINE
+
+    cfg_a = SessionConfig(session_id=sess_a_id, os_profile=_parse_profile(payload.profile_a))
+    cfg_b = SessionConfig(session_id=sess_b_id, os_profile=_parse_profile(payload.profile_b))
+
+    try:
+        session_a = await manager.create_session(cfg_a)
+        session_b = await manager.create_session(cfg_b)
+        return {
+            "status": "queued",
+            "sample_sha256": payload.sample_sha256,
+            "session_a_id": session_a.session_id,
+            "session_b_id": session_b.session_id,
+            "profile_a": payload.profile_a,
+            "profile_b": payload.profile_b,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to queue differential detonation: {exc}")
+
+
+
 
 

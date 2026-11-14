@@ -12,6 +12,7 @@ import logging
 import os
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -189,6 +190,37 @@ class ThreatVault:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_sim_attack ON vault_similarity(attack_seq_hash)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_sim_sha ON vault_similarity(sample_sha256)")
 
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS vault_forks (
+                    fork_id TEXT PRIMARY KEY,
+                    parent_session_id TEXT NOT NULL,
+                    child_session_id TEXT NOT NULL,
+                    branch_name TEXT NOT NULL,
+                    forked_at_timestamp REAL NOT NULL,
+                    forked_at_sec REAL NOT NULL,
+                    options TEXT DEFAULT '{}',
+                    created_at REAL NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_forks_parent ON vault_forks(parent_session_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_forks_child ON vault_forks(child_session_id)")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS vault_retro_hunts (
+                    hunt_id TEXT PRIMARY KEY,
+                    rule_type TEXT NOT NULL,
+                    rule_title TEXT NOT NULL,
+                    rule_content TEXT NOT NULL,
+                    scanned_sessions_count INTEGER NOT NULL,
+                    matched_sessions_count INTEGER NOT NULL,
+                    execution_time_ms REAL NOT NULL,
+                    matches TEXT DEFAULT '[]',
+                    created_at REAL NOT NULL,
+                    created_at_iso TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_retro_created ON vault_retro_hunts(created_at)")
+
         logger.debug("Initialized Threat Vault SQLite database at %s", self.db_path)
         self.purge_test_entries()
 
@@ -223,6 +255,8 @@ class ThreatVault:
             purged = cursor.rowcount
             cursor.execute("DELETE FROM vault_iocs WHERE session_id NOT IN (SELECT session_id FROM sessions)")
             cursor.execute("DELETE FROM vault_similarity WHERE session_id NOT IN (SELECT session_id FROM sessions)")
+            cursor.execute("DELETE FROM vault_forks WHERE parent_session_id NOT IN (SELECT session_id FROM sessions)")
+            cursor.execute("DELETE FROM vault_retro_hunts WHERE hunt_id LIKE 'hunt_test_%'")
         if purged > 0:
             logger.info("Purged %d test/synthetic records from Threat Vault at %s", purged, self.db_path)
         return purged
@@ -388,6 +422,46 @@ class ThreatVault:
                 entry.created_at,
             ),
         )
+
+    def archive_entry(self, entry: VaultEntry) -> VaultEntry:
+        """Insert or update a complete VaultEntry directly into the database."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sessions (
+                    session_id, created_at, created_at_iso, sample_name, sample_sha256,
+                    sample_md5, sample_size, os_profile, verdict_score, verdict_severity,
+                    verdict_confidence, detected_rat, detected_signatures, mitre_techniques,
+                    ioc_summary, report_html_path, report_json_path, events_count,
+                    network_sinks_count, keyframes_count, full_bundle
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.session_id,
+                    entry.created_at,
+                    entry.created_at_iso,
+                    entry.sample_name,
+                    entry.sample_sha256,
+                    entry.sample_md5,
+                    entry.sample_size,
+                    entry.os_profile,
+                    entry.verdict_score,
+                    entry.verdict_severity,
+                    entry.verdict_confidence,
+                    entry.detected_rat,
+                    json.dumps(entry.detected_signatures),
+                    json.dumps(entry.mitre_techniques),
+                    json.dumps(entry.ioc_summary),
+                    entry.report_html_path,
+                    entry.report_json_path,
+                    entry.events_count,
+                    entry.network_sinks_count,
+                    entry.keyframes_count,
+                    json.dumps(entry.full_bundle),
+                ),
+            )
+            self._index_session_iocs_and_similarity(conn, entry, entry.full_bundle or {})
+        return entry
 
     def archive_session(self, session: Any) -> VaultEntry:
         """Extract all intelligence from an active or finished session and write to vault."""
@@ -765,6 +839,7 @@ class ThreatVault:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM vault_iocs WHERE session_id = ?", (session_id,))
             cursor.execute("DELETE FROM vault_similarity WHERE session_id = ?", (session_id,))
+            cursor.execute("DELETE FROM vault_forks WHERE parent_session_id = ? OR child_session_id = ?", (session_id, session_id))
             cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             return cursor.rowcount > 0
 
@@ -794,3 +869,149 @@ class ThreatVault:
             "clean_count": clean,
             "unique_samples": unique_samples,
         }
+
+    def record_fork(
+        self,
+        parent_session_id: str,
+        child_session_id: str,
+        branch_name: str,
+        forked_at_timestamp: float,
+        forked_at_sec: float,
+        options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Index a parent-child session fork relation into Threat Vault."""
+        fork_id = f"fork_{uuid.uuid4().hex[:10]}"
+        now = time.time()
+        opts_json = json.dumps(options or {})
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO vault_forks
+                (fork_id, parent_session_id, child_session_id, branch_name, forked_at_timestamp, forked_at_sec, options, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fork_id,
+                    parent_session_id,
+                    child_session_id,
+                    branch_name,
+                    forked_at_timestamp,
+                    forked_at_sec,
+                    opts_json,
+                    now,
+                ),
+            )
+        return {
+            "fork_id": fork_id,
+            "parent_session_id": parent_session_id,
+            "child_session_id": child_session_id,
+            "branch_name": branch_name,
+            "forked_at_timestamp": forked_at_timestamp,
+            "forked_at_sec": round(forked_at_sec, 2),
+            "options": options or {},
+        }
+
+    def get_forks_for_session(self, parent_session_id: str) -> list[dict[str, Any]]:
+        """Retrieve all child branches forked from a parent session."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM vault_forks WHERE parent_session_id = ? ORDER BY created_at ASC",
+                (parent_session_id,),
+            )
+            rows = cursor.fetchall()
+            forks = []
+            for r in rows:
+                opts = {}
+                try:
+                    opts = json.loads(r["options"]) if r["options"] else {}
+                except Exception:
+                    pass
+                forks.append({
+                    "fork_id": r["fork_id"],
+                    "parent_session_id": r["parent_session_id"],
+                    "child_session_id": r["child_session_id"],
+                    "branch_name": r["branch_name"],
+                    "forked_at_timestamp": r["forked_at_timestamp"],
+                    "forked_at_sec": round(r["forked_at_sec"], 2),
+                    "options": opts,
+                    "created_at": r["created_at"],
+                })
+            return forks
+
+    def record_retro_hunt(
+        self,
+        hunt_id: str,
+        rule_type: str,
+        rule_title: str,
+        rule_content: str,
+        scanned_sessions_count: int,
+        matched_sessions_count: int,
+        execution_time_ms: float,
+        matches: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Index a completed retrospective rule hunt."""
+        now = time.time()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        matches_json = json.dumps(matches or [])
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO vault_retro_hunts
+                (hunt_id, rule_type, rule_title, rule_content, scanned_sessions_count, matched_sessions_count, execution_time_ms, matches, created_at, created_at_iso)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    hunt_id,
+                    rule_type,
+                    rule_title,
+                    rule_content,
+                    scanned_sessions_count,
+                    matched_sessions_count,
+                    execution_time_ms,
+                    matches_json,
+                    now,
+                    now_iso,
+                ),
+            )
+        return {
+            "hunt_id": hunt_id,
+            "rule_type": rule_type,
+            "rule_title": rule_title,
+            "scanned_sessions_count": scanned_sessions_count,
+            "matched_sessions_count": matched_sessions_count,
+            "execution_time_ms": execution_time_ms,
+            "matches": matches,
+            "created_at": now,
+            "created_at_iso": now_iso,
+        }
+
+    def get_retro_hunt_history(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Retrieve recent retrospective rule hunts."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM vault_retro_hunts ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            )
+            rows = cursor.fetchall()
+            history = []
+            for r in rows:
+                matches_list = []
+                try:
+                    matches_list = json.loads(r["matches"]) if r["matches"] else []
+                except Exception:
+                    pass
+                history.append({
+                    "hunt_id": r["hunt_id"],
+                    "rule_type": r["rule_type"],
+                    "rule_title": r["rule_title"],
+                    "rule_content": r["rule_content"],
+                    "scanned_sessions_count": r["scanned_sessions_count"],
+                    "matched_sessions_count": r["matched_sessions_count"],
+                    "execution_time_ms": r["execution_time_ms"],
+                    "matches": matches_list,
+                    "created_at": r["created_at"],
+                    "created_at_iso": r["created_at_iso"],
+                })
+            return history

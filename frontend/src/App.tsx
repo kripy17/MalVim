@@ -8,6 +8,8 @@ import { VaultView } from './views/VaultView';
 import { SandboxView } from './views/SandboxView';
 import { CyberChefView } from './views/CyberChefView';
 import { ReportView } from './views/ReportView';
+import { DifferentialView } from './views/DifferentialView';
+import { RetroHuntView } from './views/RetroHuntView';
 import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
 import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
 
@@ -40,6 +42,14 @@ const AppLayout: React.FC = () => {
           break;
         case 'report':
           navigate('/report');
+          break;
+        case 'differential':
+          navigate('/differential');
+          break;
+        case 'retro-hunt':
+        case 'retro_hunt':
+        case 'tools/retro-hunt':
+          navigate('/tools/retro-hunt');
           break;
         case 'submissions':
         case 'vault':
@@ -125,6 +135,9 @@ const AppLayout: React.FC = () => {
           <Route path="/cyberchef" element={<Navigate to="/tools/cyberchef" replace />} />
           <Route path="/report" element={<ReportView />} />
           <Route path="/report/:sessionId" element={<ReportView />} />
+          <Route path="/differential" element={<DifferentialView />} />
+          <Route path="/tools/retro-hunt" element={<RetroHuntView />} />
+          <Route path="/retro-hunt" element={<Navigate to="/tools/retro-hunt" replace />} />
           <Route path="*" element={<Navigate to="/welcome" replace />} />
         </Routes>
       </main>

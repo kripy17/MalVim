@@ -8,6 +8,8 @@ import {
   Plus,
   HelpCircle,
   Shield,
+  Split,
+  SearchCode,
 } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 
@@ -23,7 +25,9 @@ export const NavigationRail: React.FC = () => {
     currentPath.startsWith('/sandbox') ||
     currentPath === '/vault' ||
     currentPath.startsWith('/tools/cyberchef') ||
-    currentPath === '/cyberchef';
+    currentPath === '/cyberchef' ||
+    currentPath.startsWith('/differential') ||
+    currentPath.startsWith('/tools/retro-hunt');
 
   const { setShowDetonateModal, setShowHotkeyHelpModal, wsConnected } = useTelemetryContext();
 
@@ -40,6 +44,18 @@ export const NavigationRail: React.FC = () => {
       icon: Monitor,
       title: 'QEMU KVM Interactive Cockpit',
       status: wsConnected ? 'live' : undefined,
+    },
+    {
+      label: 'Differential Matrix',
+      path: '/differential',
+      icon: Split,
+      title: 'Multi-Environment Differential Detonation Matrix',
+    },
+    {
+      label: 'Retroactive Hunter',
+      path: '/tools/retro-hunt',
+      icon: SearchCode,
+      title: 'Threat Vault Retroactive Rule Hunter (Sigma/YARA)',
     },
     {
       label: 'CyberChef Studio',
@@ -62,6 +78,8 @@ export const NavigationRail: React.FC = () => {
     if (path === '/vault' && currentPath === '/vault') return true;
     if (path === '/tools/cyberchef' && (currentPath === '/tools/cyberchef' || currentPath === '/cyberchef')) return true;
     if (path === '/report' && (currentPath === '/report' || currentPath.startsWith('/report/'))) return true;
+    if (path === '/differential' && currentPath.startsWith('/differential')) return true;
+    if (path === '/tools/retro-hunt' && currentPath.startsWith('/tools/retro-hunt')) return true;
     return false;
   };
 

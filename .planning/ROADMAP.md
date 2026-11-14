@@ -52,8 +52,13 @@
 - 1-Click External Threat Intelligence Pivots (`threatIntelPivots.ts`, `IntelPivotDropdown.tsx`) across VirusTotal, MalwareBazaar, ThreatFox, AlienVault OTX, Shodan, AbuseIPDB, Censys, IPinfo, URLhaus, Cisco Talos, and WHOIS.
 - Global process-scoped click-to-filter banner (`🔍 FILTER ACTIVE: Process PID ${selectedPid}`) filtering Actions / Network Sinks view, highlighting process tree, and adding DuckDB PID filter helper in SQL Hunt.
 
-### Phase 23 (Milestone v2.0 — Master Phase 16: Mid-Run Forking & Differential Detonation) — Planned
-- Snapshot-based mid-run branching (`T` -> $N$ parallel child forks), differential detonation comparison matrix (Admin vs Standard, US vs CIS locale), retroactive Vault Sigma/YARA hunting, and experimental QEMU `-icount rr`.
+### Phase 23 (Milestone v2.0 — Master Phase 16: Mid-Run Forking & Differential Detonation) — Completed
+- Mid-Run Forking Engine (`overlay.py`, `session_manager.py`, `models.py`) supporting instantaneous branching at execution timestamp $T$ via copy-on-write QCOW2 overlay chaining (`qemu-img create -f qcow2 -b <parent> -F qcow2 <child>`) with full parent telemetry and process DAG inheritance.
+- Differential Detonation Matrix Engine (`differential.py`) computing automated process execution DAG diffs, network sink diffs, and dropped artifact comparisons, with automated evasion heuristic alerts for Geofencing/Anti-CIS, Privilege Gating, Network Egress Gating, and Time Evasion.
+- High-velocity Threat Vault Retroactive Hunting Engine (`retro_hunter.py`) with parallel ad-hoc Sigma (YAML) and YARA execution across historical session repositories in sub-2.0s with exact event and command-line citations.
+- Deterministic QEMU `-icount rr` record/replay harness (`qemu_replay.py`) with automatic TCG software emulation enforcement.
+- Cockpit `ForkSessionModal.tsx` supporting Time Fast-Forward (+1h, +1d, +30d), C2 Responder tasking injection, and Interactive Forking, with top-level badge indicator in Cockpit.
+- Dedicated interactive side-by-side Differential Matrix view (`DifferentialView.tsx`, route `/differential`) and Retroactive Rule Hunter (`RetroHuntView.tsx`, route `/tools/retro-hunt`) with navigation rail integration and 0 horizontal overflow at 1440×900.
 
 ### Phase 24 (Milestone v2.1 — Master Phase 17: Volatility 3 Forensics & Auto Rule Synthesis) — Planned
 - Volatility 3 keyframe memory analysis (`pslist` vs `psscan`, `malfind`, `netscan`, SSDT hooks), $T_1 \leftrightarrow T_2$ segment diffs.

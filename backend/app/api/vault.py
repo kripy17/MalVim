@@ -87,6 +87,44 @@ async def get_session_indicators_cross_pivots(
     }
 
 
+class RetroHuntApiRequest(BaseModel):
+    rule_type: str = Field(default="sigma", description="Rule type: sigma or yara")
+    rule_content: str = Field(..., description="YAML Sigma rule or YARA rule text")
+    max_sessions: int = Field(default=200, ge=1, le=1000, description="Max historical sessions to scan")
+
+
+@router.post("/retro_hunt")
+async def execute_vault_retro_hunt(
+    payload: RetroHuntApiRequest,
+) -> dict[str, Any]:
+    """Execute ad-hoc Sigma or YARA detection rule scan across historical Threat Vault runs."""
+    from ..analysis.retro_hunter import RetroHunter
+    try:
+        if payload.rule_type.lower() == "yara":
+            res = RetroHunter.hunt_yara(payload.rule_content, limit_sessions=payload.max_sessions)
+        else:
+            res = RetroHunter.hunt_sigma(payload.rule_content, limit_sessions=payload.max_sessions)
+        return res.to_dict()
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
+    except Exception as exc:
+        logger.exception("Retro-hunt failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Retro-hunt execution error: {exc}")
+
+
+@router.get("/retro_hunt/history")
+async def get_retro_hunt_history(
+    limit: int = Query(default=50, ge=1, le=200, description="Max past hunts to return"),
+) -> dict[str, Any]:
+    """Retrieve history of past retrospective threat hunts."""
+    vault = ThreatVault.get_instance()
+    history = vault.get_retro_hunt_history(limit=limit)
+    return {
+        "history": history,
+        "count": len(history),
+    }
+
+
 @router.get("/{session_id}")
 async def get_vault_session(session_id: str) -> dict[str, Any]:
     """Retrieve full historical detonation record including rehydratable bundle."""
