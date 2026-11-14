@@ -285,6 +285,8 @@ export const AnalystCockpit: React.FC = () => {
           setActiveCausalityTab('iocs');
         } else if (e.key === '6') {
           setActiveCausalityTab('attack');
+        } else if (e.key === '7') {
+          setActiveCausalityTab('c2');
         }
       }
     };

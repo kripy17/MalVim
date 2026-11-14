@@ -1358,3 +1358,114 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
     }
     return Response(content=content, media_type="application/octet-stream", headers=headers)
 
+
+# ---------------------------------------------------------------------------
+# Phase 20: Protocol Simulation & Interactive C2 Emulation Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{session_id}/c2/rules")
+async def get_session_c2_rules(session_id: str) -> dict[str, Any]:
+    """Retrieve all scriptable C2 emulation rules for this session."""
+    from ..network.c2_responder import get_c2_responder
+    responder = get_c2_responder(session_id)
+    return {
+        "session_id": session_id,
+        "rules": [r.to_dict() for r in responder.get_rules()],
+        "count": len(responder.rules),
+    }
+
+
+@router.post("/{session_id}/c2/rules")
+async def save_session_c2_rule(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Create or update a scriptable C2 emulation rule for this session."""
+    from ..network.c2_responder import C2Rule, get_c2_responder
+    responder = get_c2_responder(session_id)
+    rule = C2Rule.from_dict(payload)
+    saved_rule = responder.add_rule(rule)
+    return {
+        "session_id": session_id,
+        "status": "saved",
+        "rule": saved_rule.to_dict(),
+    }
+
+
+@router.delete("/{session_id}/c2/rules/{rule_id}")
+async def delete_session_c2_rule(session_id: str, rule_id: str) -> dict[str, Any]:
+    """Delete a scriptable C2 rule by ID."""
+    from ..network.c2_responder import get_c2_responder
+    responder = get_c2_responder(session_id)
+    deleted = responder.delete_rule(rule_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Rule {rule_id} not found")
+    return {"session_id": session_id, "deleted": True, "rule_id": rule_id}
+
+
+@router.get("/{session_id}/c2/activity")
+async def get_session_c2_activity(session_id: str) -> dict[str, Any]:
+    """Retrieve live log of intercepted and script-answered C2 communications."""
+    from ..network.c2_responder import get_c2_responder
+    responder = get_c2_responder(session_id)
+    return {
+        "session_id": session_id,
+        "activity": [a.to_dict() for a in responder.activity_log],
+        "count": len(responder.activity_log),
+    }
+
+
+@router.get("/{session_id}/c2/templates")
+async def get_session_c2_templates(session_id: str) -> dict[str, Any]:
+    """Retrieve available built-in adversary C2 response templates."""
+    from ..network.c2_responder import C2_TEMPLATES
+    return {
+        "session_id": session_id,
+        "templates": C2_TEMPLATES,
+    }
+
+
+@router.get("/{session_id}/c2/sinks")
+async def get_session_c2_sinks(session_id: str) -> dict[str, Any]:
+    """Retrieve consolidated status and telemetry across all protocol sinks."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+
+    from ..network.c2_responder import get_c2_responder
+    from ..network.dns_tunneling import get_dns_tunneling_engine
+
+    responder = get_c2_responder(session_id)
+    dns_engine = get_dns_tunneling_engine()
+
+    fake_services_summary: dict[str, Any] = {}
+    if session:
+        fake_services_summary = session.get_fake_services_summary()
+    else:
+        # Check vault if session is archived
+        fake_services_summary = {
+            "smtp_messages": 0,
+            "irc_messages": 0,
+            "captured_credentials": [],
+            "captured_files": [],
+            "captured_ntlm": [],
+            "ports": {"smtp": 20001, "irc": 20002, "ftp": 20003, "smb": 20004},
+        }
+
+    # Extract any C2 fingerprints detected from session network sinks or events
+    c2_fingerprints: list[dict[str, Any]] = []
+    if session:
+        for ev in session.events_history:
+            if ev.target and ev.target.details and "c2_fingerprint" in ev.target.details:
+                fp = ev.target.details["c2_fingerprint"]
+                if fp not in c2_fingerprints:
+                    c2_fingerprints.append(fp)
+
+    return {
+        "session_id": session_id,
+        "fake_services": fake_services_summary,
+        "c2_fingerprints": c2_fingerprints,
+        "c2_rules_count": len([r for r in responder.rules if r.enabled]),
+        "c2_activity_count": len(responder.activity_log),
+        "dns_tunneling_count": len(dns_engine.interaction_history),
+        "dns_tunneling_history": [m.to_dict() for m in dns_engine.interaction_history[-10:]],
+    }
+
+

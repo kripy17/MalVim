@@ -99,6 +99,7 @@ def build_dns_response(
     query_data: bytes,
     sink_ipv4: str = "192.168.100.2",
     sink_ipv6: str = "::1",
+    custom_txt: str | None = None,
 ) -> bytes:
     """Build a compliant RFC 1035 DNS response answering with synthetic sink IP."""
     if len(query_data) < 12:
@@ -127,7 +128,7 @@ def build_dns_response(
         rdata = socket.inet_pton(socket.AF_INET6, sink_ipv6)
         answer_payload = struct.pack(">HHHIH", 0xC00C, 28, 1, 60, len(rdata)) + rdata
     elif qtype == 16:  # Type TXT
-        txt_str = b"malvim-sink"
+        txt_str = (custom_txt or "malvim-sink").encode("utf-8")[:255]
         rdata = bytes([len(txt_str)]) + txt_str
         answer_payload = struct.pack(">HHHIH", 0xC00C, 16, 1, 60, len(rdata)) + rdata
     else:
@@ -169,7 +170,17 @@ class DnsSinkProtocol(asyncio.DatagramProtocol):
                 qtype = struct.unpack(">H", data[question_end : question_end + 2])[0]
 
             type_name = {1: "A", 28: "AAAA", 16: "TXT", 255: "ANY"}.get(qtype, f"TYPE_{qtype}")
-            response_packet = build_dns_response(data, sink_ipv4=self.sink_ip)
+
+            # Check DNS Tunneling
+            tunnel_match = None
+            try:
+                from .dns_tunneling import get_dns_tunneling_engine
+                tunnel_match = get_dns_tunneling_engine().inspect_query(domain, type_name, addr[0])
+            except Exception as tunnel_err:
+                logger.debug("DNS tunneling inspect error: %s", tunnel_err)
+
+            custom_txt = tunnel_match.simulated_task if (tunnel_match and tunnel_match.simulated_task) else None
+            response_packet = build_dns_response(data, sink_ipv4=self.sink_ip, custom_txt=custom_txt)
 
             if self.transport and response_packet:
                 self.transport.sendto(response_packet, addr)
@@ -179,7 +190,13 @@ class DnsSinkProtocol(asyncio.DatagramProtocol):
             is_doh_resolver = any(dom_l == r or dom_l.endswith(f".{r}") for r in DOH_DOT_RESOLVERS)
             is_suspicious = any(dom_l.endswith(s) for s in SUSPICIOUS_DOMAINS)
 
-            if is_doh_resolver:
+            if tunnel_match:
+                severity = "malicious"
+                tags = ["T1071.004", "T1048.003", "dns-tunneling", f"encoding:{tunnel_match.encoding}"]
+                entry_type = "dns_tunnel"
+                entry_status = "sinked"
+                entry_resp = f"{self.sink_ip} [Task: {custom_txt}]" if custom_txt else f"{self.sink_ip} (Tunnel Exfil)"
+            elif is_doh_resolver:
                 severity = "suspicious"
                 tags = ["T1071.004", "T1572", "doh-evasion"]
                 entry_type = "doh"
@@ -213,19 +230,23 @@ class DnsSinkProtocol(asyncio.DatagramProtocol):
                 sni=domain if is_doh_resolver else "",
             )
 
+            target_details: dict[str, Any] = {"client": addr[0], "client_port": addr[1]}
+            if tunnel_match:
+                target_details["tunneling"] = tunnel_match.to_dict()
+
             guest_event = GuestEvent(
                 session_id=self.session_id,
                 timestamp_ns=time.time_ns(),
                 relative_sec=rel_sec,
                 category="network",
-                action="dns_query",
+                action="dns_tunneling" if tunnel_match else "dns_query",
                 actor=ActorInfo(exe="dns_resolver"),
                 target=EventTarget(
                     type="dns",
                     domain=domain,
                     query_type=type_name,
                     addr=self.sink_ip,
-                    details={"client": addr[0], "client_port": addr[1]},
+                    details=target_details,
                 ),
                 tags=tags,
                 severity=severity,

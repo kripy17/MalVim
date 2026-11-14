@@ -83,6 +83,10 @@ MITRE_TACTIC_MAP = {
     "T1622": ("Debugger Evasion", "Defense Evasion", 25),
     "T1012": ("Query Registry", "Discovery", 15),
     "T1124": ("System Time Discovery", "Discovery", 15),
+    "T1048.003": ("Exfiltration Over Non-C2 Protocol", "Exfiltration", 25),
+    "T1187": ("Forced Authentication", "Credential Access", 25),
+    "T1090.003": ("Multi-hop Proxy", "Command and Control", 20),
+    "T1573": ("Encrypted Channel", "Command and Control", 25),
 }
 
 
@@ -295,6 +299,52 @@ def calculate_verdict(
                     })
                     technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
                     dynamic_techniques.add("T1071.004")
+                elif sink.type in ("smtp", "ftp"):
+                    score += 25
+                    score_candidates.append({
+                        "rule": f"Protocol Exfiltration ({sink.type.upper()})",
+                        "technique_id": "T1048.003",
+                        "points": 25,
+                        "reason": f"Intercepted {sink.type.upper()} data exfiltration on sink: {sink.request}",
+                        "category": "exfiltration",
+                    })
+                    technique_counts["T1048.003"] = technique_counts.get("T1048.003", 0) + 1
+                    dynamic_techniques.add("T1048.003")
+                elif sink.type == "smb":
+                    score += 25
+                    score_candidates.append({
+                        "rule": "Forced Authentication (SMB NTLMSSP)",
+                        "technique_id": "T1187",
+                        "points": 25,
+                        "reason": f"Captured NTLM credentials over SMB sink: {sink.request}",
+                        "category": "credential_access",
+                    })
+                    technique_counts["T1187"] = technique_counts.get("T1187", 0) + 1
+                    dynamic_techniques.add("T1187")
+                elif sink.type in ("tor", "socks5"):
+                    score += 20
+                    score_candidates.append({
+                        "rule": "Multi-hop Onion Proxy (Tor)",
+                        "technique_id": "T1090.003",
+                        "points": 20,
+                        "reason": f"Intercepted Tor onion router proxy request: {sink.request}",
+                        "category": "command_and_control",
+                    })
+                    technique_counts["T1090.003"] = technique_counts.get("T1090.003", 0) + 1
+                    dynamic_techniques.add("T1090.003")
+                elif sink.type == "dns_tunnel":
+                    score += 30
+                    score_candidates.append({
+                        "rule": "DNS Tunneling Exfiltration",
+                        "technique_id": "T1071.004",
+                        "points": 30,
+                        "reason": f"Identified encoded DNS tunnel query: {sink.request}",
+                        "category": "command_and_control",
+                    })
+                    technique_counts["T1071.004"] = technique_counts.get("T1071.004", 0) + 1
+                    technique_counts["T1048.003"] = technique_counts.get("T1048.003", 0) + 1
+                    dynamic_techniques.add("T1071.004")
+                    dynamic_techniques.add("T1048.003")
 
             # Process Suricata-style Network IDS alerts on the flow
             sink_alerts = getattr(sink, "ids_alerts", None) or []

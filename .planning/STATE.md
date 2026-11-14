@@ -1,8 +1,8 @@
 # Project State
 
-**Current Milestone**: v1.8 Phishing, Email, & Complex File Harnesses (Phase 19 / Master Phase 12)  
-**Current Phase**: Phase 19 (.eml/.msg Email Forensics, HTML Smuggling & Quishing, Password Archive/Container Harness, LNK Parser, Document Exploit Triager, Preflight Secondary Payloads)  
-**Status**: Completed ✓ (Ready for Phase 20: Protocol Simulation & Interactive C2 Emulation)  
+**Current Milestone**: v1.9 Protocol Simulation & Interactive C2 Emulation (Phase 20 / Master Phase 13)  
+**Current Phase**: Phase 20 (Pure-Python Protocol Sinks, DNS Tunneling Decoder & Downstream Tasking, C2 Fingerprint Engine, Scriptable C2 Responder, Tor SOCKS5 Onion Gateway, Cockpit [ C2 Sinks ] Deck)  
+**Status**: Completed ✓ (Ready for Phase 21: DuckDB Telemetry, OCSF/ECS & SOAR Bundles)  
 **Last Updated**: 2026-11-14  
 
 ## Summary
@@ -27,15 +27,15 @@
   - **Hypervisor Control & VirtIO Guest Shell (`CTRL-01..03`)**: Added `-usb -device usb-tablet`, `_send_qmp()`, `/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`, bidirectional `/exec` across `VirtioReader` + `guest/agent.py` + `guest/win_agent.py`, and `VncDeck` Screen/Terminal tabs + toolbar controls synced with `AnalystCockpit.tsx`.
   - **Detection Engine Expansions (`DET-01..02`)**: Implemented clean-room MIT YAML `SigmaEngine` + 6 starter rules integrated into `verdict.py` `score_breakdown`, GREASE-filtered TLS ClientHello JA3 extraction in `pcap_parser.py`, and DoH/DoT/QUIC + JA3 IDS/blind-spot rules across `dns_sink.py`, `ids_engine.py`, and `blind_spots.py`.
 - **Milestone v1.8 (Phishing, Email, & Complex File Harnesses — Phase 19)**:
-  - **Email Threat Ingestion (`EML-01`)**: Pure-Python RFC 822 / MIME (.eml) and Outlook Compound (.msg via clean-room OLECompoundFile) parsing in `backend/app/analysis/email_parser.py`. Visual header normalization, SPF/DKIM/DMARC status evaluation, chronological hop-relay graph generator with transit delays, safe defanged attachment extraction (`.malware`, `0o644`, SHA-256), and embedded URL extraction. Tags `T1566.001` (Spearphishing Attachment) and `T1566.002` (Spearphishing Link).
-  - **Advanced Phishing, Quishing & HTML Smuggling (`PHISH-01`)**: Extended `backend/app/analysis/phishing.py` with multi-hop redirect tracing, credential harvest form detection, pure-Python 32-bit MurmurHash3 and MD5 favicon hashing, QR code finder pattern scanner, and client-side JavaScript HTML smuggling detector decoding Base64 payloads and defanging executables (`T1027.006`).
-  - **Password Archive & Container Harness (`ARCH-01`)**: Built `backend/app/analysis/archive_extractor.py` handling `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.cab` with automatic password brute-forcing dictionary (`infected`, `malware`, `1234`, `password`, `123456`, context hints), strict zip-bomb caps (250MB, 500 files, depth 5, traversal guard), file permission stripping (`0o644`), and container inspection for `.iso`/`.vhd`/`.img` tagging MOTW evasion (`T1553.005`).
-  - **LNK Shortcut Parser (`LNK-01`)**: Pure-Python MS-SHLLINK binary parser in `backend/app/analysis/lnk_parser.py` extracting target path, command-line arguments, working dir, icon location, show commands (`SW_SHOWMINNOACTIVE`), ExtraData Tracker blocks (MachineID NetBIOS name, Droid GUIDs), whitespace padding tricks, and LOLBin execution triggers (`T1059.001`, `T1059.003`, `T1036.005`, `T1564.001`, `T1204.002`).
-  - **Document Exploit Triager (`DOC-01`)**: Built `backend/app/analysis/document_triager.py` triaging Office OpenXML and OLE2 documents (macro detection, auto-exec hooks `AutoOpen`/`Document_Open`, Shell API triggers), RTF Equation Editor exploits (`CVE-2017-11882` / `\objdata`), PDF active actions (`/JavaScript`, `/Launch`, `/OpenAction`, `/EmbeddedFiles`), and active scripts (`.hta`, `.js`, `.vbs`, `.wsf`).
-  - **Preflight & REST API Integration (`API-01`)**: Integrated Phase 19 triagers into `backend/app/analysis/triage.py` and `static_pipeline.py`. Extracted child binaries automatically register into `session.secondary_payloads` for 1-click child detonation. Created `/api/v1/analysis/{email, phishing/scan, archive/unpack, lnk, document}` endpoints.
-  - **UI Parity & Verification**:
-    - `SampleUploadModal.tsx` and `WelcomeView.tsx` updated to accept complex file extensions with Windows 10 auto-selection.
-    - `ReportView.tsx` displays rich architecture and detected document type in sample metadata.
-    - Frontend build: `(cd frontend && ./node_modules/.bin/tsc -b) && npm --prefix frontend run build` -> 0 errors (3.02s).
-    - Backend test suite: `PYTHONPATH=backend .venv/bin/pytest backend/tests/ -v` -> **206/206 passing tests (100%) in 14.06s**.
-    - Playwright Chromium audit: `node scripts/verify_phase19_ui.cjs` -> 0 errors, 0 overflow at `1440x900`.
+  - Complete email forensics, quishing/HTML smuggling, password-protected archive brute force, LNK parser, and document exploit triage (`206/206` pytest pass).
+- **Milestone v1.9 (Protocol Simulation & Interactive C2 Emulation — Phase 20)**:
+  - **Protocol Sinks (`C2-01`)**: Pure-Python rootless async daemons in `backend/app/network/fake_services.py` for SMTP (ports 25, 587; ESMTP AUTH PLAIN/LOGIN, message body parsing, attachment defanging to `0o644 .malware`), IRC (port 6667; RFC 2812 numerics, `NICK`, `USER`, `JOIN`, `PRIVMSG` extraction), FTP (port 21; `USER`/`PASS` credential capture, `PASV` data channel, `STOR` upload defanging), and SMB/raw TCP (port 445; SMB2 negotiate header synthesis, NTLMSSP authentication capture). Integrated into `session_manager.py` with QEMU `guestfwd` rules on `192.168.100.2`.
+  - **DNS Tunneling Engine (`C2-02`)**: Built `backend/app/network/dns_tunneling.py` computing Shannon entropy for query labels, enforcing length thresholds (>24 chars), decoding Base32/Base64/Hex chunks, and delivering simulated downstream tasking in TXT responses (`T1071.004`, `T1048.003`). Hooked into `backend/app/network/dns_sink.py`.
+  - **C2 Fingerprint Engine (`C2-03`)**: Implemented `backend/app/network/c2_fingerprint.py` with signatures for Cobalt Strike (8-bit URI checksum 92/93, Malleable paths/cookies), Havoc C2 (`0x44454d4f4e` magic marker), Metasploit Meterpreter (reverse HTTP checksum 92), Sliver (procedural asset masquerade), and Mythic (UUID framing). Wired into `http_sink.py` and `verdict.py`.
+  - **Scriptable C2 Responder (`C2-04`)**: Created `backend/app/network/c2_responder.py` rule engine with templates (`Cobalt Strike Stager`, `Kill / Sleep Task`, `Generic Shellcode Inject`, `Mock 200 OK`) and REST endpoints in `sessions.py` (`GET`/`POST`/`DELETE /api/v1/sessions/{id}/c2/rules`, `GET /c2/activity`, `GET /c2/sinks`, `GET /c2/templates`).
+  - **Tor Onion Gateway (`C2-05`)**: Developed `backend/app/network/tor_gateway.py` pure-Python SOCKS5 listener (RFC 1928) intercepting `.onion` darknet destinations and emitting `T1090.003` forensic telemetry without physical network egress.
+  - **Frontend Cockpit Integration (`C2-06`)**: Added `[ C2 Sinks ]` tab in `CausalityDeck.tsx`, built `C2SinksView.tsx` with listener status cards, captured credentials table, stolen files table, C2 fingerprint badges, and interactive rule manager; updated `ReportView.tsx` with C2 emulation section. Keyboard shortcut `7` mapped in `AnalystCockpit.tsx`.
+  - **Verification**:
+    - Frontend build: `tsc -b && vite build` -> **0 errors** (3.14s).
+    - Backend test suite: `pytest backend/tests/ -v` -> **215/215 passing tests (100%) in 14.75s**.
+    - Playwright Chromium visual audit: `node scripts/verify_phase20_ui.cjs` -> **0 errors, 0 overflow at 1440x900**.

@@ -27,8 +27,9 @@ import { NetworkSinksView } from './NetworkSinksView';
 import { AttackMatrixView } from './AttackMatrixView';
 import { IocView } from './IocView';
 import { RegistryView } from './RegistryView';
+import { C2SinksView } from './C2SinksView';
 
-export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack';
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -120,6 +121,16 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               {networkSinks.length}
             </span>
           </div>
+
+          <div
+            onClick={() => handleSelectTab('c2')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'c2' ? 'active' : ''}`}
+          >
+            <span className="whitespace-nowrap">C2 Sinks</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              SIM
+            </span>
+          </div>
         </div>
 
         <div className="proc-filter-right min-w-0 flex-1 justify-end">
@@ -181,6 +192,13 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           />
         )}
         {currentTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}
+        {currentTab === 'c2' && (
+          <C2SinksView
+            sessionId={sessionId}
+            networkSinks={networkSinks}
+            events={events}
+          />
+        )}
       </div>
     </div>
   );

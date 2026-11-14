@@ -109,8 +109,13 @@ class HypervisorSession:
         self.network_sinks: list[NetworkSinkEntry] = []
         self.http_sink_port = 18000 + (vnc_display % 200)
         self.https_mitm_port = 19000 + (vnc_display % 200)
+        self.smtp_sink_port = 20000 + (vnc_display % 200) * 10 + 1
+        self.irc_sink_port = 20000 + (vnc_display % 200) * 10 + 2
+        self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
+        self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
+        self._fake_services: Any | None = None
         self._pcap_poller_task: asyncio.Task[None] | None = None
         self._last_pcap_size = 0
         self._seen_sink_signatures: set[str] = set()
@@ -278,6 +283,11 @@ class HypervisorSession:
                 f",guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{self.http_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:8080-tcp:127.0.0.1:{self.http_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{self.https_mitm_port}"
+                f",guestfwd=tcp:192.168.100.2:25-tcp:127.0.0.1:{self.smtp_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:587-tcp:127.0.0.1:{self.smtp_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:21-tcp:127.0.0.1:{self.ftp_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:6667-tcp:127.0.0.1:{self.irc_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:445-tcp:127.0.0.1:{self.smb_sink_port}"
             )
             args.extend([
                 "-netdev",
@@ -393,8 +403,28 @@ class HypervisorSession:
                         on_event=_on_http_sink_event,
                     )
                     await self._https_mitm_proxy.start()
+
+                    from ..network.fake_services import FakeServicesManager
+
+                    def _on_fake_service_event(ev: GuestEvent, sink: NetworkSinkEntry) -> None:
+                        sig = f"{sink.type}:{sink.request}"
+                        if sig not in self._seen_sink_signatures:
+                            self.record_network_sink(sink)
+                        self.events_history.append(ev)
+                        self.events_queue.put_nowait(ev)
+
+                    self._fake_services = FakeServicesManager(
+                        session_id=self.session_id,
+                        artifacts_dir=self.session_dir / "captured_artifacts",
+                        on_event=_on_fake_service_event,
+                        smtp_port=self.smtp_sink_port,
+                        irc_port=self.irc_sink_port,
+                        ftp_port=self.ftp_sink_port,
+                        smb_port=self.smb_sink_port,
+                    )
+                    await self._fake_services.start_all()
                 except Exception as err:
-                    logger.warning("Failed to start synthetic HttpSink or HttpsMitmProxy: %s", err)
+                    logger.warning("Failed to start synthetic sinks: %s", err)
 
             self._process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -944,6 +974,24 @@ class HypervisorSession:
         """Aggregate and return real-time session IOC bundle."""
         return extract_iocs_from_session(self)
 
+    def get_fake_services_summary(self) -> dict[str, Any]:
+        """Return consolidated summary of protocol simulation sinks."""
+        if self._fake_services:
+            return self._fake_services.get_summary()
+        return {
+            "smtp_messages": 0,
+            "irc_messages": 0,
+            "captured_credentials": [],
+            "captured_files": [],
+            "captured_ntlm": [],
+            "ports": {
+                "smtp": self.smtp_sink_port,
+                "irc": self.irc_sink_port,
+                "ftp": self.ftp_sink_port,
+                "smb": self.smb_sink_port,
+            },
+        }
+
     @property
     def static_report(self) -> dict[str, Any]:
         """Convenience property exposing static analysis findings and extracted configs."""
@@ -1046,6 +1094,12 @@ class HypervisorSession:
                 await self._https_mitm_proxy.stop()
             except Exception as err:
                 logger.warning("Error stopping HttpsMitmProxy: %s", err)
+
+        if self._fake_services:
+            try:
+                await self._fake_services.stop_all()
+            except Exception as err:
+                logger.warning("Error stopping FakeServicesManager: %s", err)
 
         # Stop VirtIO reader
         if self._virtio_reader:

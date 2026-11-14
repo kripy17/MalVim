@@ -17,18 +17,22 @@
 | **Phase 16** | **v1.5** | — | `827503c` | Windows 10 live detonation validation (`eicar.com`), Q35/Hyper-V flags, Sysmon XML & pe-sieve suite, vault archival | Completed ✓ |
 | **Phase 17** | **v1.6 – v1.6.2** | — | `51e61ea`, `6e5a242` | Server-side PDF dossier (`report.pdf` via Chromium + ReportLab fallback), cold Vault reconstruction hardening, complete cockpit/drawer/modal de-mocking, layout parity (`184/184` pytest pass) | Completed ✓ |
 | **Phase 18** | **v1.7** | Master Phases 10–11 Closure | `b897e04` | `-usb -device usb-tablet`, QMP `stop`/`cont`/`savevm`/`loadvm`/`system_reset` + bidirectional VirtIO guest shell, `VncDeck` Screen/Terminal tabs & VM controls, clean-room MIT YAML `SigmaEngine`, TLS JA3 fingerprinting, DoH/DoT/QUIC evasion blocking/detection (`190/190` pytest pass) | Completed ✓ |
-| **Phase 19** | **v1.8** | Master Phase 12 | Current | Email forensic parser (.eml, .msg, SPF/DKIM/DMARC, hop graph, safe defanging), Quishing & HTML Smuggling (redirects, form harvesters, favicon MurmurHash3, base64 payload carving), Password Archive & Container Harness (.zip, .7z, brute-force dict, MOTW bypass T1553.005), LNK parser (MS-SHLLINK binary, Tracker NetBIOS ID, LOLBins, whitespace padding, icon spoofing), Document Exploit Triager (Office macros, auto-exec hooks, RTF CVE-2017-11882, PDF /JavaScript /Launch), preflight & secondary payload wiring, /api/v1/analysis/* REST endpoints (`206/206` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
+| **Phase 19** | **v1.8** | Master Phase 12 | `9d31908` | Email forensic parser (.eml, .msg, SPF/DKIM/DMARC, hop graph, safe defanging), Quishing & HTML Smuggling (redirects, form harvesters, favicon MurmurHash3, base64 payload carving), Password Archive & Container Harness (.zip, .7z, brute-force dict, MOTW bypass T1553.005), LNK parser (MS-SHLLINK binary, Tracker NetBIOS ID, LOLBins, whitespace padding, icon spoofing), Document Exploit Triager (Office macros, auto-exec hooks, RTF CVE-2017-11882, PDF /JavaScript /Launch), preflight & secondary payload wiring, /api/v1/analysis/* REST endpoints (`206/206` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
+| **Phase 20** | **v1.9** | Master Phase 13 | Current | Pure-Python unprivileged protocol sinks (SMTP, IRC, FTP, SMB guestfwd taps), DNS tunneling entropy & multi-encoding decoder (Base32/64/Hex) with downstream simulated tasking, C2 framework fingerprint engine (Cobalt Strike, Havoc, Meterpreter, Sliver, Mythic), scriptable C2 responder rule engine with REST API, Tor SOCKS5 .onion interceptor (T1090.003), PCAP replayer, and Cockpit [ C2 Sinks ] tab (`215/215` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
 
 ---
 
-## Active & Planned Phases Ledger (Phases 20–27)
+## Active & Planned Phases Ledger (Phases 21–27)
 
-*Next Up: **Phase 20** (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation).*
+*Next Up: **Phase 21** (Milestone v1.10 — Master Phase 14: DuckDB Telemetry, OCSF/ECS & SOAR Bundles).*
 
-### Phase 20 (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation) — Planned
-- Fake SMTP, IRC, FTP, SMB, and raw TCP sinks; DNS tunneling C2 decoder (`TXT`/`NULL`/`MX`).
-- Tor / SOCKS5 transparent isolated egress gateway (`hidden_services`).
-- Live scriptable Python C2 responder, PCAP replay engine, and JA3/JA4/URI C2 framework fingerprinter (Cobalt Strike, Sliver, Havoc, Metasploit, Mythic).
+### Phase 20 (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation) — Completed ✓
+- Pure-Python rootless protocol sinks for SMTP (auth/exfil T1048.003), IRC (botnet commands T1071.001), FTP (USER/PASS, STOR upload defanging), SMB (SMB2 negotiation, NTLMSSP auth T1187).
+- DNS tunneling detection (Shannon entropy, length thresholds, Base32/64/Hex decoding) & downstream tasking in TXT responses.
+- C2 framework fingerprint engine (Cobalt Strike checksum 92/93, Havoc 0x44454d4f4e, Meterpreter, Sliver, Mythic).
+- Scriptable C2 response rule engine with templates and REST endpoints (`GET`/`POST`/`DELETE /api/v1/sessions/{id}/c2/rules`, `GET /c2/activity`, `GET /c2/sinks`).
+- Tor SOCKS5 transparent isolated gateway intercepting .onion destinations (T1090.003).
+- Frontend Cockpit `[ C2 Sinks ]` tab with listener statuses, captured credentials table, stolen files table, C2 fingerprints, and scriptable rule manager.
 
 ### Phase 21 (Milestone v1.10 — Master Phase 14: DuckDB Telemetry, OCSF/ECS & SOAR Bundles) — Planned
 - In-process DuckDB + Parquet telemetry engine with interactive UI SQL Hunt Bar.

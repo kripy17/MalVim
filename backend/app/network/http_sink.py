@@ -163,9 +163,46 @@ class HttpSink:
             if content_length > 0:
                 body_bytes = await reader.read(min(content_length, 65536))
 
-            # Handle CONNECT proxy tunneling
+            # Check scriptable C2 responder
+            c2_match = None
+            proto_name = "https" if self.is_ssl else "http"
+            try:
+                from .c2_responder import get_c2_responder
+                c2_match = get_c2_responder(self.session_id).match(
+                    protocol=proto_name,
+                    method=method,
+                    path=path,
+                    headers=headers,
+                    body=body_bytes,
+                    client_ip=client_ip,
+                    start_time=self.start_time,
+                )
+            except Exception as resp_err:
+                logger.debug("C2 responder match error: %s", resp_err)
+
+            # Check C2 Framework Fingerprints
+            c2_fp = None
+            try:
+                from .c2_fingerprint import fingerprint_c2_request
+                c2_fp = fingerprint_c2_request(method=method, path=path, headers=headers, body=body_bytes)
+            except Exception as fp_err:
+                logger.debug("C2 fingerprint check error: %s", fp_err)
+
+            # Handle CONNECT proxy tunneling or HTTP response
             if method == "CONNECT":
                 response = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+                writer.write(response)
+                await writer.drain()
+            elif c2_match:
+                status_code, resp_hdrs, body_content, delay_ms = c2_match
+                if delay_ms > 0:
+                    await asyncio.sleep(delay_ms / 1000.0)
+                status_line = f"HTTP/1.1 {status_code} OK\r\n" if status_code == 200 else f"HTTP/1.1 {status_code} Response\r\n"
+                resp_hdrs_str = "".join(f"{k}: {v}\r\n" for k, v in resp_hdrs.items())
+                if "content-length" not in [k.lower() for k in resp_hdrs]:
+                    resp_hdrs_str += f"Content-Length: {len(body_content)}\r\n"
+                resp_hdrs_str += "Connection: close\r\n\r\n"
+                response = (status_line + resp_hdrs_str).encode("ascii", errors="replace") + body_content
                 writer.write(response)
                 await writer.drain()
             else:
@@ -209,14 +246,32 @@ class HttpSink:
                 logger.warning("Error checking honeytokens on HTTP flow: %s", err)
 
             is_suspicious = is_suspicious_agent or is_suspicious_path or bool(honeytoken_events)
-            severity = "malicious" if honeytoken_events else ("suspicious" if is_suspicious else "info")
-            tags = ["T1071.001", "c2-http"] if is_suspicious else ["http-traffic"]
-            if honeytoken_events:
-                tags.extend(["infostealer", "honeytoken:tripped", "T1555", "T1048"])
+            if c2_fp:
+                severity = "malicious"
+                tags = [c2_fp.technique_id, f"c2:{c2_fp.framework.lower().replace(' ', '_')}"]
+                tags.extend([f"indicator:{ind}" for ind in c2_fp.matched_indicators[:2]])
+            elif honeytoken_events:
+                severity = "malicious"
+                tags = ["T1071.001", "infostealer", "honeytoken:tripped", "T1555", "T1048"]
+            elif is_suspicious:
+                severity = "suspicious"
+                tags = ["T1071.001", "c2-http"]
+            else:
+                severity = "info"
+                tags = ["http-traffic"]
+
+            if c2_match:
+                tags.append("c2-responder:matched")
 
             rel_sec = round(time.time() - self.start_time, 3)
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             traffic_type = "https" if self.is_ssl else "http"
+
+            resp_status_text = "200 OK"
+            if c2_fp:
+                resp_status_text = f"200 OK ({c2_fp.framework})"
+            elif c2_match and c2_match[0] != 200:
+                resp_status_text = f"{c2_match[0]} Custom C2 Response"
 
             sink_entry = NetworkSinkEntry(
                 id=str(uuid.uuid4())[:8],
@@ -224,31 +279,40 @@ class HttpSink:
                 relative_sec=rel_sec,
                 type=traffic_type,
                 request=f"{method} {path}",
-                response="200 OK",
+                response=resp_status_text,
                 bytes=total_header_bytes + len(body_bytes) + len(response),
                 status="sinked",
             )
+
+            target_details = {
+                "method": method,
+                "path": path,
+                "protocol": proto,
+                "user_agent": user_agent,
+                "headers": headers,
+                "body_preview": body_bytes[:100].decode("utf-8", errors="replace"),
+            }
+            if c2_fp:
+                target_details["c2_fingerprint"] = c2_fp.to_dict()
+            if c2_match:
+                target_details["c2_rule_matched"] = {
+                    "status_code": c2_match[0],
+                    "headers": c2_match[1],
+                }
 
             guest_event = GuestEvent(
                 session_id=self.session_id,
                 timestamp_ns=time.time_ns(),
                 relative_sec=rel_sec,
                 category="network",
-                action="http_request",
+                action="c2_traffic" if c2_fp else "http_request",
                 actor=ActorInfo(exe="http_client"),
                 target=EventTarget(
                     type="socket",
                     addr=client_ip,
                     port=self.port,
                     protocol="TCP",
-                    details={
-                        "method": method,
-                        "path": path,
-                        "protocol": proto,
-                        "user_agent": user_agent,
-                        "headers": headers,
-                        "body_preview": body_bytes[:100].decode("utf-8", errors="replace"),
-                    },
+                    details=target_details,
                 ),
                 tags=tags,
                 severity=severity,

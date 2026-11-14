@@ -14,6 +14,7 @@ export const ReportView: React.FC = () => {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [c2SinksData, setC2SinksData] = useState<any>(null);
 
   useEffect(() => {
     if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === session.id) {
@@ -158,6 +159,20 @@ export const ReportView: React.FC = () => {
   const activeSessionId = (targetSessionId && targetSessionId !== 'standby')
     ? targetSessionId
     : (session.id !== 'standby' ? session.id : 'standby');
+
+  useEffect(() => {
+    if (!activeSessionId || activeSessionId === 'standby') return;
+    let isMounted = true;
+    fetch(`/api/v1/sessions/${activeSessionId}/c2/sinks`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setC2SinksData(data);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSessionId]);
 
   const handlePrint = () => {
     window.print();
@@ -538,6 +553,113 @@ export const ReportView: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {/* Section 4: Adversary Protocol Sinks & Interactive C2 Emulation */}
+        {c2SinksData && (
+          <div className="report-section-card">
+            <div className="report-card-header">
+              <div className="report-card-title">
+                <span style={{ color: '#00d2ff' }}>🛡️</span>
+                <span>Adversary Protocol Sinks &amp; C2 Emulation Dossier</span>
+              </div>
+              <button
+                className="hbtn"
+                onClick={() => navigate(activeSessionId !== 'standby' ? `/sandbox?session=${activeSessionId}` : '/sandbox')}
+              >
+                Inspect in Cockpit C2 Deck ›
+              </button>
+            </div>
+
+            {/* C2 Frameworks Attribution */}
+            {c2SinksData.c2_fingerprints && c2SinksData.c2_fingerprints.length > 0 && (
+              <div style={{ marginBottom: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#f39c12', textTransform: 'uppercase', marginBottom: '8px' }}>
+                  Identified Adversary C2 Frameworks ({c2SinksData.c2_fingerprints.length})
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '8px' }}>
+                  {c2SinksData.c2_fingerprints.map((fp: any, idx: number) => (
+                    <div key={idx} style={{ background: '#112233', border: '1px solid #1e3a5f', borderRadius: '4px', padding: '10px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={{ fontWeight: 700, color: '#00d2ff' }}>{fp.framework}</span>
+                        <span style={{ fontSize: '10px', background: '#0a1929', color: '#2ecc71', padding: '2px 6px', borderRadius: '3px' }}>
+                          {Math.round((fp.confidence || 0.9) * 100)}% Match
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#9bb7d4', fontFamily: 'var(--font-mono)' }}>
+                        Technique: {fp.technique_id}
+                      </div>
+                      {fp.matched_indicators && (
+                        <div style={{ fontSize: '10px', color: '#799ab8', marginTop: '4px' }}>
+                          {fp.matched_indicators.join(' • ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Captured Credentials List */}
+            {c2SinksData.fake_services?.captured_credentials && c2SinksData.fake_services.captured_credentials.length > 0 && (
+              <div style={{ marginBottom: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#e74c3c', textTransform: 'uppercase', marginBottom: '8px' }}>
+                  Stolen Credentials Intercepted in Sinks ({c2SinksData.fake_services.captured_credentials.length})
+                </div>
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>PROTOCOL</th>
+                      <th>USERNAME</th>
+                      <th>PASSWORD / HASH</th>
+                      <th>CLIENT IP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c2SinksData.fake_services.captured_credentials.map((c: any, idx: number) => (
+                      <tr key={idx}>
+                        <td style={{ color: '#00d2ff', fontWeight: 700 }}>{c.protocol}</td>
+                        <td style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>{c.username}</td>
+                        <td style={{ color: '#e74c3c', fontFamily: 'var(--font-mono)' }}>{c.password || '[NTLM Capture]'}</td>
+                        <td style={{ color: '#9bb7d4', fontFamily: 'var(--font-mono)' }}>{c.client_ip}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Captured Files List */}
+            {c2SinksData.fake_services?.captured_files && c2SinksData.fake_services.captured_files.length > 0 && (
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#00d2ff', textTransform: 'uppercase', marginBottom: '8px' }}>
+                  Defanged Exfiltrated Uploads ({c2SinksData.fake_services.captured_files.length})
+                </div>
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>ORIGINAL FILE</th>
+                      <th>DEFANGED NAME</th>
+                      <th>PROTOCOL</th>
+                      <th>SIZE</th>
+                      <th>SHA256</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c2SinksData.fake_services.captured_files.map((f: any, idx: number) => (
+                      <tr key={idx}>
+                        <td style={{ color: '#fff' }}>{f.filename}</td>
+                        <td style={{ color: '#f39c12', fontFamily: 'var(--font-mono)' }}>{f.defanged_name}</td>
+                        <td style={{ color: '#00d2ff' }}>{f.protocol}</td>
+                        <td>{f.size_bytes} B</td>
+                        <td><code style={{ fontSize: '10px' }}>{f.sha256}</code></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <ExportReportModal
