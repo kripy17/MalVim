@@ -20,7 +20,16 @@ from ..core.config import settings
 from ..hypervisor.models import OSProfile, SessionConfig, SessionStatus
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
 from ..network.pcap_parser import parse_pcap_file
-from ..telemetry.models import GuestEvent
+from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from ..telemetry.duckdb_engine import DuckDBAnalyticsEngine, SQL_PRESETS, export_session_to_parquet
+from ..telemetry.ocsf_normalizer import events_to_ocsf, events_to_ocsf_ndjson
+from ..telemetry.ecs_normalizer import events_to_ecs, events_to_ecs_ndjson
+from ..reporting.stix_exporter import export_stix_json
+from ..reporting.misp_exporter import export_misp_json
+from ..reporting.openioc_exporter import export_openioc_xml
+from ..reporting.case_bundle import build_case_bundle
+from ..integrations.soar_forwarders import forward_session_telemetry
+from ..telemetry.annotations import AnalystNote, load_notes, save_note, delete_note, update_note
 
 logger = logging.getLogger("malvim.api.sessions")
 
@@ -1467,5 +1476,347 @@ async def get_session_c2_sinks(session_id: str) -> dict[str, Any]:
         "dns_tunneling_count": len(dns_engine.interaction_history),
         "dns_tunneling_history": [m.to_dict() for m in dns_engine.interaction_history[-10:]],
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 21: DuckDB Columnar Engine, OCSF/ECS, Case Bundles, SOAR & Notes
+# ---------------------------------------------------------------------------
+
+
+class SqlQueryRequest(BaseModel):
+    query: str = Field(..., description="Read-only SQL query against events and network_sinks")
+    timeout_ms: int = Field(default=1000, ge=50, le=10000, description="Max execution timeout in ms")
+
+
+class ForwardRequest(BaseModel):
+    target: str = Field(..., description="Destination target: elasticsearch, opensearch, splunk, wazuh, thehive, webhook")
+    config: dict[str, Any] = Field(default_factory=dict, description="Target configuration (endpoint, api_key, secret, index_name)")
+    dry_run: bool = Field(default=False, description="Validate configuration and payload without network delivery")
+
+
+class CreateNoteRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    content: str = Field(..., min_length=1)
+    author: str = Field(default="SecOps Analyst")
+    tags: list[str] = Field(default_factory=list)
+    severity: str = Field(default="info")
+
+
+def _resolve_session_context(session_id: str, manager: SessionManager) -> tuple[Path, dict[str, Any]]:
+    """Locates the session folder and reads structured report data from memory, disk, or vault."""
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    report_file = session_dir / "report.json"
+
+    if report_file.exists():
+        try:
+            report_data = json.loads(report_file.read_text(encoding="utf-8"))
+            return session_dir, report_data
+        except Exception:
+            pass
+
+    if session:
+        try:
+            from ..reporting.pdf_generator import generate_forensic_report
+            report_data, _ = generate_forensic_report(
+                session_id=session_id,
+                events=session.events_history,
+                network_sinks=session.network_sinks,
+                static_result=getattr(session, "static_result", None),
+                output_dir=session_dir,
+            )
+            return session_dir, report_data
+        except Exception as exc:
+            logger.debug("Failed on-demand report generation for live session %s: %s", session_id, exc)
+
+    rebuilt = _rebuild_report_from_vault(session_id, manager)
+    if rebuilt:
+        return rebuilt[0], rebuilt[1]
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Detonation session {session_id} not found in active memory or Threat Vault",
+    )
+
+
+@router.get("/{session_id}/sql/presets")
+async def get_session_sql_presets(session_id: str) -> dict[str, Any]:
+    """Retrieve predefined threat hunting SQL queries."""
+    manager = get_manager()
+    _resolve_session_context(session_id, manager)
+    return {
+        "session_id": session_id,
+        "presets": SQL_PRESETS,
+    }
+
+
+@router.post("/{session_id}/sql")
+async def execute_session_sql(session_id: str, req: SqlQueryRequest) -> dict[str, Any]:
+    """Execute a sandboxed, read-only SQL query against the session's columnar DuckDB tables."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    # Ensure parquet files exist
+    events_pq = session_dir / "events.parquet"
+    network_pq = session_dir / "network.parquet"
+    if not events_pq.exists() or not network_pq.exists():
+        session = manager.get_session(session_id)
+        if session:
+            ev_list = session.events_history
+            sink_list = session.network_sinks
+        else:
+            ev_list = [GuestEvent.from_dict(e, default_session_id=session_id) for e in report_data.get("timeline", [])]
+            sink_list = [NetworkSinkEntry.from_dict(s) for s in report_data.get("network_sinks", [])]
+        export_session_to_parquet(session_dir, ev_list, sink_list)
+
+    engine = DuckDBAnalyticsEngine(session_dir)
+    try:
+        return engine.execute_query(req.query, timeout_ms=req.timeout_ms)
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Query error: {exc}")
+
+
+@router.get("/{session_id}/parquet/{table_name}")
+async def download_session_parquet(session_id: str, table_name: str) -> Response:
+    """Download columnar Parquet telemetry tables ('events' or 'network_sinks')."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    clean_name = table_name.lower().replace(".parquet", "")
+    if clean_name not in ("events", "network_sinks", "network"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Table name must be 'events' or 'network_sinks'",
+        )
+
+    file_name = "events.parquet" if clean_name == "events" else "network.parquet"
+    target_pq = session_dir / file_name
+
+    if not target_pq.exists():
+        session = manager.get_session(session_id)
+        if session:
+            ev_list = session.events_history
+            sink_list = session.network_sinks
+        else:
+            ev_list = [GuestEvent.from_dict(e, default_session_id=session_id) for e in report_data.get("timeline", [])]
+            sink_list = [NetworkSinkEntry.from_dict(s) for s in report_data.get("network_sinks", [])]
+        export_session_to_parquet(session_dir, ev_list, sink_list)
+
+    if not target_pq.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Parquet table {file_name} unavailable")
+
+    return FileResponse(
+        target_pq,
+        media_type="application/octet-stream",
+        filename=f"{session_id}_{file_name}",
+    )
+
+
+@router.get("/{session_id}/export/ocsf")
+async def export_session_ocsf(session_id: str, format: str = "json") -> Response:
+    """Export normalized Open Cybersecurity Schema Framework (OCSF v1.1.0) JSON or NDJSON."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    session = manager.get_session(session_id)
+    if session:
+        ev_list = session.events_history
+        sink_list = session.network_sinks
+    else:
+        ev_list = [GuestEvent.from_dict(e, default_session_id=session_id) for e in report_data.get("timeline", [])]
+        sink_list = [NetworkSinkEntry.from_dict(s) for s in report_data.get("network_sinks", [])]
+
+    verdict = report_data.get("verdict")
+
+    if format.lower() == "ndjson":
+        content = events_to_ocsf_ndjson(ev_list, sink_list, verdict=verdict)
+        media_type = "application/x-ndjson"
+        filename = f"{session_id}_ocsf.ndjson"
+    else:
+        records = events_to_ocsf(ev_list, sink_list, verdict=verdict)
+        content = json.dumps(records, indent=2)
+        media_type = "application/json"
+        filename = f"{session_id}_ocsf.json"
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{session_id}/export/ecs")
+async def export_session_ecs(session_id: str, format: str = "json") -> Response:
+    """Export normalized Elastic Common Schema (ECS v8.x) JSON or NDJSON."""
+    manager = get_manager()
+    session_dir, report_data = _resolve_session_context(session_id, manager)
+
+    session = manager.get_session(session_id)
+    if session:
+        ev_list = session.events_history
+        sink_list = session.network_sinks
+    else:
+        ev_list = [GuestEvent.from_dict(e, default_session_id=session_id) for e in report_data.get("timeline", [])]
+        sink_list = [NetworkSinkEntry.from_dict(s) for s in report_data.get("network_sinks", [])]
+
+    verdict = report_data.get("verdict")
+
+    if format.lower() == "ndjson":
+        content = events_to_ecs_ndjson(ev_list, sink_list, verdict=verdict)
+        media_type = "application/x-ndjson"
+        filename = f"{session_id}_ecs.ndjson"
+    else:
+        records = events_to_ecs(ev_list, sink_list, verdict=verdict)
+        content = json.dumps(records, indent=2)
+        media_type = "application/json"
+        filename = f"{session_id}_ecs.json"
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{session_id}/export/stix")
+async def export_session_stix(session_id: str) -> Response:
+    """Export complete OASIS STIX 2.1 Threat Intelligence JSON bundle."""
+    manager = get_manager()
+    _, report_data = _resolve_session_context(session_id, manager)
+    stix_json = export_stix_json(report_data)
+    return Response(
+        content=stix_json,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{session_id}_stix2.1.json"'},
+    )
+
+
+@router.get("/{session_id}/export/misp")
+async def export_session_misp(session_id: str) -> Response:
+    """Export MISP 2.4 Threat Intelligence JSON event."""
+    manager = get_manager()
+    _, report_data = _resolve_session_context(session_id, manager)
+    misp_json = export_misp_json(report_data)
+    return Response(
+        content=misp_json,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{session_id}_misp2.4.json"'},
+    )
+
+
+@router.get("/{session_id}/export/openioc")
+async def export_session_openioc(session_id: str) -> Response:
+    """Export Mandiant OpenIOC 1.1 XML document."""
+    manager = get_manager()
+    _, report_data = _resolve_session_context(session_id, manager)
+    xml_content = export_openioc_xml(report_data)
+    return Response(
+        content=xml_content,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{session_id}_openioc.xml"'},
+    )
+
+
+@router.get("/{session_id}/export/bundle")
+async def export_session_case_bundle(session_id: str) -> Response:
+    """Download a cryptographically signed, verifiable .openware case bundle archive."""
+    manager = get_manager()
+    session_dir, _ = _resolve_session_context(session_id, manager)
+    bundle_path = build_case_bundle(session_dir, session_id)
+    return FileResponse(
+        bundle_path,
+        media_type="application/gzip",
+        filename=f"{session_id}.openware",
+    )
+
+
+@router.post("/{session_id}/forward")
+async def forward_session(session_id: str, req: ForwardRequest) -> dict[str, Any]:
+    """Forward normalized telemetry or alerts to external SIEM/SOAR platforms."""
+    manager = get_manager()
+    _, report_data = _resolve_session_context(session_id, manager)
+    try:
+        return forward_session_telemetry(
+            session_data=report_data,
+            target=req.target,
+            config=req.config,
+            dry_run=req.dry_run,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Forwarding error: {exc}")
+
+
+@router.get("/{session_id}/notes")
+async def get_session_notes(session_id: str) -> dict[str, Any]:
+    """Retrieve all analyst notes recorded for this session."""
+    manager = get_manager()
+    session_dir, _ = _resolve_session_context(session_id, manager)
+    notes = load_notes(session_dir, session_id=session_id)
+    return {
+        "session_id": session_id,
+        "notes": [n.to_dict() for n in notes],
+        "count": len(notes),
+    }
+
+
+@router.post("/{session_id}/notes")
+async def create_session_note(session_id: str, req: CreateNoteRequest) -> dict[str, Any]:
+    """Add a new analyst note to this session."""
+    import uuid
+    from datetime import datetime, timezone
+
+    manager = get_manager()
+    session_dir, _ = _resolve_session_context(session_id, manager)
+    note = AnalystNote(
+        id=f"note_{uuid.uuid4().hex[:8]}",
+        session_id=session_id,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        author=req.author,
+        title=req.title,
+        content=req.content,
+        tags=req.tags,
+        severity=req.severity,
+    )
+    saved = save_note(session_dir, note)
+    return {
+        "session_id": session_id,
+        "status": "created",
+        "note": saved.to_dict(),
+    }
+
+
+@router.put("/{session_id}/notes/{note_id}")
+async def update_session_note(session_id: str, note_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Update fields on an existing analyst note."""
+    manager = get_manager()
+    session_dir, _ = _resolve_session_context(session_id, manager)
+    updated = update_note(session_dir, note_id, payload)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Note {note_id} not found")
+    return {
+        "session_id": session_id,
+        "status": "updated",
+        "note": updated.to_dict(),
+    }
+
+
+@router.delete("/{session_id}/notes/{note_id}")
+async def delete_session_note(session_id: str, note_id: str) -> dict[str, Any]:
+    """Delete an analyst note by ID."""
+    manager = get_manager()
+    session_dir, _ = _resolve_session_context(session_id, manager)
+    deleted = delete_note(session_dir, note_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Note {note_id} not found")
+    return {
+        "session_id": session_id,
+        "status": "deleted",
+        "note_id": note_id,
+    }
+
 
 

@@ -197,6 +197,7 @@ def _normalize_report_data(report_data: dict[str, Any]) -> dict[str, Any]:
         "network_sinks": network_sinks,
         "dropped_artifacts": dropped_artifacts,
         "score_breakdown": score_breakdown,
+        "notes": report_data.get("notes") or report_data.get("analyst_notes") or [],
     }
 
 
@@ -348,6 +349,28 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         </tr>
         """)
     provenance_table = "".join(provenance_rows) or "<tr><td colspan='5' class='empty-cell'>Baseline clean session with zero malicious triggers.</td></tr>"
+
+    # Section 5: Analyst Field Notes & Forensic Annotations
+    notes_list = norm.get("notes", [])
+    notes_rows = []
+    for n in notes_list:
+        n_dict = n if isinstance(n, dict) else (n.to_dict() if hasattr(n, "to_dict") else {})
+        n_time = html.escape(_safe_str(n_dict.get("created_at"), "-"))
+        n_author = html.escape(_safe_str(n_dict.get("author"), "Analyst"))
+        n_title = html.escape(_safe_str(n_dict.get("title"), "Field Note"))
+        n_content = html.escape(_safe_str(n_dict.get("content"), ""))
+        n_sev = _safe_str(n_dict.get("severity"), "info").upper()
+        sev_color = "#dc2626" if n_sev in ("MALICIOUS", "CRITICAL") else ("#d97706" if n_sev in ("SUSPICIOUS", "HIGH", "MEDIUM") else "#16a34a")
+
+        notes_rows.append(f"""
+        <tr>
+          <td class="mono text-xs">{n_time}</td>
+          <td><strong>{n_author}</strong></td>
+          <td><span class="badge-mini" style="background:{sev_color};">{n_sev}</span></td>
+          <td><strong>{n_title}</strong><br/><span class="text-xs text-muted">{n_content}</span></td>
+        </tr>
+        """)
+    notes_table = "".join(notes_rows) or "<tr><td colspan='4' class='empty-cell'>No analyst notes recorded for this investigation.</td></tr>"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -685,8 +708,25 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
+  <div class="card no-break">
+    <div class="section-title">Section 5: Analyst Field Notes &amp; Forensic Annotations</div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:130px;">Timestamp</th>
+          <th style="width:100px;">Author</th>
+          <th style="width:85px;">Severity</th>
+          <th>Note Title &amp; Findings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {notes_table}
+      </tbody>
+    </table>
+  </div>
+
   <div class="footer-bar">
-    <div>OpenWare Autonomous Malware Analysis Sandbox · Version 1.6-prod</div>
+    <div>OpenWare Autonomous Malware Analysis Sandbox · Version 1.10-prod</div>
     <div>CONFIDENTIAL &amp; PROPRIETARY FORENSIC INTELLIGENCE</div>
   </div>
 </body>
@@ -950,6 +990,38 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         KeepTogether([
             Paragraph("Section 4: Deterministic Verdict Provenance Breakdown", h2_style),
             pr_tab,
+        ])
+    )
+
+    # Section 5: Analyst Field Notes & Annotations
+    notes_rows: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Timestamp", "Author", "Severity", "Note & Findings")]
+    ]
+    for n in norm.get("notes", []):
+        n_dict = n if isinstance(n, dict) else (n.to_dict() if hasattr(n, "to_dict") else {})
+        notes_rows.append([
+            _p(_safe_str(n_dict.get("created_at"), "-")[:19], cell_mono),
+            _p(_safe_str(n_dict.get("author"), "Analyst")[:20], cell_style),
+            _p(_safe_str(n_dict.get("severity"), "info").upper(), cell_style),
+            _p(f"<b>{_safe_str(n_dict.get('title'), '')}</b>: {_safe_str(n_dict.get('content'), '')}"[:120], cell_style),
+        ])
+    if len(notes_rows) == 1:
+        notes_rows.append([
+            _p("-", cell_mono),
+            _p("-", cell_style),
+            _p("-", cell_style),
+            _p("No analyst notes recorded for this investigation", cell_style),
+        ])
+    notes_tab = Table(notes_rows, colWidths=[100, 80, 60, 280], repeatRows=1)
+    notes_tab.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("PADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(
+        KeepTogether([
+            Paragraph("Section 5: Analyst Field Notes &amp; Forensic Annotations", h2_style),
+            notes_tab,
         ])
     )
 

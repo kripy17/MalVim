@@ -195,6 +195,29 @@ export const VaultView: React.FC = () => {
     window.open('/api/v1/vault?limit=200', '_blank');
   };
 
+  const handleImportBundle = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    showToast(`Verifying & importing case bundle: ${file.name}...`);
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const res = await fetch('/api/v1/vault/import/bundle', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(`✓ Case bundle verified (${data.files_extracted?.length || 0} files): ${data.session_id}`);
+        setTimeout(() => window.location.reload(), 1200);
+      } else {
+        showToast(`✗ Import failed: ${data.detail || 'Integrity verification failed'}`);
+      }
+    } catch (err: any) {
+      showToast(`✗ Upload error: ${err.message}`);
+    }
+  };
+
   const handleCopy = (e: React.MouseEvent, text: string) => {
     e.stopPropagation();
     navigator.clipboard.writeText(text);
@@ -422,6 +445,19 @@ export const VaultView: React.FC = () => {
           >
             📥 Import Sample
           </button>
+          <label
+            className="hbtn cursor-pointer flex items-center gap-1.5"
+            style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', borderColor: '#0284c7' }}
+            title="Upload and verify signed .openware case bundle"
+          >
+            <span>📦 Import Case (.openware)</span>
+            <input
+              type="file"
+              accept=".openware,.tar.gz"
+              className="hidden"
+              onChange={handleImportBundle}
+            />
+          </label>
           <button className="hbtn" onClick={handleExportVault}>
             💾 Export SQLite
           </button>

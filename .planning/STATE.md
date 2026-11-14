@@ -1,8 +1,8 @@
 # Project State
 
-**Current Milestone**: v1.9 Protocol Simulation & Interactive C2 Emulation (Phase 20 / Master Phase 13)  
-**Current Phase**: Phase 20 (Pure-Python Protocol Sinks, DNS Tunneling Decoder & Downstream Tasking, C2 Fingerprint Engine, Scriptable C2 Responder, Tor SOCKS5 Onion Gateway, Cockpit [ C2 Sinks ] Deck)  
-**Status**: Completed ✓ (Ready for Phase 21: DuckDB Telemetry, OCSF/ECS & SOAR Bundles)  
+**Current Milestone**: v1.10 DuckDB Columnar Telemetry, OCSF/ECS & Signed Case Bundles (Phase 21 / Master Phase 14)  
+**Current Phase**: Phase 21 (In-Process DuckDB Columnar Sandbox, OCSF v1.1.0 & ECS v8.x Normalizers, Signed .openware Bundles, STIX 2.1/MISP/OpenIOC Exporters, SIEM/SOAR Dispatcher, Analyst Notes Track, Cockpit [ SQL Hunt ] Deck)  
+**Status**: Completed ✓ (Ready for Phase 22: Threat Intel Pivots, Similarity & OpenWare MCP)  
 **Last Updated**: 2026-11-14  
 
 ## Summary
@@ -39,3 +39,15 @@
     - Frontend build: `tsc -b && vite build` -> **0 errors** (3.14s).
     - Backend test suite: `pytest backend/tests/ -v` -> **215/215 passing tests (100%) in 14.75s**.
     - Playwright Chromium visual audit: `node scripts/verify_phase20_ui.cjs` -> **0 errors, 0 overflow at 1440x900**.
+- **Milestone v1.10 (DuckDB Columnar Telemetry, OCSF/ECS & Signed Case Bundles — Phase 21)**:
+  - **DuckDB Columnar Engine (`DK-01`)**: Implemented `backend/app/telemetry/duckdb_engine.py` converting guest events and network sinks into Snappy-compressed Parquet (`events.parquet`, `network.parquet`), in-memory sandboxed query executor with read-only statement validation (strictly blocking DDL/DML, timeouts enforced via `max_execution_time`), and 6 pre-built threat hunting query presets.
+  - **Telemetry Schema Normalizers (`DK-02`)**: Built dual normalizers `ocsf_normalizer.py` (OCSF v1.1.0 mapping classes 1007, 1001, 4001, 4002, 4003, 2001) and `ecs_normalizer.py` (ECS v8.x mapping process, file, network, dns, http, threat) supporting JSON and NDJSON streaming endpoints.
+  - **Signed Case Bundles (`DK-03`)**: Built `backend/app/reporting/case_bundle.py` packaging portable `.openware` gzipped tar archives with SHA-256 manifest and HMAC signature. Supports export, integrity checking, and Threat Vault auto-indexing with 100% round-trip fidelity.
+  - **Threat Intel Exporters (`DK-04`)**: Created OASIS STIX 2.1 JSON bundle (`stix_exporter.py`), MISP 2.4 JSON Event (`misp_exporter.py`), and Mandiant OpenIOC 1.1 XML (`openioc_exporter.py`).
+  - **SIEM & SOAR Forwarders (`DK-05`)**: Implemented `soar_forwarders.py` dispatcher for Elasticsearch/OpenSearch bulk ingestion, Splunk HEC, Wazuh, TheHive/Cortex, and signed HTTPS webhooks with complete dry-run validation.
+  - **Analyst Notes Track (`DK-06`)**: Developed `annotations.py` supporting notes CRUD in `notes.json` with ReportLab PDF and HTML dossier Section 5 integration.
+  - **Frontend Cockpit & Vault Parity (`DK-07`)**: Added `[ SQL Hunt ]` tab to `CausalityDeck.tsx` (hotkey `8`), created `SqlHuntView.tsx` with presets, monospace SQL editor, CSV export, execution badge, and schema drawer; updated `ExportReportModal.tsx` with `.openware`, OCSF, ECS, MISP, OpenIOC, and SOAR forwarding panel; updated `VaultView.tsx` with `📦 Import Case (.openware)` button.
+  - **Verification**:
+    - Frontend build: `tsc -b && vite build` -> **0 errors** (3.04s).
+    - Backend test suite: `pytest backend/tests/ -v` -> **226/226 passing tests (100%) in 13.02s**.
+    - Playwright Chromium visual audit: `verify_phase21_ui.cjs` -> **0 errors, 0 overflow at 1440x900**.

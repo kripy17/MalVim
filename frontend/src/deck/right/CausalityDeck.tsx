@@ -28,8 +28,9 @@ import { AttackMatrixView } from './AttackMatrixView';
 import { IocView } from './IocView';
 import { RegistryView } from './RegistryView';
 import { C2SinksView } from './C2SinksView';
+import { SqlHuntView } from './SqlHuntView';
 
-export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2';
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -131,6 +132,16 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               SIM
             </span>
           </div>
+
+          <div
+            onClick={() => handleSelectTab('sql')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'sql' ? 'active' : ''}`}
+          >
+            <span className="whitespace-nowrap">SQL Hunt</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              DuckDB
+            </span>
+          </div>
         </div>
 
         <div className="proc-filter-right min-w-0 flex-1 justify-end">
@@ -198,6 +209,9 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
             networkSinks={networkSinks}
             events={events}
           />
+        )}
+        {currentTab === 'sql' && (
+          <SqlHuntView sessionId={sessionId} />
         )}
       </div>
     </div>

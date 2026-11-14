@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import logging
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
+from ..core.config import settings
 from ..db.vault import ThreatVault
 from ..integrations.webhooks import WebhookDispatcher
+from ..reporting.case_bundle import import_case_bundle, verify_case_bundle
 
 logger = logging.getLogger("malvim.api.vault")
 
@@ -106,3 +110,45 @@ async def trigger_vault_webhook(
         "delivered": success,
         "target_url": target_url or "configured_default",
     }
+
+
+@router.post("/import/bundle")
+async def import_openware_bundle(
+    file: UploadFile = File(..., description="OpenWare case bundle archive (.openware)"),
+) -> dict[str, Any]:
+    """Upload, cryptographically verify, and import a portable .openware case bundle."""
+    if not (file.filename and (file.filename.endswith(".openware") or file.filename.endswith(".tar.gz"))):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file must have a .openware or .tar.gz extension",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
+
+    with tempfile.NamedTemporaryFile("wb", suffix=".openware", delete=False) as tmp_file:
+        tmp_file.write(content)
+        tmp_path = Path(tmp_file.name)
+
+    try:
+        sessions_dir = settings.SESSIONS_DIR
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        result = import_case_bundle(
+            bundle_path=tmp_path,
+            sessions_dir=sessions_dir,
+            vault_db_path=settings.VAULT_DB_PATH,
+        )
+        return result
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(val_err))
+    except Exception as exc:
+        logger.exception("Failed to import .openware case bundle: %s", exc)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bundle import error: {exc}")
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except Exception:
+            pass
+

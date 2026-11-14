@@ -61,6 +61,8 @@ class NetworkSinkEntry:
     headers: dict[str, str] = field(default_factory=dict)
     method: str = ""
     path: str = ""
+    threat_score: int = 0
+    ioc_type: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -87,6 +89,8 @@ class NetworkSinkEntry:
             headers=dict(data.get("headers", {})),
             method=str(data.get("method", "")),
             path=str(data.get("path", "")),
+            threat_score=int(data.get("threat_score", 0)),
+            ioc_type=str(data.get("ioc_type", "")),
         )
 
 

@@ -4,7 +4,7 @@
 
 ---
 
-## Completed Phases Ledger (Phases 1–18)
+## Completed Phases Ledger (Phases 1–21)
 
 | Phase | Milestone | Master Ref | Commit SHA | Core Summary | Status |
 |---|---|---|---|---|---|
@@ -18,13 +18,14 @@
 | **Phase 17** | **v1.6 – v1.6.2** | — | `51e61ea`, `6e5a242` | Server-side PDF dossier (`report.pdf` via Chromium + ReportLab fallback), cold Vault reconstruction hardening, complete cockpit/drawer/modal de-mocking, layout parity (`184/184` pytest pass) | Completed ✓ |
 | **Phase 18** | **v1.7** | Master Phases 10–11 Closure | `b897e04` | `-usb -device usb-tablet`, QMP `stop`/`cont`/`savevm`/`loadvm`/`system_reset` + bidirectional VirtIO guest shell, `VncDeck` Screen/Terminal tabs & VM controls, clean-room MIT YAML `SigmaEngine`, TLS JA3 fingerprinting, DoH/DoT/QUIC evasion blocking/detection (`190/190` pytest pass) | Completed ✓ |
 | **Phase 19** | **v1.8** | Master Phase 12 | `9d31908` | Email forensic parser (.eml, .msg, SPF/DKIM/DMARC, hop graph, safe defanging), Quishing & HTML Smuggling (redirects, form harvesters, favicon MurmurHash3, base64 payload carving), Password Archive & Container Harness (.zip, .7z, brute-force dict, MOTW bypass T1553.005), LNK parser (MS-SHLLINK binary, Tracker NetBIOS ID, LOLBins, whitespace padding, icon spoofing), Document Exploit Triager (Office macros, auto-exec hooks, RTF CVE-2017-11882, PDF /JavaScript /Launch), preflight & secondary payload wiring, /api/v1/analysis/* REST endpoints (`206/206` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
-| **Phase 20** | **v1.9** | Master Phase 13 | Current | Pure-Python unprivileged protocol sinks (SMTP, IRC, FTP, SMB guestfwd taps), DNS tunneling entropy & multi-encoding decoder (Base32/64/Hex) with downstream simulated tasking, C2 framework fingerprint engine (Cobalt Strike, Havoc, Meterpreter, Sliver, Mythic), scriptable C2 responder rule engine with REST API, Tor SOCKS5 .onion interceptor (T1090.003), PCAP replayer, and Cockpit [ C2 Sinks ] tab (`215/215` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
+| **Phase 20** | **v1.9** | Master Phase 13 | `e75dc0b` | Pure-Python unprivileged protocol sinks (SMTP, IRC, FTP, SMB guestfwd taps), DNS tunneling entropy & multi-encoding decoder (Base32/64/Hex) with downstream simulated tasking, C2 framework fingerprint engine (Cobalt Strike, Havoc, Meterpreter, Sliver, Mythic), scriptable C2 responder rule engine with REST API, Tor SOCKS5 .onion interceptor (T1090.003), PCAP replayer, and Cockpit [ C2 Sinks ] tab (`215/215` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
+| **Phase 21** | **v1.10** | Master Phase 14 | Current | In-process DuckDB columnar query sandbox (`duckdb_engine.py`) over `events.parquet` / `network.parquet` with threat hunting SQL presets; dual OCSF v1.1.0 and ECS v8.x telemetry normalizers with NDJSON streaming; cryptographically verifiable signed case bundles (`.openware`) with 100% round-trip fidelity; threat intel exporters (OASIS STIX 2.1, MISP 2.4, OpenIOC 1.1 XML); outbound SIEM & SOAR forwarder dispatcher (Elasticsearch, Splunk HEC, Wazuh, TheHive, signed Webhook); analyst field notes track with ReportLab PDF dossier Section 5; Cockpit `[ SQL Hunt ]` tab (hotkey `8`), ExportReportModal SOAR panel, and Threat Vault bundle import (`226/226` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
 
 ---
 
-## Active & Planned Phases Ledger (Phases 21–27)
+## Active & Planned Phases Ledger (Phases 22–27)
 
-*Next Up: **Phase 21** (Milestone v1.10 — Master Phase 14: DuckDB Telemetry, OCSF/ECS & SOAR Bundles).*
+*Next Up: **Phase 22** (Milestone v1.11 — Master Phase 15: Threat Intel Pivots, Similarity & OpenWare MCP).*
 
 ### Phase 20 (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation) — Completed ✓
 - Pure-Python rootless protocol sinks for SMTP (auth/exfil T1048.003), IRC (botnet commands T1071.001), FTP (USER/PASS, STOR upload defanging), SMB (SMB2 negotiation, NTLMSSP auth T1187).
@@ -34,10 +35,14 @@
 - Tor SOCKS5 transparent isolated gateway intercepting .onion destinations (T1090.003).
 - Frontend Cockpit `[ C2 Sinks ]` tab with listener statuses, captured credentials table, stolen files table, C2 fingerprints, and scriptable rule manager.
 
-### Phase 21 (Milestone v1.10 — Master Phase 14: DuckDB Telemetry, OCSF/ECS & SOAR Bundles) — Planned
-- In-process DuckDB + Parquet telemetry engine with interactive UI SQL Hunt Bar.
-- OCSF & ECS telemetry normalization schemas for zero-transform SIEM export.
-- Signed/encrypted `.openware` portable case bundles (100% SHA-256 round-trip integrity), MISP/OpenIOC exports, Wazuh/Elastic/Splunk/TheHive/Cortex forwarders, and timeline analyst annotation track.
+### Phase 21 (Milestone v1.10 — Master Phase 14: DuckDB Telemetry, OCSF/ECS & SOAR Bundles) — Completed ✓
+- In-process DuckDB + Parquet columnar telemetry engine (`events.parquet`, `network.parquet`) with sub-millisecond sandboxed SQL query execution and threat hunting presets.
+- Dual OCSF v1.1.0 and ECS v8.x telemetry normalization schemas with JSON and NDJSON streaming endpoints.
+- Verifiable signed portable case bundles (`.openware` gzipped tar with SHA-256 manifest and HMAC signature) featuring 100% round-trip fidelity and automatic Threat Vault re-indexing.
+- Complete Threat Intel export suite: OASIS STIX 2.1 JSON bundle, MISP 2.4 JSON Event, and Mandiant OpenIOC 1.1 XML.
+- Outbound enterprise SIEM & SOAR forwarder dispatcher (Elasticsearch bulk, Splunk HEC, Wazuh, TheHive, signed Webhooks) with full dry-run validation.
+- Analyst field notes and annotations CRUD track with Section 5 ReportLab PDF and HTML dossier integration.
+- Frontend Cockpit `[ SQL Hunt ]` tab (hotkey `8`), schema drawer, sortable results table, ExportReportModal exports and SOAR panel, and Threat Vault case bundle upload.
 
 ### Phase 22 (Milestone v1.11 — Master Phase 15: Threat Intel Pivots, Similarity & OpenWare MCP) — Planned
 - Official OpenWare MCP server (`openware_search_vault`, `openware_get_session_telemetry`, `openware_get_process_tree`).
