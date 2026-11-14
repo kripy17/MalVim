@@ -1,9 +1,9 @@
 # Project State
 
-**Current Milestone**: v1.7 Master v1.0 Closure (Phase 18)  
-**Current Phase**: Phase 18 (QMP Pause/Checkpoint/Restart, `usb-tablet`, Guest Shell, Sigma Engine, DoH/QUIC Block & JA3 Fingerprinting)  
-**Status**: Completed ✓ (Ready for Phase 19: Phishing, Email & Complex File Harnesses)  
-**Last Updated**: 2026-11-11  
+**Current Milestone**: v1.8 Phishing, Email, & Complex File Harnesses (Phase 19 / Master Phase 12)  
+**Current Phase**: Phase 19 (.eml/.msg Email Forensics, HTML Smuggling & Quishing, Password Archive/Container Harness, LNK Parser, Document Exploit Triager, Preflight Secondary Payloads)  
+**Status**: Completed ✓ (Ready for Phase 20: Protocol Simulation & Interactive C2 Emulation)  
+**Last Updated**: 2026-11-14  
 
 ## Summary
 - **Milestone v1.1 (Clean-Room ANY.RUN Parity)**: Archived with 100% requirements verified, 181/181 backend tests passing, and 24/24 UI audit score.
@@ -22,15 +22,20 @@
   - **PDF Generation Engine (`PDF-01`)**: Built clean-room PDF dossier engine `backend/app/reporting/pdf_generator.py` consuming `report.json` to compile executive forensic dossiers (Verdict banner with score/severity, Section 1 process tree & causality hierarchy, Section 2 MITRE ATT&CK mapping, Section 3 network IOCs & dropped artifact hashes, Section 4 deterministic verdict scoring provenance). Compiles headlessly via Chromium with pure-python ReportLab fallback.
   - **FastAPI Endpoint Wiring (`PDF-02`)**: Wired `@router.api_route("/{session_id}/report.pdf", methods=["GET", "HEAD"])` returning `FileResponse` with `application/pdf`, `Content-Disposition: attachment; filename="OpenWare_Dossier_{session_id}.pdf"`, and transparent session directory caching at `sessions_dir/{session_id}/report.pdf`.
   - **Frontend Export Integration (`PDF-03`)**: Updated `frontend/src/components/modals/ExportReportModal.tsx` to directly download server-compiled PDF via `/api/v1/sessions/${activeSessionId}/report.pdf`, with automatic fallback to `window.print()` if offline or unreachable.
-  - **Verification Gate**:
-    - `npm --prefix frontend run build` -> 0 TypeScript errors (built in 3.38s).
-    - `pytest backend/tests/` -> 183/183 tests passed (100% pass across all 37 test modules in 13.42s).
-    - `curl -sI http://127.0.0.1:8000/api/v1/sessions/{id}/report.pdf` -> HTTP 200 OK (`application/pdf`, 124KB `%PDF-1.4%`).
 - **Milestone v1.7 (Master v1.0 Closure — Phase 18)**:
   - **Roadmap Sync**: Synchronized `docs/MASTER_ROADMAP.md` and reconciled Phases 1–27 across `.planning/{ROADMAP,PROJECT,REQUIREMENTS,STATE}.md`.
   - **Hypervisor Control & VirtIO Guest Shell (`CTRL-01..03`)**: Added `-usb -device usb-tablet`, `_send_qmp()`, `/pause`, `/resume`, `/checkpoint/save`, `/checkpoint/revert`, `/restart`, bidirectional `/exec` across `VirtioReader` + `guest/agent.py` + `guest/win_agent.py`, and `VncDeck` Screen/Terminal tabs + toolbar controls synced with `AnalystCockpit.tsx`.
   - **Detection Engine Expansions (`DET-01..02`)**: Implemented clean-room MIT YAML `SigmaEngine` + 6 starter rules integrated into `verdict.py` `score_breakdown`, GREASE-filtered TLS ClientHello JA3 extraction in `pcap_parser.py`, and DoH/DoT/QUIC + JA3 IDS/blind-spot rules across `dns_sink.py`, `ids_engine.py`, and `blind_spots.py`.
-  - **Verification Gate**:
-    - `frontend`: `(cd frontend && ./node_modules/.bin/tsc -b) && npm --prefix frontend run build` -> 0 errors (7.05s).
-    - `backend`: `PYTHONPATH=backend .venv/bin/pytest backend/tests/ -v` -> 190/190 tests passed (41.11s).
-    - Playwright (`1440×900`) & Cold Vault (`/report.json`, `/report.pdf` for `sess_det_1a1c07ff458` and `sess_det_1a1c0a6cdbc`) -> 200 OK, zero overflow (`scrollWidth=756 == clientWidth`), zero console/HTTP/WS errors.
+- **Milestone v1.8 (Phishing, Email, & Complex File Harnesses — Phase 19)**:
+  - **Email Threat Ingestion (`EML-01`)**: Pure-Python RFC 822 / MIME (.eml) and Outlook Compound (.msg via clean-room OLECompoundFile) parsing in `backend/app/analysis/email_parser.py`. Visual header normalization, SPF/DKIM/DMARC status evaluation, chronological hop-relay graph generator with transit delays, safe defanged attachment extraction (`.malware`, `0o644`, SHA-256), and embedded URL extraction. Tags `T1566.001` (Spearphishing Attachment) and `T1566.002` (Spearphishing Link).
+  - **Advanced Phishing, Quishing & HTML Smuggling (`PHISH-01`)**: Extended `backend/app/analysis/phishing.py` with multi-hop redirect tracing, credential harvest form detection, pure-Python 32-bit MurmurHash3 and MD5 favicon hashing, QR code finder pattern scanner, and client-side JavaScript HTML smuggling detector decoding Base64 payloads and defanging executables (`T1027.006`).
+  - **Password Archive & Container Harness (`ARCH-01`)**: Built `backend/app/analysis/archive_extractor.py` handling `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.cab` with automatic password brute-forcing dictionary (`infected`, `malware`, `1234`, `password`, `123456`, context hints), strict zip-bomb caps (250MB, 500 files, depth 5, traversal guard), file permission stripping (`0o644`), and container inspection for `.iso`/`.vhd`/`.img` tagging MOTW evasion (`T1553.005`).
+  - **LNK Shortcut Parser (`LNK-01`)**: Pure-Python MS-SHLLINK binary parser in `backend/app/analysis/lnk_parser.py` extracting target path, command-line arguments, working dir, icon location, show commands (`SW_SHOWMINNOACTIVE`), ExtraData Tracker blocks (MachineID NetBIOS name, Droid GUIDs), whitespace padding tricks, and LOLBin execution triggers (`T1059.001`, `T1059.003`, `T1036.005`, `T1564.001`, `T1204.002`).
+  - **Document Exploit Triager (`DOC-01`)**: Built `backend/app/analysis/document_triager.py` triaging Office OpenXML and OLE2 documents (macro detection, auto-exec hooks `AutoOpen`/`Document_Open`, Shell API triggers), RTF Equation Editor exploits (`CVE-2017-11882` / `\objdata`), PDF active actions (`/JavaScript`, `/Launch`, `/OpenAction`, `/EmbeddedFiles`), and active scripts (`.hta`, `.js`, `.vbs`, `.wsf`).
+  - **Preflight & REST API Integration (`API-01`)**: Integrated Phase 19 triagers into `backend/app/analysis/triage.py` and `static_pipeline.py`. Extracted child binaries automatically register into `session.secondary_payloads` for 1-click child detonation. Created `/api/v1/analysis/{email, phishing/scan, archive/unpack, lnk, document}` endpoints.
+  - **UI Parity & Verification**:
+    - `SampleUploadModal.tsx` and `WelcomeView.tsx` updated to accept complex file extensions with Windows 10 auto-selection.
+    - `ReportView.tsx` displays rich architecture and detected document type in sample metadata.
+    - Frontend build: `(cd frontend && ./node_modules/.bin/tsc -b) && npm --prefix frontend run build` -> 0 errors (3.02s).
+    - Backend test suite: `PYTHONPATH=backend .venv/bin/pytest backend/tests/ -v` -> **206/206 passing tests (100%) in 14.06s**.
+    - Playwright Chromium audit: `node scripts/verify_phase19_ui.cjs` -> 0 errors, 0 overflow at `1440x900`.

@@ -57,10 +57,12 @@ class StaticAnalysisResult:
         return d
 
 
-def detect_architecture(data: bytes) -> tuple[str, str]:
-    """Detect binary architecture and MIME type from raw magic bytes."""
+def detect_architecture(data: bytes, filename: str = "") -> tuple[str, str]:
+    """Detect binary architecture and MIME type from raw magic bytes and filename."""
     if len(data) < 4:
         return "Unknown / Empty", "application/octet-stream"
+
+    ext = ("." + filename.split(".")[-1].lower()) if "." in filename else ""
 
     # ELF detection
     if data[:4] == b"\x7fELF":
@@ -87,6 +89,53 @@ def detect_architecture(data: bytes) -> tuple[str, str]:
             machine = struct.unpack("<H", data[pe_offset + 4 : pe_offset + 6])[0]
             arch = "x86_64 (PE32+)" if machine == 0x8664 else "x86 (PE32)"
             return f"Windows PE {arch}", "application/vnd.microsoft.portable-executable"
+
+    # PDF Document
+    if data[:5] == b"%PDF-":
+        return "PDF Document", "application/pdf"
+
+    # Windows Shortcut (MS-SHLLINK)
+    if (len(data) >= 76 and struct.unpack_from("<I", data, 0)[0] == 76 and data[4:20] == b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46") or ext == ".lnk":
+        return "Windows Shortcut (MS-SHLLINK)", "application/x-ms-shortcut"
+
+    # Microsoft OLE Compound File / Outlook Message
+    if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        if ext == ".msg":
+            return "Outlook Message (OLE CFBF)", "application/vnd.ms-outlook"
+        return "Microsoft Office OLE2 Document", "application/x-ole-storage"
+
+    # Rich Text Format (RTF)
+    if data[:5] == b"{\\rtf":
+        return "Rich Text Format (RTF)", "application/rtf"
+
+    # 7-Zip Archive
+    if data[:6] == b"7z\xbc\xaf\x27\x1c" or ext == ".7z":
+        return "7-Zip Archive", "application/x-7z-compressed"
+
+    # RAR Archive
+    if data[:7] == b"Rar!\x1a\x07\x00" or data[:8] == b"Rar!\x1a\x07\x01\x00" or ext == ".rar":
+        return "RAR Archive", "application/vnd.rar"
+
+    # Optical Disc Image (ISO 9660)
+    for offset in (0x8000, 0x8800, 0x9000):
+        if len(data) >= offset + 5 and data[offset : offset + 5] == b"CD001":
+            return "Optical Disc Image (ISO 9660)", "application/x-iso9660-image"
+    if ext in (".iso", ".img"):
+        return "Optical Disc Image (ISO 9660)", "application/x-iso9660-image"
+
+    # Virtual Hard Disk (VHD)
+    if data[:8] == b"conectix" or ext == ".vhd":
+        return "Virtual Hard Disk (VHD)", "application/x-vhd"
+
+    # ZIP / Office OpenXML
+    if data[:4] == b"PK\x03\x04":
+        if ext in (".docx", ".docm", ".xlsx", ".xlsm", ".pptm"):
+            return "Microsoft Office OpenXML Document", "application/vnd.openxmlformats-officedocument"
+        return "ZIP Archive", "application/zip"
+
+    # Email RFC 822 / MIME
+    if ext == ".eml" or (b"From:" in data[:512] and (b"Received:" in data[:1024] or b"Subject:" in data[:1024])):
+        return "Email Message (RFC 822 / MIME)", "message/rfc822"
 
     # Script / Shell Shebang
     if data[:2] == b"#!":
@@ -166,7 +215,7 @@ def analyze_sample(
         "sha256": hashlib.sha256(data).hexdigest(),
     }
 
-    architecture, mime_type = detect_architecture(data)
+    architecture, mime_type = detect_architecture(data, filename=name)
 
     # 1. Run YARA scan
     matched_rules = scan_yara_rules(data, rules_dir=rules_dir)

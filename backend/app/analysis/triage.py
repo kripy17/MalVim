@@ -17,6 +17,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .archive_extractor import ArchiveExtractor
+from .document_triager import triage_document
+from .email_parser import parse_email_bytes
+from .lnk_parser import parse_lnk_bytes
+from .phishing import scan_landing_page
 from .static_pipeline import StaticAnalysisResult, analyze_sample, detect_architecture
 
 logger = logging.getLogger("openware.analysis.triage")
@@ -70,6 +75,11 @@ class PreflightTriageReport:
     strings_summary: dict[str, Any]
     duration_ms: float
     obfuscated_strings: list[dict[str, Any]] = field(default_factory=list)
+    email_findings: dict[str, Any] | None = None
+    archive_findings: dict[str, Any] | None = None
+    lnk_findings: dict[str, Any] | None = None
+    document_findings: dict[str, Any] | None = None
+    phishing_findings: dict[str, Any] | None = None
     static_result: StaticAnalysisResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -157,7 +167,7 @@ class PreflightTriageEngine:
             "sha1": hashlib.sha1(content).hexdigest(),
             "sha256": hashlib.sha256(content).hexdigest(),
         }
-        architecture, mime_type = detect_architecture(content)
+        architecture, mime_type = detect_architecture(content, filename=filename)
 
         # 2. Fast Strings Intelligence
         strings_intel = cls.extract_strings_intelligence(content)
@@ -165,9 +175,97 @@ class PreflightTriageEngine:
         # 3. YARA & Mandiant Capa Static Analysis
         static_result = analyze_sample(content, filename=filename)
 
-        # 4. Synthesize Risk & Tags
+        # 4. Complex File & Threat Harness Triage (Email, Archive, LNK, Document, Phishing)
+        email_findings = None
+        archive_findings = None
+        lnk_findings = None
+        document_findings = None
+        phishing_findings = None
+
+        ext = ("." + filename.split(".")[-1].lower()) if "." in filename else ""
+
+        # Email threat check
+        if mime_type.startswith("message/") or ext in (".eml", ".msg") or content.startswith(b"From:"):
+            try:
+                eml_res = parse_email_bytes(content, filename=filename)
+                email_findings = eml_res.to_dict()
+                tags_to_add = eml_res.threat_tags + eml_res.mitre_techniques
+            except Exception as e_err:
+                logger.debug("Preflight email triage error: %s", e_err)
+                tags_to_add = []
+            for t in tags_to_add:
+                if t not in static_result.tags:
+                    static_result.tags.append(t)
+            if email_findings and email_findings.get("risk") == "malicious":
+                static_result.initial_risk = "malicious"
+            elif email_findings and email_findings.get("risk") == "suspicious" and static_result.initial_risk != "malicious":
+                static_result.initial_risk = "suspicious"
+
+        # Archive & Container check
+        if (
+            mime_type in ("application/zip", "application/x-7z-compressed", "application/vnd.rar", "application/x-iso9660-image", "application/x-vhd")
+            or ext in (".zip", ".7z", ".rar", ".iso", ".img", ".vhd", ".tar", ".gz")
+        ):
+            try:
+                arch_res = ArchiveExtractor.unpack(content, filename=filename)
+                archive_findings = arch_res.to_dict()
+                for t in arch_res.threat_tags + arch_res.mitre_techniques:
+                    if t not in static_result.tags:
+                        static_result.tags.append(t)
+                if "Container.MOTWEvasion" in arch_res.threat_tags or any(f.get("is_executable") for f in arch_res.files):
+                    if static_result.initial_risk != "malicious":
+                        static_result.initial_risk = "malicious" if "Container.MOTWEvasion" in arch_res.threat_tags else "suspicious"
+            except Exception as a_err:
+                logger.debug("Preflight archive triage error: %s", a_err)
+
+        # LNK Shortcut check
+        if mime_type == "application/x-ms-shortcut" or ext == ".lnk":
+            try:
+                lnk_res = parse_lnk_bytes(content)
+                lnk_findings = lnk_res.to_dict()
+                for t in lnk_res.threat_tags + lnk_res.mitre_techniques:
+                    if t not in static_result.tags:
+                        static_result.tags.append(t)
+                if lnk_res.is_suspicious:
+                    static_result.initial_risk = "malicious" if lnk_res.score >= 50 else "suspicious"
+            except Exception as l_err:
+                logger.debug("Preflight LNK triage error: %s", l_err)
+
+        # Document / Script check
+        if (
+            mime_type in ("application/pdf", "application/rtf", "application/vnd.openxmlformats-officedocument", "application/x-ole-storage")
+            or ext in (".pdf", ".rtf", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".pptm", ".hta", ".js", ".vbs", ".wsf")
+        ):
+            try:
+                doc_res = triage_document(content, filename=filename)
+                if doc_res.doc_type != "unknown":
+                    document_findings = doc_res.to_dict()
+                    for t in doc_res.threat_tags + doc_res.mitre_techniques:
+                        if t not in static_result.tags:
+                            static_result.tags.append(t)
+                    if doc_res.risk == "malicious":
+                        static_result.initial_risk = "malicious"
+                    elif doc_res.risk == "suspicious" and static_result.initial_risk != "malicious":
+                        static_result.initial_risk = "suspicious"
+            except Exception as d_err:
+                logger.debug("Preflight document triage error: %s", d_err)
+
+        # HTML / Phishing check
+        if ext in (".html", ".htm") or b"<html" in content[:1024].lower() or b"<!doctype html" in content[:1024].lower():
+            try:
+                phish_res = scan_landing_page(content, target_url=f"http://local-scan/{filename}")
+                phishing_findings = phish_res.to_dict()
+                for t in phish_res.threat_tags + phish_res.mitre_techniques:
+                    if t not in static_result.tags:
+                        static_result.tags.append(t)
+                if phish_res.is_phishing:
+                    static_result.initial_risk = "malicious" if phish_res.score >= 50 else "suspicious"
+            except Exception as p_err:
+                logger.debug("Preflight phishing triage error: %s", p_err)
+
+        # 5. Synthesize Risk & Tags
         initial_risk = static_result.initial_risk
-        tags = list(static_result.tags)
+        tags = list(set(static_result.tags))
 
         if strings_intel["urls"]:
             if "network:c2_candidates" not in tags:
@@ -200,5 +298,10 @@ class PreflightTriageEngine:
             strings_summary=strings_intel,
             duration_ms=duration_ms,
             obfuscated_strings=obfuscated_strings,
+            email_findings=email_findings,
+            archive_findings=archive_findings,
+            lnk_findings=lnk_findings,
+            document_findings=document_findings,
+            phishing_findings=phishing_findings,
             static_result=static_result,
         )

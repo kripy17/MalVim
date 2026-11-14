@@ -16,19 +16,14 @@
 | **Phase 15** | **v1.4** | — | `c794c54` | Authentic browser download pipelines for JSON, HTML, PCAP, STIX 2.1/CSV IOCs, and defanged `.malware` sample exports | Completed ✓ |
 | **Phase 16** | **v1.5** | — | `827503c` | Windows 10 live detonation validation (`eicar.com`), Q35/Hyper-V flags, Sysmon XML & pe-sieve suite, vault archival | Completed ✓ |
 | **Phase 17** | **v1.6 – v1.6.2** | — | `51e61ea`, `6e5a242` | Server-side PDF dossier (`report.pdf` via Chromium + ReportLab fallback), cold Vault reconstruction hardening, complete cockpit/drawer/modal de-mocking, layout parity (`184/184` pytest pass) | Completed ✓ |
-| **Phase 18** | **v1.7** | Master Phases 10–11 Closure | Current | `-usb -device usb-tablet`, QMP `stop`/`cont`/`savevm`/`loadvm`/`system_reset` + bidirectional VirtIO guest shell, `VncDeck` Screen/Terminal tabs & VM controls, clean-room MIT YAML `SigmaEngine`, TLS JA3 fingerprinting, DoH/DoT/QUIC evasion blocking/detection (`190/190` pytest pass) | Completed ✓ |
+| **Phase 18** | **v1.7** | Master Phases 10–11 Closure | `b897e04` | `-usb -device usb-tablet`, QMP `stop`/`cont`/`savevm`/`loadvm`/`system_reset` + bidirectional VirtIO guest shell, `VncDeck` Screen/Terminal tabs & VM controls, clean-room MIT YAML `SigmaEngine`, TLS JA3 fingerprinting, DoH/DoT/QUIC evasion blocking/detection (`190/190` pytest pass) | Completed ✓ |
+| **Phase 19** | **v1.8** | Master Phase 12 | Current | Email forensic parser (.eml, .msg, SPF/DKIM/DMARC, hop graph, safe defanging), Quishing & HTML Smuggling (redirects, form harvesters, favicon MurmurHash3, base64 payload carving), Password Archive & Container Harness (.zip, .7z, brute-force dict, MOTW bypass T1553.005), LNK parser (MS-SHLLINK binary, Tracker NetBIOS ID, LOLBins, whitespace padding, icon spoofing), Document Exploit Triager (Office macros, auto-exec hooks, RTF CVE-2017-11882, PDF /JavaScript /Launch), preflight & secondary payload wiring, /api/v1/analysis/* REST endpoints (`206/206` pytest pass, 0 overflow at 1440x900) | Completed ✓ |
 
 ---
 
-## Active & Planned Phases Ledger (Phases 19–27)
+## Active & Planned Phases Ledger (Phases 20–27)
 
-*Next Up: **Phase 19** (Milestone v1.8 — Master Phase 12: Phishing, Email & Complex File Harnesses).*
-
-### Phase 19 (Milestone v1.8 — Master Phase 12: Phishing, Email & Complex File Harnesses) — Planned
-- `.eml`/`.msg` parser (SPF/DKIM/DMARC, hop graph, attachment/URL extraction).
-- Redirect chain visualizer, credential harvest detector, QR ("Quishing") extractor, HTML smuggling decoder, favicon hashing.
-- Password-protected `.zip`/`.7z`/`.rar`/`.cab` unpacker, `.iso`/`.vhd`/`.img` MOTW harness, `.lnk` parser.
-- `oletools` & Didier Stevens `pdfid`/`pdf-parser` document pipelines plus `.msi`/`.hta`/`.js`/`.wsf`/`.jar`/ClickOnce/PyInstaller/AutoIt handlers.
+*Next Up: **Phase 20** (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation).*
 
 ### Phase 20 (Milestone v1.9 — Master Phase 13: Protocol Simulation & Interactive C2 Emulation) — Planned
 - Fake SMTP, IRC, FTP, SMB, and raw TCP sinks; DNS tunneling C2 decoder (`TXT`/`NULL`/`MX`).

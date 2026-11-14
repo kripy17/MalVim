@@ -145,9 +145,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
 
   const detectOs = (filename: string): OSProfile => {
     const ext = filename.split('.').pop()?.toLowerCase();
-    if (['exe', 'dll', 'msi', 'bat', 'ps1', 'vbs', 'docm', 'xlsm', 'com'].includes(ext || '')) {
-      const win10 = profiles.find((p) => p.id === 'windows_10');
-      if (win10?.installed) return 'windows_10';
+    if (['exe', 'dll', 'msi', 'bat', 'cmd', 'ps1', 'vbs', 'hta', 'wsf', 'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'rtf', 'lnk', 'iso', 'vhd', 'com'].includes(ext || '')) {
       return 'windows_10';
     }
     return 'linux_alpine';
@@ -391,6 +389,7 @@ echo "[+] Exfiltration payload executed."
                 <input
                   ref={fileInputRef}
                   type="file"
+                  accept=".exe,.dll,.elf,.sh,.bin,.scr,.bat,.cmd,.ps1,.vbs,.js,.hta,.wsf,.zip,.7z,.rar,.cab,.tar,.gz,.iso,.img,.vhd,.lnk,.doc,.docx,.docm,.xls,.xlsx,.xlsm,.ppt,.pptm,.rtf,.pdf,.eml,.msg,.html,.htm"
                   className="hidden"
                   onChange={handleFileSelect}
                 />
@@ -412,7 +411,7 @@ echo "[+] Exfiltration payload executed."
                       Drag &amp; drop malware sample or <span className="text-cyan-400 underline">browse</span>
                     </div>
                     <div className="text-[10px] text-slate-500 font-mono mt-1">
-                      Supports ELF binaries, PE/DLL, Shell scripts, VBS, PowerShell, Office macros
+                      Supports ELF binaries, Windows PE/DLL, Archives (.zip, .7z, .iso, .vhd), Email (.eml, .msg), Shortcuts (.lnk), Office &amp; PDFs
                     </div>
                   </div>
                 )}

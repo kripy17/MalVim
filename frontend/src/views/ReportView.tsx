@@ -63,6 +63,8 @@ export const ReportView: React.FC = () => {
     : 'N/A';
   const fileType = isStandby
     ? 'N/A'
+    : session.sample?.architecture && session.sample.architecture !== 'Unknown'
+    ? session.sample.architecture
     : sampleName.endsWith('.sh')
     ? 'POSIX Shell Script (executable)'
     : sampleName.endsWith('.exe')

@@ -84,6 +84,16 @@
 - [x] **DET-01**: Clean-room MIT YAML `SigmaEngine` + curated YAML rules in `backend/app/analysis/sigma_rules/` integrated into `verdict.py` `score_breakdown`.
 - [x] **DET-02**: TLS ClientHello JA3 fingerprinting in `pcap_parser.py` and DoH/DoT/QUIC + JA3 IDS/blind-spot detection across `dns_sink.py`, `ids_engine.py`, and `blind_spots.py`.
 
+## Milestone v1.8 Requirements (Phishing, Email, & Complex File Harnesses — Validated)
+
+### 13. Phishing, Email, Archives, Shortcuts & Weaponized Documents (Phase 19)
+- [x] **EML-01**: RFC 822 / MIME (.eml) and Outlook Compound (.msg via clean-room OLECompoundFile) email parsing, visual header extraction (From, To, Cc, Subject, Date, Message-ID, Return-Path, Reply-To), SPF/DKIM/DMARC status evaluation, chronological hop-relay graph generator with transit delays, safe defanged attachment extraction (`.malware`, `0o644`, SHA-256), and embedded URL extraction. Tags `T1566.001` and `T1566.002`.
+- [x] **PHISH-01**: Advanced web threat analysis in `phishing.py`: multi-hop redirect tracing, credential harvest form detector, pure-Python 32-bit MurmurHash3 and MD5 favicon hashing, QR code finder pattern scanner, and client-side JavaScript HTML smuggling detector decoding Base64 payloads and defanging executables (`T1027.006`).
+- [x] **ARCH-01**: Multi-format archive unpacker in `archive_extractor.py`: `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.cab` with malware password dictionary brute-forcing (`infected`, `malware`, `1234`, `password`, `123456`), zip-bomb caps (250MB, 500 files, depth 5, traversal guard), file permission stripping (`0o644`), and container inspection for `.iso`/`.vhd`/`.img` tagging MOTW evasion (`T1553.005`).
+- [x] **LNK-01**: Pure-Python MS-SHLLINK binary parser in `lnk_parser.py` extracting target path, command-line arguments, working dir, icon location, show commands (`SW_SHOWMINNOACTIVE`), ExtraData Tracker blocks (MachineID NetBIOS name, Droid GUIDs), whitespace padding tricks, and LOLBin execution triggers (`T1059.001`, `T1059.003`, `T1036.005`, `T1564.001`, `T1204.002`).
+- [x] **DOC-01**: Weaponized document exploit triage in `document_triager.py`: Office OpenXML and OLE2 documents (macro detection, auto-exec hooks `AutoOpen`/`Document_Open`, Shell API triggers), RTF Equation Editor exploits (`CVE-2017-11882` / `\objdata`), PDF active actions (`/JavaScript`, `/Launch`, `/OpenAction`, `/EmbeddedFiles`), and active scripts (`.hta`, `.js`, `.vbs`, `.wsf`).
+- [x] **API-01**: Preflight triage integration in `triage.py` & `static_pipeline.py`. Extracted child binaries automatically register into `session.secondary_payloads` for 1-click child detonation in the cockpit. Created dedicated REST endpoints at `/api/v1/analysis/{email, phishing/scan, archive/unpack, lnk, document}`.
+
 ## Traceability Matrix
 
 | Requirement | Phase | Status |
@@ -98,6 +108,9 @@
 | ENG-01..ENG-04 | Phase 14 | Validated |
 | EXP-01..EXP-03 | Phase 15 | Validated |
 | WIN-01..WIN-04 | Phase 16 | Validated |
+| PDF-01..PDF-03 | Phase 17 | Validated |
+| CTRL-01..03, DET-01..02 | Phase 18 | Validated |
+| EML-01, PHISH-01, ARCH-01, LNK-01, DOC-01, API-01 | Phase 19 | Validated |
 | PDF-01..PDF-03 | Phase 17 | Validated |
 | CTRL-01..CTRL-03 | Phase 18 | Validated |
 | DET-01, DET-02 | Phase 18 | Validated |

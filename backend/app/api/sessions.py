@@ -149,6 +149,36 @@ async def detonate_sample(
         session.preflight_report = preflight_report
         session.sample_name = filename
         session.sample_bytes = content
+
+        # Register any preflight child payloads from complex archives, containers, emails, or HTML smuggling
+        if preflight_report:
+            try:
+                from ..analysis.ioc import scan_dropped_artifact
+                # 1. Archive extracted files
+                arch_find = preflight_report.get("archive_findings")
+                if arch_find and arch_find.get("files"):
+                    for af in arch_find["files"]:
+                        if af.get("is_executable") and af.get("file_path"):
+                            af_path = Path(af["file_path"])
+                            if af_path.exists():
+                                f_bytes = af_path.read_bytes()
+                                art = scan_dropped_artifact(af["filename"], str(af_path), f_bytes)
+                                pid = art.sha256[:12] if art.sha256 else f"payload_{len(session.secondary_payloads)+1}"
+                                session.secondary_payloads[pid] = art
+                                session.dropped_artifacts[str(af_path)] = art
+
+                # 2. HTML Smuggled payloads
+                phish_find = preflight_report.get("phishing_findings")
+                if phish_find and phish_find.get("smuggled_payloads"):
+                    for idx, sp in enumerate(phish_find["smuggled_payloads"]):
+                        sp_name = sp.get("suggested_name", f"smuggled_{idx+1}.bin")
+                        sp_bytes = sp.get("data") or b""
+                        if sp_bytes:
+                            art = scan_dropped_artifact(sp_name, f"/tmp/{sp_name}", sp_bytes)
+                            pid = art.sha256[:12] if art.sha256 else f"payload_{len(session.secondary_payloads)+1}"
+                            session.secondary_payloads[pid] = art
+            except Exception as payload_err:
+                logger.debug("Failed registering preflight secondary payloads: %s", payload_err)
         await session.spawn()
         return {
             "status": "detonating",
