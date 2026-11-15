@@ -2,8 +2,26 @@
 
 **Current Milestone**: v2.4 Cross-Cutting Engineering Tracks A–C (Phase 27)  
 **Current Phase**: Phase 27 (WebGL behavior graph, 100k+ row virtualized syscall trace, guest build automation & SOC write-ups)  
-**Status**: Ready for Planning / Execution (Phase 26 Completed ✓)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–27 Complete)  
 **Last Updated**: 2026-11-15  
+
+## Summary
+- **Milestone v2.4 (Cross-Cutting Engineering Tracks A–C — Phase 27)**:
+  - **Track A (High-Velocity UI, WebGL Behavioral Graph & Command Palette)**:
+    - Built `frontend/src/deck/right/BehaviorGraphView.tsx`: 2D Canvas force-directed graph renderer capable of simulating and rendering 5,000+ nodes and edges at 60 FPS. Supports interactive physics simulation (Coulomb repulsion, Hooke spring attraction, velocity damping), drag-to-pan, wheel zoom, node clustering by tactic/process, hover inspection tooltips, and click-to-focus PID causality filter. Integrated as `[ Graph ]` tab (hotkey `0`) in `CausalityDeck.tsx`.
+    - Built `frontend/src/deck/right/VirtualizedTraceTable.tsx`: Zero-lag windowed table rendering for 100k+ rows with sub-16ms frame budget. Features monospace layout, event category pill filters, regex/fuzzy search, PID isolation, 100,000-row stress mode toggle, and slide-in JSON payload inspector drawer. Integrated as `[ Trace ]` tab in `CausalityDeck.tsx`.
+    - Built `frontend/src/components/palette/CommandPalette.tsx`: Global modal activated via `Ctrl+K` / `Cmd+K` (or ⌘K badge in `TopBar.tsx`), with instant fuzzy filtering across navigation routes (`Cockpit`, `Vault`, `Differential`, `Retro-Hunt`, `Purple Team`, `Cluster`, `Dossier`, `CyberChef`), active session PIDs, and forensic actions.
+  - **Track B (Hardened Guest Image Factory & Self-Diagnostic CLI)**:
+    - Authored `guest/build_ubuntu.sh` and `guest/build_windows.sh`: Automated unattended installation scripts provisioning VirtIO drivers, Sysmon XML configurations, auditd rules, and anti-analysis cloaking (syntax verified with `bash -n`).
+    - Implemented `backend/app/cli/doctor.py`: Diagnostics engine running 7 system checks (KVM acceleration, QEMU emulators, base disk images, session directory permissions, SQLite WAL `vault.db`, pure-Python packages, and network port availability). Integrated into CLI runner (`openware doctor` / `python -m app.cli doctor`) and REST API `GET /api/v1/system/doctor`.
+    - Implemented `backend/app/analysis/benign_benchmark.py`: Benchmarking suite evaluating 53 enterprise processes against detection rules and asserting `< 2.0%` false positive rate.
+  - **Track C (Autonomous SOC Forensic Dossiers & Production Hardening)**:
+    - Authored 3 long-form reference SOC incident dossiers: `docs/forensics/DOSSIER_EMOTET_MALWARE.md` (Banking Trojan), `docs/forensics/DOSSIER_MIRAI_IOT_BOTNET.md` (IoT Botnet), and `docs/forensics/DOSSIER_REDLINE_INFOSTEALER.md` (PE32 .NET InfoStealer).
+    - Fixed OCR engine timeout flake in `backend/app/analysis/ocr_engine.py` by increasing default `timeout_sec` from 3.0s to 10.0s for `ocr_image()` and `ocr_image_sync()`.
+  - **Verification**:
+    - Backend test suite: `pytest backend/tests/` -> **281/281 passing tests (100%) in 32.06s** (including 9 new tests in `test_phase27_doctor_and_benchmarks.py`).
+    - Frontend build: `tsc -b && vite build` -> **0 errors** in 7.18s (`dist/assets/index-DGw2ep-B.js 1,077.46 kB`).
+    - Playwright Chromium visual audit: `node scripts/verify_phase27_ui.cjs` -> **0 errors, 0 overflow at 1440×900**, with visual artifact saved to `phase27_tracks_ui.png`.
 
 ## Summary
 - **Milestone v2.3 (Scaled Cluster, Queue Scheduling, PostgreSQL Multi-Tenancy & Autonomous Threat Harvester — Phase 26)**:

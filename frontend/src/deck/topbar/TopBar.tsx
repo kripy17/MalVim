@@ -15,6 +15,7 @@ import {
   Database,
   AlertOctagon,
   Binary,
+  Search,
 } from 'lucide-react';
 import { SessionInfo, VerdictSummary } from '../../types/telemetry';
 import { SampleUploadModal } from './SampleUploadModal';
@@ -40,6 +41,7 @@ interface TopBarProps {
   onOpenFinishModal?: () => void;
   onOpenVaultModal?: () => void;
   onOpenCyberChef?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 const THEME_OPTIONS = [
@@ -74,6 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenFinishModal,
   onOpenVaultModal,
   onOpenCyberChef,
+  onOpenCommandPalette,
 }) => {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showScorePopover, setShowScorePopover] = useState(false);
@@ -362,6 +365,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>PANIC</span>
           </button>
         )}
+
+        {/* Command Palette Trigger ⌘K */}
+        <button
+          onClick={onOpenCommandPalette || (() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true })))}
+          className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 text-xs font-mono transition-colors cursor-pointer"
+          title="Command Palette (Ctrl+K or ⌘K)"
+        >
+          <Search className="h-3 w-3 text-cyan-400" />
+          <span className="text-[10px] bg-slate-800 border border-slate-700 px-1 py-0.2 rounded font-bold text-slate-400">
+            ⌘K
+          </span>
+        </button>
 
         {/* Utility Cluster: [ 📷 | ↺ | 🎨 ] */}
         <div className="flex items-center rounded-md border border-slate-800 bg-slate-900 divide-x divide-slate-800 overflow-hidden">

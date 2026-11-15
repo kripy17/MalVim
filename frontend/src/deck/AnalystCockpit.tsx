@@ -255,8 +255,8 @@ export const AnalystCockpit: React.FC = () => {
         return;
       }
 
-      // Detonation modal: Ctrl+U or Ctrl+K or Cmd+U or Cmd+K
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'u' || e.key === 'k')) {
+      // Detonation modal: Ctrl+U or Cmd+U
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'u' || e.key === 'U')) {
         e.preventDefault();
         setShowDetonateModal((prev) => !prev);
         return;
@@ -313,6 +313,8 @@ export const AnalystCockpit: React.FC = () => {
           setActiveCausalityTab('sql');
         } else if (e.key === '9') {
           setActiveCausalityTab('memory');
+        } else if (e.key === '0') {
+          setActiveCausalityTab('graph');
         }
       }
     };

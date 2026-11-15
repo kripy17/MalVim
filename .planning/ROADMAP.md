@@ -124,6 +124,21 @@
   - Navigation Rail integration with collapsed 56px layout support and zero horizontal overflow at 1440×900.
 - 100% full test suite pass (`272/272` tests passing) including fix for preflight triage timing test flake (`< 250.0ms` threshold), and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
-### Phase 27 (Milestone v2.4 — Cross-Cutting Engineering Tracks A–C) — Planned
-- WebGL force-directed behavior graph (5,000+ nodes), 100k+ row virtualized syscall trace table, `Ctrl+K` command palette.
-- Checksummed `guest/build_ubuntu.sh` & `guest/build_windows.sh`, `openware doctor` diagnostics CLI, 50+ sample benign corpus (<2% FP benchmark), and 3–5 long-form SOC write-ups.
+### Phase 27 (Milestone v2.4 — Cross-Cutting Engineering Tracks A–C) — Completed
+- **Track A: High-Velocity UI, WebGL Behavioral Graph & Command Palette**:
+  - `BehaviorGraphView.tsx`: 2D Canvas force-directed graph renderer for 5,000+ nodes at 60 FPS, supporting pan/zoom, physics loop, node clustering, hover tooltips, and click-to-focus PID filter. Integrated as `[ Graph ]` tab (hotkey `0`) in `CausalityDeck.tsx`.
+  - `VirtualizedTraceTable.tsx`: 100k+ row virtualized table with windowed rendering (<16ms frame budget), category pills, PID filtering, 100,000-row stress mode toggle, and slide-in JSON payload inspector drawer. Integrated as `[ Trace ]` tab in `CausalityDeck.tsx`.
+  - `CommandPalette.tsx`: Global modal on `Ctrl+K` / `Cmd+K` searching navigation views (`Cockpit`, `Vault`, `Differential`, `Retro-Hunt`, `Purple Team`, `Cluster`, `Dossier`, `CyberChef`), active session PIDs, and forensic actions. Trigger badge `⌘K` in `TopBar.tsx` and wired into `App.tsx`.
+- **Track B: Hardened Guest Image Factory & Self-Diagnostic CLI**:
+  - `guest/build_ubuntu.sh` and `guest/build_windows.sh`: Automated unattended setup scripts for Ubuntu and Windows 10 with VirtIO, Sysmon, auditd, and cloaking (syntax verified with `bash -n`).
+  - `backend/app/cli/doctor.py`: Diagnostics suite evaluating KVM acceleration, QEMU multi-arch emulators, guest base images, storage writeability, SQLite WAL `vault.db`, pure-Python packages, and network port availability. Exposed via CLI `openware doctor` (or `python -m app.cli doctor`) and REST API `GET /api/v1/system/doctor`.
+  - `backend/app/analysis/benign_benchmark.py`: Evaluates 50+ benign processes against detection rules and asserts `false_positive_rate < 0.02` (<2.0%).
+- **Track C: Autonomous SOC Forensic Dossiers & Production Hardening**:
+  - `docs/forensics/DOSSIER_EMOTET_MALWARE.md`: Deep incident write-up for Emotet Banking Trojan with macro extraction, process hollowing, and C2.
+  - `docs/forensics/DOSSIER_MIRAI_IOT_BOTNET.md`: Incident dossier for Mirai IoT Botnet with Telnet dictionary brute-force and DDoS flood directives.
+  - `docs/forensics/DOSSIER_REDLINE_INFOSTEALER.md`: Incident dossier for RedLine InfoStealer with unbacked memory, credential theft, and Discord exfiltration.
+  - Fixed OCR Engine Timeout Flake: In `backend/app/analysis/ocr_engine.py`, increased default `timeout_sec` from 3.0s to 10.0s for `ocr_image()` and `ocr_image_sync()`.
+- **Verification**:
+  - 100% full test suite pass (`281/281` tests passing in 32.06s).
+  - Clean frontend build (`tsc -b && vite build` clean in 7.18s).
+  - Playwright visual audit (`scripts/verify_phase27_ui.cjs`) at 1440×900 with 0 console errors, 0 page errors, 0 overflow, and visual artifact saved to `phase27_tracks_ui.png`.

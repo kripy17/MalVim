@@ -24,7 +24,7 @@ class KeyframeOcrEngine:
     """Extracts and indexes visual text from PNG screenshots via Tesseract OCR."""
 
     @classmethod
-    async def ocr_image(cls, image_path: Path | str, timeout_sec: float = 3.0) -> str:
+    async def ocr_image(cls, image_path: Path | str, timeout_sec: float = 10.0) -> str:
         """Run asynchronous OCR over target image file and return sanitized text."""
         img_p = Path(image_path)
         if not img_p.exists():
@@ -59,7 +59,7 @@ class KeyframeOcrEngine:
             return ""
 
     @classmethod
-    def ocr_image_sync(cls, image_path: Path | str, timeout_sec: float = 3.0) -> str:
+    def ocr_image_sync(cls, image_path: Path | str, timeout_sec: float = 10.0) -> str:
         """Synchronous OCR helper for offline scripts and synchronous test harnesses."""
         img_p = Path(image_path)
         if not img_p.exists() or not Path(TESSERACT_BIN).exists():

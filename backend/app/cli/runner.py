@@ -22,12 +22,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .analysis.phishing import generate_url_launcher_script, scan_landing_page
-from .analysis.static_pipeline import StaticAnalysisResult, analyze_sample
-from .core.config import settings
-from .hypervisor.models import OSProfile, SessionConfig, SessionState
-from .hypervisor.session_manager import OS_BASE_IMAGES, SessionManager
-from .telemetry.models import GuestEvent
+from ..analysis.phishing import generate_url_launcher_script, scan_landing_page
+from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
+from ..core.config import settings
+from ..hypervisor.models import OSProfile, SessionConfig, SessionState
+from ..hypervisor.session_manager import OS_BASE_IMAGES, SessionManager
+from ..telemetry.models import GuestEvent
+from .doctor import run_doctor_checks, print_doctor_report
 
 logger = logging.getLogger("malvim.cli")
 
@@ -433,6 +434,9 @@ def build_parser() -> argparse.ArgumentParser:
     info_parser = subparsers.add_parser("info", help="Display pre-detonation static analysis findings")
     info_parser.add_argument("target", help="Path to sample file or target URL")
 
+    # doctor command
+    subparsers.add_parser("doctor", help="Run self-diagnostic system health checks (KVM, QEMU, storage, dependencies)")
+
     return parser
 
 
@@ -445,6 +449,10 @@ def main() -> int:
         return cmd_info(args)
     elif args.command == "detonate":
         return asyncio.run(run_detonate(args))
+    elif args.command == "doctor":
+        rep = run_doctor_checks()
+        print_doctor_report(rep)
+        return 0 if rep.errors_count == 0 else 1
     return 0
 
 

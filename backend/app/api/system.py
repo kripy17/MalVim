@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from ..hypervisor.models import OSProfile
 from ..hypervisor.session_manager import OS_BASE_IMAGES
+from ..cli.doctor import run_doctor_checks
 
 logger = logging.getLogger("malvim.api.system")
 
@@ -141,3 +142,10 @@ async def list_os_profiles() -> list[OSProfileInfo]:
         )
 
     return results
+
+
+@router.get("/doctor", status_code=200)
+async def get_system_doctor_report() -> dict[str, Any]:
+    """Execute host diagnostic checks for KVM, QEMU, storage, and forensic dependencies."""
+    report = run_doctor_checks()
+    return report.to_dict()

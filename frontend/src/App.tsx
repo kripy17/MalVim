@@ -14,6 +14,7 @@ import { PurpleTeamView } from './views/PurpleTeamView';
 import { ClusterDashboardView } from './views/ClusterDashboardView';
 import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
 import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
+import { CommandPalette } from './components/palette/CommandPalette';
 
 const AppLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -26,6 +27,8 @@ const AppLayout: React.FC = () => {
     switchSession,
     showNotification,
   } = useTelemetryContext();
+
+  const [showCommandPalette, setShowCommandPalette] = React.useState(false);
 
   // Expose global showPage helper for tests and external scripts
   useEffect(() => {
@@ -63,6 +66,11 @@ const AppLayout: React.FC = () => {
         case 'harvester':
           navigate('/tools/cluster');
           break;
+        case 'palette':
+        case 'command-palette':
+        case 'command_palette':
+          setShowCommandPalette(true);
+          break;
         case 'submissions':
         case 'vault':
           navigate('/vault');
@@ -80,6 +88,13 @@ const AppLayout: React.FC = () => {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Global Ctrl+K / Cmd+K trigger palette anywhere even if inside inputs
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setShowCommandPalette((prev) => !prev);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -168,6 +183,11 @@ const AppLayout: React.FC = () => {
       <HotkeyHelpModal
         isOpen={showHotkeyHelpModal}
         onClose={() => setShowHotkeyHelpModal(false)}
+      />
+
+      <CommandPalette
+        isOpen={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
       />
 
       {/* Global Transient Notification Pill (Single non-overlapping bottom-right toast) */}

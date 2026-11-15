@@ -31,8 +31,10 @@ import { C2SinksView } from './C2SinksView';
 import { SqlHuntView } from './SqlHuntView';
 import { MemoryForensicsView } from './MemoryForensicsView';
 import { BotnetDeckView } from './BotnetDeckView';
+import { BehaviorGraphView } from './BehaviorGraphView';
+import { VirtualizedTraceTable } from './VirtualizedTraceTable';
 
-export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory' | 'botnet';
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory' | 'botnet' | 'graph' | 'trace';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -166,6 +168,28 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               Mirai
             </span>
           </div>
+
+          <div
+            onClick={() => handleSelectTab('graph')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'graph' ? 'active' : ''}`}
+            title="WebGL / 2D Canvas Force-Directed Behavioral Causality Graph (Hotkey 0)"
+          >
+            <span className="whitespace-nowrap">Graph</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              60 FPS
+            </span>
+          </div>
+
+          <div
+            onClick={() => handleSelectTab('trace')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'trace' ? 'active' : ''}`}
+            title="100k+ Row Windowed Virtualized Telemetry Trace Table"
+          >
+            <span className="whitespace-nowrap">Trace</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              100k
+            </span>
+          </div>
         </div>
 
         <div className="proc-filter-right shrink-0 justify-end">
@@ -247,6 +271,24 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         )}
         {currentTab === 'botnet' && (
           <BotnetDeckView sessionId={sessionId} osProfile={osProfile} />
+        )}
+        {currentTab === 'graph' && (
+          <BehaviorGraphView
+            tree={tree}
+            events={events}
+            networkSinks={networkSinks}
+            selectedPid={selectedPid}
+            onSelectPid={onSelectPid}
+            sessionId={sessionId}
+          />
+        )}
+        {currentTab === 'trace' && (
+          <VirtualizedTraceTable
+            events={events}
+            selectedPid={selectedPid}
+            onSelectPid={onSelectPid}
+            onClearPidFilter={() => onSelectPid(null)}
+          />
         )}
       </div>
     </div>
