@@ -19,7 +19,7 @@ import {
   HardDrive,
   Info,
 } from 'lucide-react';
-import { OSProfile } from '../../types/telemetry';
+import { OSProfile, ElfTriageResult } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface OSProfileDetail {
@@ -81,6 +81,46 @@ const DEFAULT_PROFILES: OSProfileDetail[] = [
     arch: 'x86_64',
     description: 'Windows 11 sandbox environment for modern PE/DLL, macro, and ransomware analysis.',
   },
+  {
+    id: 'linux_mips',
+    name: 'Linux MIPS Big-Endian (Routers)',
+    installed: true,
+    size_mb: 48.0,
+    path: 'guest/images/base_mips.qcow2',
+    setup_cmd: './guest/build_mips.sh',
+    arch: 'mips',
+    description: 'MIPS big-endian emulation for embedded router & Mirai botnet targets.',
+  },
+  {
+    id: 'linux_mipsel',
+    name: 'Linux MIPS Little-Endian (IP Cameras)',
+    installed: true,
+    size_mb: 48.0,
+    path: 'guest/images/base_mipsel.qcow2',
+    setup_cmd: './guest/build_mipsel.sh',
+    arch: 'mipsel',
+    description: 'MIPS little-endian emulation for IP camera & Gafgyt botnet targets.',
+  },
+  {
+    id: 'linux_arm',
+    name: 'Linux ARM32 (Embedded IoT)',
+    installed: true,
+    size_mb: 48.0,
+    path: 'guest/images/base_arm.qcow2',
+    setup_cmd: './guest/build_arm.sh',
+    arch: 'arm',
+    description: '32-bit ARM (Cortex-A/M) emulator for smart devices and embedded IoT droppers.',
+  },
+  {
+    id: 'linux_arm64',
+    name: 'Linux ARM64 / AArch64 (IoT Gateway)',
+    installed: true,
+    size_mb: 48.0,
+    path: 'guest/images/base_arm64.qcow2',
+    setup_cmd: './guest/build_arm64.sh',
+    arch: 'aarch64',
+    description: '64-bit ARM micro-VM / multi-arch emulation for IoT gateways and appliances.',
+  },
 ];
 
 export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
@@ -110,8 +150,36 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   // OS availability profiles queried from backend
   const [profiles, setProfiles] = useState<OSProfileDetail[]>(DEFAULT_PROFILES);
   const [isLoadingProfiles, setIsLoadingProfiles] = useState<boolean>(false);
+  const [elfTriage, setElfTriage] = useState<ElfTriageResult | null>(null);
+  const [isTriagingElf, setIsTriagingElf] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const triageFile = async (file: File) => {
+    setIsTriagingElf(true);
+    try {
+      const fd = new FormData();
+      const slice = file.slice(0, 4096);
+      fd.append('file', slice, file.name);
+      const res = await fetch('/api/v1/analysis/triage_elf', {
+        method: 'POST',
+        body: fd,
+      });
+      if (res.ok) {
+        const data: ElfTriageResult = await res.json();
+        setElfTriage(data);
+        if (data.is_elf && data.recommended_profile) {
+          setOsProfile(data.recommended_profile);
+        }
+      } else {
+        setElfTriage(null);
+      }
+    } catch {
+      setElfTriage(null);
+    } finally {
+      setIsTriagingElf(false);
+    }
+  };
 
   // Query OS profiles on modal mount
   useEffect(() => {
@@ -159,6 +227,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setSelectedFile(file);
       setOsProfile(detectOs(file.name));
       setErrorMessage(null);
+      triageFile(file);
     }
   };
 
@@ -168,6 +237,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setSelectedFile(file);
       setOsProfile(detectOs(file.name));
       setErrorMessage(null);
+      triageFile(file);
     }
   };
 
@@ -177,12 +247,13 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
     setTimeout(() => setCopiedCmd(false), 2000);
   };
 
-  const selectShowcase = (type: 'miner' | 'stealer' | 'eicar') => {
+  const selectShowcase = (type: 'miner' | 'stealer' | 'eicar' | 'mirai') => {
     let name = '';
     let content = '';
     let mime = 'text/x-shellscript';
 
     if (type === 'miner') {
+      setElfTriage(null);
       name = 'crypto_miner_sim.sh';
       setOsProfile('linux_alpine');
       content = `#!/bin/sh
@@ -203,6 +274,7 @@ wait
 echo "[+] Mining simulation completed."
 `;
     } else if (type === 'stealer') {
+      setElfTriage(null);
       name = 'credential_stealer.sh';
       setOsProfile('linux_alpine');
       content = `#!/bin/sh
@@ -220,10 +292,38 @@ echo "exfil_success" > /tmp/.session_token
 echo "[+] Exfiltration payload executed."
 `;
     } else if (type === 'eicar') {
+      setElfTriage(null);
       name = 'eicar.com';
       mime = 'application/octet-stream';
       setOsProfile(profiles.find((p) => p.id === 'windows_10')?.installed ? 'windows_10' : 'linux_alpine');
       content = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+    } else if (type === 'mirai') {
+      name = 'mirai_mips_botnet.elf';
+      // Valid 52-byte 32-bit Big-Endian MIPS ELF executable
+      const mipsElfBytes = new Uint8Array([
+        0x7f, 0x45, 0x4c, 0x46, 0x01, 0x02, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x02, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x34, 0x00, 0x20, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+      ]);
+      const blob = new Blob([mipsElfBytes], { type: 'application/x-executable' });
+      const file = new File([blob], name, { type: 'application/x-executable' });
+      setSelectedFile(file);
+      setOsProfile('linux_mips');
+      setElfTriage({
+        is_elf: true,
+        arch: 'mips',
+        bitness: 32,
+        endianness: 'big',
+        recommended_profile: 'linux_mips',
+        raw_machine: 8,
+        description: 'MIPS 32-bit Big-Endian (MSB)',
+      });
+      setErrorMessage(null);
+      return;
     }
 
     const blob = new Blob([content], { type: mime });
@@ -417,13 +517,48 @@ echo "[+] Exfiltration payload executed."
                 )}
               </div>
 
+              {/* ELF Architecture Triage Banner */}
+              {isTriagingElf && (
+                <div className="p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-500/30 text-xs font-mono flex items-center gap-2 text-cyan-300">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                  <span>Inspecting ELF header &amp; architecture triage...</span>
+                </div>
+              )}
+
+              {elfTriage?.is_elf && (
+                <div className="p-3 rounded-xl bg-gradient-to-r from-cyan-950/50 via-slate-900 to-indigo-950/40 border border-cyan-500/40 text-xs font-mono flex items-center justify-between shadow-lg shadow-cyan-950/20">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 rounded-lg bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                      <Cpu className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-cyan-200 font-bold flex items-center gap-2">
+                        <span>ELF Triage:</span>
+                        <span className="text-white uppercase font-black px-1.5 py-0.5 rounded bg-cyan-500/20 text-[10px] border border-cyan-400/30">
+                          {elfTriage.arch?.toUpperCase()}
+                        </span>
+                        <span className="text-slate-300 text-[11px]">
+                          ({elfTriage.bitness}-bit, {elfTriage.endianness === 'big' ? 'Big-Endian MSB' : 'Little-Endian LSB'})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-sans mt-0.5">
+                        Selected profile: <strong className="text-cyan-300">{elfTriage.recommended_profile}</strong> • {elfTriage.description}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold shrink-0">
+                    Auto-Matched
+                  </span>
+                </div>
+              )}
+
               {/* Quick Showcase Samples */}
               <div>
                 <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 uppercase font-bold mb-1.5">
                   <Sparkles className="h-3 w-3 text-cyan-400" />
                   <span>1-Click Test Samples</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => selectShowcase('miner')}
@@ -457,6 +592,24 @@ echo "[+] Exfiltration payload executed."
                     </div>
                     <div className="text-[10px] text-slate-400 font-sans leading-tight">
                       /etc/passwd C2 POST gate
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => selectShowcase('mirai')}
+                    className={`p-2 rounded-xl border text-left transition-all ${
+                      selectedFile?.name === 'mirai_mips_botnet.elf'
+                        ? 'bg-purple-950/60 border-purple-500 shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 text-purple-400 mb-0.5">
+                      <Cpu className="h-3 w-3" />
+                      <span className="font-bold font-mono text-xs text-slate-200">Mirai MIPS</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans leading-tight">
+                      MIPS router botnet dropper
                     </div>
                   </button>
 
@@ -621,6 +774,8 @@ echo "[+] Exfiltration payload executed."
                 const isAlpine = prof.id === 'linux_alpine';
                 const isUbuntu = prof.id === 'linux_ubuntu';
                 const isWin = prof.id.startsWith('windows');
+                const isMips = prof.id.includes('mips');
+                const isArm = prof.id.includes('arm');
 
                 return (
                   <button
@@ -640,7 +795,7 @@ echo "[+] Exfiltration payload executed."
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-bold font-mono text-xs text-slate-100 flex items-center gap-1.5">
-                        <span>{isWin ? '🪟' : isUbuntu ? '🟠' : '🏔️'}</span>
+                        <span>{isWin ? '🪟' : isUbuntu ? '🟠' : isMips ? '📡' : isArm ? '📱' : '🏔️'}</span>
                         <span className="truncate">{prof.name.split('(')[0].trim()}</span>
                       </span>
 

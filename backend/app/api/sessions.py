@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -2161,6 +2161,51 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
         volatility_result=vol_result,
     )
     return report.to_dict()
+
+
+@router.get("/{session_id}/botnet/telemetry")
+async def get_session_botnet_telemetry(session_id: str) -> dict[str, Any]:
+    """Retrieve captured IoT botnet telemetry (brute-force credentials, CNC tasks, stage2 URLs)."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if session and hasattr(session, "_botnet_harness") and session._botnet_harness:
+        report = session._botnet_harness.get_report()
+        return report.to_dict()
+
+    from ..network.botnet_harness import BotnetTelemetryReport
+
+    rep = BotnetTelemetryReport(
+        session_id=session_id,
+        botnet_family="Mirai" if "mirai" in session_id.lower() else "Generic IoT Botnet",
+        telnet_attempts=[],
+        mirai_tasks=[],
+        stage2_urls=[],
+        captured_passwords=[],
+        attack_targets=[],
+        summary={"status": "idle", "total_telnet_attempts": 0, "total_attack_tasks": 0},
+    )
+    return rep.to_dict()
+
+
+@router.post("/triage_elf")
+async def triage_elf_session_alias(
+    request: Request,
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    """Convenience alias for /api/v1/analysis/triage_elf."""
+    from ..analysis.multiarch import parse_elf_architecture
+
+    if file:
+        content = await file.read()
+    else:
+        content = await request.body()
+
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty binary payload provided")
+
+    arch_info = parse_elf_architecture(content)
+    return arch_info.to_dict()
+
 
 
 

@@ -46,6 +46,11 @@ logger = logging.getLogger("malvim.hypervisor.session_manager")
 OS_BASE_IMAGES: dict[OSProfile, Path] = {
     OSProfile.LINUX_ALPINE: Path("guest/images/base_linux.qcow2"),
     OSProfile.LINUX_UBUNTU: Path("guest/images/base_ubuntu.qcow2"),
+    OSProfile.LINUX_ARM64: Path("guest/images/base_arm64.qcow2"),
+    OSProfile.LINUX_ARM: Path("guest/images/base_arm.qcow2"),
+    OSProfile.LINUX_MIPS: Path("guest/images/base_mips.qcow2"),
+    OSProfile.LINUX_MIPSEL: Path("guest/images/base_mipsel.qcow2"),
+    OSProfile.LINUX_X86: Path("guest/images/base_x86.qcow2"),
     OSProfile.WINDOWS_10: Path("guest/images/base_win10.qcow2"),
     OSProfile.WINDOWS_11: Path("guest/images/base_win11.qcow2"),
 }
@@ -117,6 +122,7 @@ class HypervisorSession:
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
         self._fake_services: Any | None = None
+        self._botnet_harness: Any | None = None
         self._pcap_poller_task: asyncio.Task[None] | None = None
         self._last_pcap_size = 0
         self._seen_sink_signatures: set[str] = set()
@@ -454,6 +460,12 @@ class HypervisorSession:
                         smb_port=self.smb_sink_port,
                     )
                     await self._fake_services.start_all()
+
+                    from ..network.botnet_harness import BotnetHarnessManager
+                    self._botnet_harness = BotnetHarnessManager(
+                        session_id=self.session_id,
+                    )
+                    await self._botnet_harness.start_all()
                 except Exception as err:
                     logger.warning("Failed to start synthetic sinks: %s", err)
 
@@ -1023,6 +1035,22 @@ class HypervisorSession:
             },
         }
 
+    def get_botnet_report(self) -> Any:
+        """Return consolidated report from IoT botnet honeypot harness."""
+        if self._botnet_harness:
+            return self._botnet_harness.get_report()
+        from ..network.botnet_harness import BotnetTelemetryReport
+        return BotnetTelemetryReport(
+            session_id=self.session_id,
+            botnet_family="Unknown",
+            telnet_attempts=[],
+            mirai_tasks=[],
+            stage2_urls=[],
+            captured_passwords=[],
+            attack_targets=[],
+            summary={"status": "inactive"},
+        )
+
     @property
     def static_report(self) -> dict[str, Any]:
         """Convenience property exposing static analysis findings and extracted configs."""
@@ -1131,6 +1159,12 @@ class HypervisorSession:
                 await self._fake_services.stop_all()
             except Exception as err:
                 logger.warning("Error stopping FakeServicesManager: %s", err)
+
+        if self._botnet_harness:
+            try:
+                await self._botnet_harness.stop_all()
+            except Exception as err:
+                logger.warning("Error stopping BotnetHarnessManager: %s", err)
 
         # Stop VirtIO reader
         if self._virtio_reader:

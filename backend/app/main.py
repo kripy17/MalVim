@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
-from .api.analysis import purple_router, router as analysis_router
+from .api.analysis import botnet_router, purple_router, router as analysis_router
 from .api.sessions import get_manager, router as sessions_router
 from .api.system import router as system_router
 from .api.vault import router as vault_router
@@ -50,6 +50,7 @@ app.add_middleware(
 app.include_router(sessions_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(purple_router, prefix="/api/v1")
+app.include_router(botnet_router, prefix="/api/v1")
 app.include_router(vault_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 

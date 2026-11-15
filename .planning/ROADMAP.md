@@ -73,8 +73,24 @@
 - Dedicated ATT&CK Purple Team view (`PurpleTeamView.tsx`, route `/tools/purple-team`) with coverage scorecard, tactic filters, and atomic test inspection.
 - 100% full test suite pass (`248/248` tests passing) and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
-### Phase 25 (Milestone v2.2 — Master Phase 18: Multi-Arch & IoT Hardware Sandbox) — Planned
-- Cross-architecture QEMU emulation for ARM, ARM64, MIPS, and x86 ELF binaries with Mirai/Gafgyt/Mozi IoT botnet sinks.
+### Phase 25 (Milestone v2.2 — Master Phase 18: Multi-Arch & IoT Hardware Sandbox) — Completed
+- Multi-Architecture Linux ELF Classifier (`multiarch.py`) resolving binary bitness, endianness (MSB/LSB), and instruction architectures for ARM (32-bit `linux_arm`), ARM64 (`linux_arm64`), MIPS (`linux_mips`), MIPS-LE (`linux_mipsel`), x86 32-bit (`linux_x86`), and x86_64 (`linux_alpine`).
+- Multi-Arch QEMU Supervisor and Emulator Dispatcher (`multiarch_runner.py`) with dynamic system/user binary resolution, machine/CPU flag synthesis (`malta` / `24Kf` for MIPS, `virt` / `cortex-a15` for ARM), and deterministic clean-room synthetic execution fallback when host lacks external QEMU packages.
+- Rootless IoT Botnet Simulation Harness (`botnet_harness.py`):
+  - Telnet Brute-Force Trap (ports 23/2323) with top 25 Mirai/Gafgyt default credentials dictionary (`root:xc3511`, `admin:admin`, `root:vizxv`), tracking login attempts, password masking, and carving post-exploitation shell commands.
+  - Mirai CNC binary responder decoding initial check-in handshakes (`\x00\x00\x00\x01`) and parsing structured binary DDoS flood directives (UDP, SYN, ACK, HTTP, GRE, VSE floods).
+  - Gafgyt / Bashlite IRC command sink (port 6667) and Mozi P2P DHT datagram sink.
+  - Automatic stage-2 downloader URL carving (`wget`, `curl`, `tftp`).
+- REST API Suite:
+  - `POST /api/v1/analysis/triage_elf` & `POST /api/v1/sessions/triage_elf` for multipart/raw ELF architecture inspection.
+  - `GET /api/v1/botnet/dictionary` serving top 25 default IoT botnet credentials.
+  - `GET /api/v1/sessions/{session_id}/botnet/telemetry` delivering real-time structured IoT botnet intelligence reports.
+  - `GET /api/v1/system/profiles` updated with `installed: true` status for multi-arch emulation profiles.
+- Frontend UI & Visual Telemetry:
+  - `SampleUploadModal.tsx`: Real-time ELF header inspection badge, recommended profile auto-selection, multi-arch guest profile indicators (📡 MIPS, 📱 ARM), and 1-click Mirai MIPS test sample.
+  - `BotnetDeckView.tsx`: Dedicated `[ IoT / Botnet ]` tab in `CausalityDeck.tsx` with summary metrics, Telnet Honeypot table, Mirai C2 Commands stream, and Stage-2 / P2P payload IOCs.
+  - `ReportView.tsx`: Forensic Dossier IoT Hardware & Botnet Intelligence card.
+- 100% full test suite pass (`257/257` tests passing) and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
 ### Phase 26 (Milestone v2.3 — Master Phase 19: Scaled Cluster, PostgreSQL Multi-Tenancy & Harvester) — Planned
 - Redis/NATS VM pool task queue, PostgreSQL multi-tenancy with RBAC & audit logging, OpenAPI v3 + Python SDK, and 24/7 MalwareBazaar/ThreatFox Threat Harvester.

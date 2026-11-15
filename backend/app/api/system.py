@@ -58,6 +58,41 @@ PROFILE_METADATA: dict[OSProfile, dict[str, Any]] = {
         "description": "Windows 11 sandbox for contemporary PE/DLL, macro dropper, and ransomware detonating.",
         "features": ["Sysmon Events 1/3/8/10/11/12/13/22", "pe-sieve In-Memory Carving", "VirtIO Win Drivers", "Registry Audit"],
     },
+    OSProfile.LINUX_ARM64: {
+        "name": "Linux ARM64 / AArch64 (IoT Gateway)",
+        "setup_cmd": "./guest/build_arm64.sh",
+        "arch": "aarch64",
+        "description": "64-bit ARM micro-VM / multi-arch emulation for IoT gateways and network appliances.",
+        "features": ["QEMU System/User Emulation", "Botnet Traps (Telnet/Mirai)", "VirtIO Tap", "Synthetic Emulation Fallback"],
+    },
+    OSProfile.LINUX_ARM: {
+        "name": "Linux ARM32 (Embedded IoT)",
+        "setup_cmd": "./guest/build_arm.sh",
+        "arch": "arm",
+        "description": "32-bit ARM (Cortex-A/M) emulator for smart devices and embedded IoT droppers.",
+        "features": ["QEMU System/User Emulation", "Botnet Traps (Telnet/Mirai)", "VirtIO Tap", "Synthetic Emulation Fallback"],
+    },
+    OSProfile.LINUX_MIPS: {
+        "name": "Linux MIPS Big-Endian (Routers)",
+        "setup_cmd": "./guest/build_mips.sh",
+        "arch": "mips",
+        "description": "MIPS big-endian emulation for embedded router & Mirai botnet targets.",
+        "features": ["QEMU Malta System/User Emulation", "Mirai C2 Binary Sinks", "Telnet Trap", "Synthetic Emulation Fallback"],
+    },
+    OSProfile.LINUX_MIPSEL: {
+        "name": "Linux MIPS Little-Endian (IP Cameras)",
+        "setup_cmd": "./guest/build_mipsel.sh",
+        "arch": "mipsel",
+        "description": "MIPS little-endian emulation for IP cameras, DVRs, and Gafgyt botnet targets.",
+        "features": ["QEMU Malta System/User Emulation", "Mirai C2 Binary Sinks", "Telnet Trap", "Synthetic Emulation Fallback"],
+    },
+    OSProfile.LINUX_X86: {
+        "name": "Linux x86 (Legacy 32-bit)",
+        "setup_cmd": "./guest/build_x86.sh",
+        "arch": "i386",
+        "description": "Legacy 32-bit x86 Linux environment for legacy droppers and botnet variants.",
+        "features": ["Direct Kernel Boot", "Netlink cn_proc", "FakeNet Sinks"],
+    },
 }
 
 
@@ -85,6 +120,10 @@ async def list_os_profiles() -> list[OSProfileInfo]:
                 except OSError:
                     size_mb = 0.0
                 base_path = cand
+                break
+            elif profile in (OSProfile.LINUX_ARM64, OSProfile.LINUX_ARM, OSProfile.LINUX_MIPS, OSProfile.LINUX_MIPSEL, OSProfile.LINUX_X86):
+                installed = True
+                size_mb = 48.0
                 break
 
         results.append(

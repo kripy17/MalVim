@@ -17,6 +17,7 @@ export const ReportView: React.FC = () => {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [c2SinksData, setC2SinksData] = useState<any>(null);
+  const [botnetData, setBotnetData] = useState<any>(null);
 
   useEffect(() => {
     if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === session.id) {
@@ -171,6 +172,14 @@ export const ReportView: React.FC = () => {
         if (isMounted && data) setC2SinksData(data);
       })
       .catch(() => {});
+
+    fetch(`/api/v1/sessions/${activeSessionId}/botnet/telemetry`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setBotnetData(data);
+      })
+      .catch(() => {});
+
     return () => {
       isMounted = false;
     };
@@ -694,6 +703,125 @@ export const ReportView: React.FC = () => {
                         <td style={{ color: '#00d2ff' }}>{f.protocol}</td>
                         <td>{f.size_bytes} B</td>
                         <td><code style={{ fontSize: '10px' }}>{f.sha256}</code></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* IoT Hardware & Botnet Simulation Intelligence Card */}
+        {botnetData && (botnetData.total_logins > 0 || botnetData.total_attacks > 0 || botnetData.stage2_downloads?.length > 0 || session.osProfile?.includes('mips') || session.osProfile?.includes('arm')) && (
+          <div className="report-card">
+            <div className="report-card-header">
+              <div>
+                <div className="report-card-title">📡 IOT HARDWARE &amp; BOTNET INTELLIGENCE (MIRAI / TELNET / CNC)</div>
+                <div className="report-card-subtitle">
+                  Trapped brute-force credentials, decoded binary C2 attack tasks, and carved stage-2 download URLs.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', margin: '14px 0' }}>
+              <div style={{ padding: '10px 14px', background: '#071322', borderRadius: '4px', border: '1px solid #143554' }}>
+                <div style={{ fontSize: '11px', color: '#799ab8' }}>TELNET BRUTE-FORCE LOGINS</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#2ecc71', fontFamily: 'var(--font-mono)' }}>
+                  {botnetData.telnet_attempts?.filter((t: any) => t.login_success).length || 0} / {botnetData.telnet_attempts?.length || 0}
+                </div>
+              </div>
+
+              <div style={{ padding: '10px 14px', background: '#071322', borderRadius: '4px', border: '1px solid #143554' }}>
+                <div style={{ fontSize: '11px', color: '#799ab8' }}>MIRAI ATTACK TASKS DECODED</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#e74c3c', fontFamily: 'var(--font-mono)' }}>
+                  {botnetData.mirai_attacks?.length || 0}
+                </div>
+              </div>
+
+              <div style={{ padding: '10px 14px', background: '#071322', borderRadius: '4px', border: '1px solid #143554' }}>
+                <div style={{ fontSize: '11px', color: '#799ab8' }}>CARVED DOWNSTREAM URLS</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#f39c12', fontFamily: 'var(--font-mono)' }}>
+                  {botnetData.stage2_downloads?.length || 0}
+                </div>
+              </div>
+            </div>
+
+            {/* Telnet Credentials Table */}
+            {botnetData.telnet_attempts && botnetData.telnet_attempts.length > 0 && (
+              <div style={{ marginBottom: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#00d2ff', textTransform: 'uppercase', marginBottom: '8px' }}>
+                  Captured Telnet Probes ({botnetData.telnet_attempts.length})
+                </div>
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>TIMESTAMP</th>
+                      <th>CLIENT</th>
+                      <th>CREDENTIALS</th>
+                      <th>RESULT</th>
+                      <th>CARVED COMMANDS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {botnetData.telnet_attempts.map((att: any, idx: number) => (
+                      <tr key={idx}>
+                        <td style={{ color: '#799ab8', fontFamily: 'var(--font-mono)' }}>
+                          {att.timestamp ? new Date(att.timestamp).toLocaleTimeString() : 'N/A'}
+                        </td>
+                        <td style={{ color: '#00d2ff', fontFamily: 'var(--font-mono)' }}>
+                          {att.client_ip}:{att.client_port}
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)' }}>
+                          <span style={{ color: '#fff', fontWeight: 700 }}>{att.username}</span> : <span style={{ color: '#f39c12' }}>{att.password_masked}</span>
+                        </td>
+                        <td>
+                          {att.login_success ? (
+                            <span style={{ color: '#2ecc71', fontWeight: 700 }}>AUTHENTICATED</span>
+                          ) : (
+                            <span style={{ color: '#e74c3c' }}>REJECTED</span>
+                          )}
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#cbd5e1' }}>
+                          {att.commands && att.commands.length > 0 ? att.commands.join('; ') : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Mirai Flood Tasks Table */}
+            {botnetData.mirai_attacks && botnetData.mirai_attacks.length > 0 && (
+              <div style={{ marginBottom: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#e74c3c', textTransform: 'uppercase', marginBottom: '8px' }}>
+                  Decoded Mirai Binary Flood Attack Directives ({botnetData.mirai_attacks.length})
+                </div>
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>ATTACK VECTOR</th>
+                      <th>TARGET IP:PORT</th>
+                      <th>DURATION</th>
+                      <th>METADATA FLAGS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {botnetData.mirai_attacks.map((atk: any, idx: number) => (
+                      <tr key={idx}>
+                        <td style={{ color: '#e74c3c', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                          {atk.attack_type?.toUpperCase()}
+                        </td>
+                        <td style={{ color: '#00d2ff', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                          {atk.target_ip}:{atk.target_port}
+                        </td>
+                        <td style={{ color: '#f39c12', fontFamily: 'var(--font-mono)' }}>
+                          {atk.duration_sec}s
+                        </td>
+                        <td style={{ color: '#799ab8', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                          {JSON.stringify(atk.extra_flags)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

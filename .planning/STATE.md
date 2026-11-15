@@ -1,9 +1,17 @@
 # Project State
 
-**Current Milestone**: v2.2 Multi-Arch & IoT Hardware Sandbox (Phase 25 / Master Phase 18)  
-**Current Phase**: Phase 25 (Multi-Arch QEMU emulation for ARM, ARM64, MIPS, x86 ELF, Mirai/Gafgyt/Mozi sinks)  
-**Status**: Ready for Planning / Execution (Phase 24 Completed ✓)  
+**Current Milestone**: v2.3 Scaled Cluster, PostgreSQL Multi-Tenancy & Harvester (Phase 26 / Master Phase 19)  
+**Current Phase**: Phase 26 (Redis/NATS VM pool task queue, PostgreSQL multi-tenancy, Threat Harvester)  
+**Status**: Ready for Planning / Execution (Phase 25 Completed ✓)  
 **Last Updated**: 2026-11-15  
+
+## Summary
+- **Milestone v2.2 (Multi-Architecture & IoT Hardware Sandbox — Phase 25)**:
+  - **Multi-Arch ELF Classifier (`multiarch.py`)**: Automatic identification and profile resolution for ARM32 (`linux_arm`), ARM64 (`linux_arm64`), MIPS MSB (`linux_mips`), MIPS LSB (`linux_mipsel`), x86 32-bit (`linux_x86`), and x86_64 (`linux_alpine`).
+  - **Multi-Arch QEMU Runner (`multiarch_runner.py`)**: Dynamic system vs user-mode binary resolution, machine/CPU flag synthesis (`malta` / `24Kf` for MIPS, `virt` / `cortex-a15` for ARM), and clean-room synthetic execution fallback.
+  - **IoT Botnet Simulation Harness (`botnet_harness.py`)**: Rootless async listeners for Telnet honeypot (ports 23/2323) with top 25 Mirai credentials dictionary, Mirai CNC binary challenge responder and DDoS flood decoder, Gafgyt IRC sink, Mozi DHT sink, and stage-2 downloader URL carving.
+  - **Frontend Integration**: Real-time ELF triage badge in `SampleUploadModal.tsx`, 1-click Mirai MIPS sample, dedicated `[ IoT / Botnet ]` tab (`BotnetDeckView.tsx`) in `CausalityDeck.tsx`, and IoT Hardware & Botnet Intelligence card in `ReportView.tsx`.
+  - **Verification**: `257/257` pytest suite passing (`test_phase25_multiarch_iot_sandbox.py`), frontend built cleanly in 2.67s, and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.  
 
 ## Summary
 - **Milestone v2.1 (Volatility 3 Memory Forensics & Auto Rule Synthesis — Phase 24)**:

@@ -45,6 +45,11 @@ class OSProfile(str, Enum):
 
     LINUX_ALPINE = "linux_alpine"
     LINUX_UBUNTU = "linux_ubuntu"
+    LINUX_ARM64 = "linux_arm64"
+    LINUX_ARM = "linux_arm"
+    LINUX_MIPS = "linux_mips"
+    LINUX_MIPSEL = "linux_mipsel"
+    LINUX_X86 = "linux_x86"
     WINDOWS_10 = "windows_10"
     WINDOWS_11 = "windows_11"
 

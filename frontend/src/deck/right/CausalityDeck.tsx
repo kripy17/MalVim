@@ -30,8 +30,9 @@ import { RegistryView } from './RegistryView';
 import { C2SinksView } from './C2SinksView';
 import { SqlHuntView } from './SqlHuntView';
 import { MemoryForensicsView } from './MemoryForensicsView';
+import { BotnetDeckView } from './BotnetDeckView';
 
-export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory';
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory' | 'botnet';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -154,6 +155,17 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               Vol3
             </span>
           </div>
+
+          <div
+            onClick={() => handleSelectTab('botnet')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'botnet' ? 'active' : ''}`}
+            title="IoT Hardware & Botnet Simulation Harness (Mirai/Telnet/Gafgyt)"
+          >
+            <span className="whitespace-nowrap">IoT / Botnet</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              Mirai
+            </span>
+          </div>
         </div>
 
         <div className="proc-filter-right shrink-0 justify-end">
@@ -232,6 +244,9 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         )}
         {currentTab === 'memory' && (
           <MemoryForensicsView sessionId={sessionId} />
+        )}
+        {currentTab === 'botnet' && (
+          <BotnetDeckView sessionId={sessionId} osProfile={osProfile} />
         )}
       </div>
     </div>

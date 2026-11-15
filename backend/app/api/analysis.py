@@ -272,3 +272,43 @@ async def run_purple_team_benchmark(payload: PurpleTeamBenchmarkRequest) -> dict
     return report.to_dict()
 
 
+botnet_router = APIRouter(prefix="/botnet", tags=["IoT Botnet"])
+
+
+@botnet_router.get("/dictionary", status_code=status.HTTP_200_OK)
+@router.get("/botnet/dictionary", status_code=status.HTTP_200_OK)
+async def get_botnet_credential_dictionary() -> dict[str, Any]:
+    """Return top 25 default Mirai & Gafgyt IoT credential dictionary entries."""
+    from ..network.botnet_harness import MIRAI_DEFAULT_CREDENTIALS
+
+    return {
+        "count": len(MIRAI_DEFAULT_CREDENTIALS),
+        "total_credentials": len(MIRAI_DEFAULT_CREDENTIALS),
+        "dictionary": [
+            {"rank": idx + 1, "username": u, "password": p}
+            for idx, (u, p) in enumerate(MIRAI_DEFAULT_CREDENTIALS)
+        ],
+    }
+
+
+@router.post("/triage_elf", status_code=status.HTTP_200_OK)
+async def triage_elf_endpoint(
+    request: Request,
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    """Parse ELF headers and return detected machine, bitness, endianness, and QEMU recommendations."""
+    from ..analysis.multiarch import parse_elf_architecture
+
+    if file:
+        content = await file.read()
+    else:
+        content = await request.body()
+
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty binary payload provided")
+
+    arch_info = parse_elf_architecture(content)
+    return arch_info.to_dict()
+
+
+

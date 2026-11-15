@@ -12,7 +12,12 @@ export type OSProfile =
   | 'linux_alpine'
   | 'linux_ubuntu'
   | 'windows_10'
-  | 'windows_11';
+  | 'windows_11'
+  | 'linux_arm64'
+  | 'linux_arm'
+  | 'linux_mips'
+  | 'linux_mipsel'
+  | 'linux_x86';
 
 export type EventCategory =
   | 'process'
@@ -257,4 +262,46 @@ export interface IocBundle {
     mitre: number;
     total: number;
   };
+}
+
+export interface ElfTriageResult {
+  is_elf: boolean;
+  arch?: string;
+  bitness?: number;
+  endianness?: 'little' | 'big';
+  recommended_profile?: OSProfile;
+  raw_machine?: number;
+  description?: string;
+  error?: string;
+}
+
+export interface BotnetTelnetAttempt {
+  timestamp: string;
+  client_ip: string;
+  client_port: number;
+  username: string;
+  password_masked: string;
+  login_success: boolean;
+  commands: string[];
+  stage2_urls: string[];
+}
+
+export interface BotnetAttackTask {
+  timestamp: string;
+  attack_type: string;
+  target_ip: string;
+  target_port: number;
+  duration_sec: number;
+  extra_flags: Record<string, any>;
+}
+
+export interface BotnetTelemetryReport {
+  session_id: string;
+  telnet_attempts: BotnetTelnetAttempt[];
+  mirai_attacks: BotnetAttackTask[];
+  irc_commands: Array<{ timestamp: string; channel: string; command: string }>;
+  dht_pings: Array<{ timestamp: string; peer_id: string }>;
+  stage2_downloads: string[];
+  total_logins: number;
+  total_attacks: number;
 }
