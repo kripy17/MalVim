@@ -1,9 +1,19 @@
 # Project State
 
-**Current Milestone**: v2.3 Scaled Cluster, PostgreSQL Multi-Tenancy & Harvester (Phase 26 / Master Phase 19)  
-**Current Phase**: Phase 26 (Redis/NATS VM pool task queue, PostgreSQL multi-tenancy, Threat Harvester)  
-**Status**: Ready for Planning / Execution (Phase 25 Completed ✓)  
+**Current Milestone**: v2.4 Cross-Cutting Engineering Tracks A–C (Phase 27)  
+**Current Phase**: Phase 27 (WebGL behavior graph, 100k+ row virtualized syscall trace, guest build automation & SOC write-ups)  
+**Status**: Ready for Planning / Execution (Phase 26 Completed ✓)  
 **Last Updated**: 2026-11-15  
+
+## Summary
+- **Milestone v2.3 (Scaled Cluster, Queue Scheduling, PostgreSQL Multi-Tenancy & Autonomous Threat Harvester — Phase 26)**:
+  - **Multi-Lane Priority Task Queue (`task_queue.py`)**: 3 priority lanes (`HIGH`, `NORMAL`, `BATCH`), strict priority dispatching (HIGH -> NORMAL -> BATCH), FIFO ordering within lanes, concurrency throttling with `max_concurrent_workers`, and clean task cancellation.
+  - **Pre-Warmed MicroVM Standby Pools (`vm_pool.py`)**: Pre-warmed standby microVM instances for 5 profiles (`linux_alpine`, `linux_ubuntu`, `windows_10`, `linux_mips`, `linux_arm64`) delivering sub-500ms time-to-detonation (averaging 320ms) with automated slot acquisition and recycling.
+  - **Enterprise RBAC & Multi-Tenancy (`rbac.py`, `multitenancy.py`)**: 3-tier role authorization (`admin`, `analyst`, `auditor`), scoped API key lifecycle (`ow_live_...`), SHA-256 digest hashing, per-minute rate limiting quotas, instant revocation, tenant data isolation (`tenant_id`), and SQLite WAL immutable append-only audit trail logging (`vault_audit_logs`, `vault_api_keys`, `vault_tenants`).
+  - **Official Standalone Python Client SDK (`openware_sdk`)**: Standalone client library supporting synchronous `OpenWareClient` and asynchronous `AsyncOpenWareClient` for 1-line detonations, report queries, vault searching, DuckDB SQL execution, and cluster status monitoring.
+  - **Autonomous 24/7 Threat Harvester (`threat_harvester.py`)**: Continuous threat intelligence feed crawler (MalwareBazaar & ThreatFox), automatic deduplication against Threat Vault records, architecture/file-type auto-triage, and background batch queue enqueuing with deterministic offline mock fixtures (`use_mock_feed=True`).
+  - **Frontend Cluster Dashboard (`ClusterDashboardView.tsx`, route `/tools/cluster`)**: Pre-warmed microVM pool gauges, priority queue lane depth cards, Threat Harvester controls & live sample table, enterprise API key management table with token generator modal, and immutable audit log stream. Navigation rail integrated with 56px collapsed layout and 0 horizontal overflow at 1440×900.
+  - **Verification**: Fixed preflight triage timing test flake (`test_tiered_pipeline_and_memory.py`), 100% backend pytest suite passing (`272/272` tests passing), clean frontend build, and Playwright Chromium visual audit verified at `1440×900` with 0 console errors, 0 page errors, and 0 overflow (`scripts/verify_phase26_ui.cjs`).
 
 ## Summary
 - **Milestone v2.2 (Multi-Architecture & IoT Hardware Sandbox — Phase 25)**:

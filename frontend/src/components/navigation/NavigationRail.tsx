@@ -11,6 +11,7 @@ import {
   Split,
   SearchCode,
   Crosshair,
+  Server,
 } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 
@@ -30,7 +31,9 @@ export const NavigationRail: React.FC = () => {
     currentPath.startsWith('/differential') ||
     currentPath.startsWith('/tools/retro-hunt') ||
     currentPath.startsWith('/tools/purple-team') ||
-    currentPath.startsWith('/purple-team');
+    currentPath.startsWith('/purple-team') ||
+    currentPath.startsWith('/tools/cluster') ||
+    currentPath === '/cluster';
 
   const { setShowDetonateModal, setShowHotkeyHelpModal, wsConnected } = useTelemetryContext();
 
@@ -67,6 +70,12 @@ export const NavigationRail: React.FC = () => {
       title: 'ATT&CK Purple Team Atomic Benchmark',
     },
     {
+      label: 'Cluster & Pools',
+      path: '/tools/cluster',
+      icon: Server,
+      title: 'Scaled Cluster, MicroVM Pools & Threat Harvester',
+    },
+    {
       label: 'CyberChef Studio',
       path: '/tools/cyberchef',
       icon: Wrench,
@@ -90,6 +99,7 @@ export const NavigationRail: React.FC = () => {
     if (path === '/differential' && currentPath.startsWith('/differential')) return true;
     if (path === '/tools/retro-hunt' && currentPath.startsWith('/tools/retro-hunt')) return true;
     if (path === '/tools/purple-team' && (currentPath.startsWith('/tools/purple-team') || currentPath.startsWith('/purple-team'))) return true;
+    if (path === '/tools/cluster' && (currentPath.startsWith('/tools/cluster') || currentPath === '/cluster')) return true;
     return false;
   };
 

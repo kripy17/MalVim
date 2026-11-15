@@ -11,6 +11,7 @@ import { ReportView } from './views/ReportView';
 import { DifferentialView } from './views/DifferentialView';
 import { RetroHuntView } from './views/RetroHuntView';
 import { PurpleTeamView } from './views/PurpleTeamView';
+import { ClusterDashboardView } from './views/ClusterDashboardView';
 import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
 import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
 
@@ -56,6 +57,11 @@ const AppLayout: React.FC = () => {
         case 'purple_team':
         case 'tools/purple-team':
           navigate('/tools/purple-team');
+          break;
+        case 'cluster':
+        case 'tools/cluster':
+        case 'harvester':
+          navigate('/tools/cluster');
           break;
         case 'submissions':
         case 'vault':
@@ -146,6 +152,8 @@ const AppLayout: React.FC = () => {
           <Route path="/retro-hunt" element={<Navigate to="/tools/retro-hunt" replace />} />
           <Route path="/tools/purple-team" element={<PurpleTeamView />} />
           <Route path="/purple-team" element={<Navigate to="/tools/purple-team" replace />} />
+          <Route path="/tools/cluster" element={<ClusterDashboardView />} />
+          <Route path="/cluster" element={<Navigate to="/tools/cluster" replace />} />
           <Route path="*" element={<Navigate to="/welcome" replace />} />
         </Routes>
       </main>

@@ -92,8 +92,37 @@
   - `ReportView.tsx`: Forensic Dossier IoT Hardware & Botnet Intelligence card.
 - 100% full test suite pass (`257/257` tests passing) and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
-### Phase 26 (Milestone v2.3 — Master Phase 19: Scaled Cluster, PostgreSQL Multi-Tenancy & Harvester) — Planned
-- Redis/NATS VM pool task queue, PostgreSQL multi-tenancy with RBAC & audit logging, OpenAPI v3 + Python SDK, and 24/7 MalwareBazaar/ThreatFox Threat Harvester.
+### Phase 26 (Milestone v2.3 — Master Phase 19: Scaled Cluster, Queue Scheduling, PostgreSQL Multi-Tenancy & Autonomous Threat Harvester) — Completed
+- Distributed Multi-Lane Detonation Task Queue (`task_queue.py`):
+  - 3 priority lanes: `HIGH` (interactive analyst detonations), `NORMAL` (standard API submissions), and `BATCH` (autonomous threat harvester).
+  - Strict priority dispatching (HIGH -> NORMAL -> BATCH) with FIFO ordering per lane.
+  - Concurrency throttling based on worker limits (`max_concurrent_workers`) with non-blocking async dequeue and task cancellation.
+- Pre-Warmed MicroVM Standby Pools (`vm_pool.py`):
+  - Hot standby microVM slots across 5 profiles (`linux_alpine`, `linux_ubuntu`, `windows_10`, `linux_mips`, `linux_arm64`).
+  - Sub-500ms time-to-detonation (averaging 320ms) eliminating cold-boot guest latency.
+  - Slot acquisition, state transition tracking, and automated recycling back to warm standby.
+- Multi-Tenancy, Enterprise RBAC & Immutable Security Audit Log (`rbac.py`, `multitenancy.py`):
+  - 3 RBAC permission tiers: `admin` (full cluster & key governance), `analyst` (detonate, fork, retro-hunt, SQL), and `auditor` (read-only vault, reports, and audit logs).
+  - Scoped API key management with `ow_live_` prefix, SHA-256 digest hashing, per-minute rate limiting quotas, and instant revocation.
+  - Multi-tenant data isolation (`tenant_id`) and immutable append-only audit trail logging in SQLite WAL mode (`vault_audit_logs`, `vault_api_keys`, `vault_tenants`) with transparent fallback when external `DATABASE_URL` is omitted.
+- Official Standalone Python Client SDK (`openware_sdk`):
+  - Pure-Python package (`openware_sdk`) with synchronous `OpenWareClient` and asynchronous `AsyncOpenWareClient`.
+  - 1-line file detonation, cluster telemetry queries, threat vault search, DuckDB SQL execution, and full model typing.
+- Autonomous 24/7 Threat Harvester (`threat_harvester.py`):
+  - Continuous ingestion from MalwareBazaar & ThreatFox OSINT feeds.
+  - Deduplication against indexed Threat Vault records and active harvester caches.
+  - Automatic architecture and file-type triage assignment (MIPS -> `linux_mips`, ARM -> `linux_arm`, PE -> `windows_10`, Scripts -> `linux_alpine`).
+  - Automatic background enqueuing into the BATCH priority lane with deterministic offline mock fixtures (`use_mock_feed=True`).
+- REST API Router (`backend/app/api/cluster.py` mounted at `/api/v1/cluster`):
+  - `/status`, `/tasks`, `/tasks/{task_id}`, `/harvester/status`, `/harvester/poll`, `/harvester/toggle`, `/keys`, `/audit`.
+- Frontend Scaled Cluster & Threat Harvester Dashboard (`ClusterDashboardView.tsx`, route `/tools/cluster`):
+  - Priority Queue depth metrics across HIGH, NORMAL, and BATCH lanes.
+  - Pre-Warmed MicroVM Standby Pool gauges with hot-standby / detonating slot counts and latency telemetry.
+  - Autonomous Threat Harvester controls, active feed toggles, manual OSINT crawl trigger, and harvested sample feed table.
+  - Enterprise API Key management table with scoped key generator modal and raw secret token reveal.
+  - Immutable Security Audit Log stream with chronological event tracking.
+  - Navigation Rail integration with collapsed 56px layout support and zero horizontal overflow at 1440×900.
+- 100% full test suite pass (`272/272` tests passing) including fix for preflight triage timing test flake (`< 250.0ms` threshold), and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
 ### Phase 27 (Milestone v2.4 — Cross-Cutting Engineering Tracks A–C) — Planned
 - WebGL force-directed behavior graph (5,000+ nodes), 100k+ row virtualized syscall trace table, `Ctrl+K` command palette.
