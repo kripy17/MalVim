@@ -29,8 +29,9 @@ import { IocView } from './IocView';
 import { RegistryView } from './RegistryView';
 import { C2SinksView } from './C2SinksView';
 import { SqlHuntView } from './SqlHuntView';
+import { MemoryForensicsView } from './MemoryForensicsView';
 
-export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql';
+export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory';
 
 interface CausalityDeckProps {
   tree: ProcessNode[];
@@ -94,7 +95,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
     <div className="flex flex-col h-full overflow-hidden bg-[#080C14]">
       {/* Process Tab Bar - Authentic ANY.RUN L4530 */}
       <div className="proc-tab-bar shrink-0 select-none">
-        <div className="proc-tabs-left">
+        <div className="proc-tabs-left overflow-x-auto min-w-0 flex-1">
           <div
             onClick={() => handleSelectTab('dag')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'dag' ? 'active' : ''}`}
@@ -142,9 +143,20 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               DuckDB
             </span>
           </div>
+
+          <div
+            onClick={() => handleSelectTab('memory')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'memory' ? 'active' : ''}`}
+            title="Volatility 3 Physical Memory Forensics & Introspection"
+          >
+            <span className="whitespace-nowrap">Memory</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              Vol3
+            </span>
+          </div>
         </div>
 
-        <div className="proc-filter-right min-w-0 flex-1 justify-end">
+        <div className="proc-filter-right shrink-0 justify-end">
           <input
             type="text"
             placeholder="Filter by PID or name"
@@ -217,6 +229,9 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         )}
         {currentTab === 'sql' && (
           <SqlHuntView sessionId={sessionId} selectedPid={selectedPid} />
+        )}
+        {currentTab === 'memory' && (
+          <MemoryForensicsView sessionId={sessionId} />
         )}
       </div>
     </div>

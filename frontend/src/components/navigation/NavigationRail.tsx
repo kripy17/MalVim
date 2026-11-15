@@ -10,6 +10,7 @@ import {
   Shield,
   Split,
   SearchCode,
+  Crosshair,
 } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 
@@ -27,7 +28,9 @@ export const NavigationRail: React.FC = () => {
     currentPath.startsWith('/tools/cyberchef') ||
     currentPath === '/cyberchef' ||
     currentPath.startsWith('/differential') ||
-    currentPath.startsWith('/tools/retro-hunt');
+    currentPath.startsWith('/tools/retro-hunt') ||
+    currentPath.startsWith('/tools/purple-team') ||
+    currentPath.startsWith('/purple-team');
 
   const { setShowDetonateModal, setShowHotkeyHelpModal, wsConnected } = useTelemetryContext();
 
@@ -58,6 +61,12 @@ export const NavigationRail: React.FC = () => {
       title: 'Threat Vault Retroactive Rule Hunter (Sigma/YARA)',
     },
     {
+      label: 'Purple Team',
+      path: '/tools/purple-team',
+      icon: Crosshair,
+      title: 'ATT&CK Purple Team Atomic Benchmark',
+    },
+    {
       label: 'CyberChef Studio',
       path: '/tools/cyberchef',
       icon: Wrench,
@@ -80,6 +89,7 @@ export const NavigationRail: React.FC = () => {
     if (path === '/report' && (currentPath === '/report' || currentPath.startsWith('/report/'))) return true;
     if (path === '/differential' && currentPath.startsWith('/differential')) return true;
     if (path === '/tools/retro-hunt' && currentPath.startsWith('/tools/retro-hunt')) return true;
+    if (path === '/tools/purple-team' && (currentPath.startsWith('/tools/purple-team') || currentPath.startsWith('/purple-team'))) return true;
     return false;
   };
 

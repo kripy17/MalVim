@@ -223,3 +223,52 @@ async def compare_sessions_differential(
         logger.exception("Differential analysis error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Differential analysis failed: {exc}")
 
+
+purple_router = APIRouter(prefix="/purple_team", tags=["Purple Team"])
+
+
+@purple_router.get("/catalog", status_code=status.HTTP_200_OK)
+@router.get("/purple_team/catalog", status_code=status.HTTP_200_OK)
+async def get_purple_team_catalog() -> list[dict[str, Any]]:
+    """Return the complete catalog of Atomic Red Team MITRE ATT&CK benchmark techniques."""
+    from ..analysis.purple_team import PurpleTeamRunner
+    runner = PurpleTeamRunner()
+    return [t.to_dict() for t in runner.get_catalog()]
+
+
+class PurpleTeamBenchmarkRequest(BaseModel):
+    session_id: str
+    executed_techniques: list[str] | None = None
+
+
+@purple_router.post("/benchmark", status_code=status.HTTP_200_OK)
+@router.post("/purple_team/benchmark", status_code=status.HTTP_200_OK)
+async def run_purple_team_benchmark(payload: PurpleTeamBenchmarkRequest) -> dict[str, Any]:
+    """Execute or evaluate purple-team adversarial benchmark for a session."""
+    from ..analysis.purple_team import PurpleTeamRunner
+    from .sessions import get_manager
+
+    manager = get_manager()
+    session = manager.get_session(payload.session_id)
+    events: list[dict[str, Any]] = []
+
+    if session:
+        events = [ev.to_dict() for ev in session.get_events()]
+    else:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(payload.session_id)
+            if entry and entry.events:
+                events = entry.events
+        except Exception:
+            pass
+
+    runner = PurpleTeamRunner()
+    report = runner.run_benchmark(
+        session_id=payload.session_id,
+        events=events,
+        executed_techniques=payload.executed_techniques,
+    )
+    return report.to_dict()
+
+

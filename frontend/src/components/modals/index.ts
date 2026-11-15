@@ -1,3 +1,5 @@
+export * from './ForkSessionModal';
+export * from './RuleSynthesisModal';
 export * from './ExportReportModal';
 export * from './MitreMatrixModal';
 export * from './IocModal';

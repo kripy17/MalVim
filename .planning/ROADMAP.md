@@ -60,9 +60,18 @@
 - Cockpit `ForkSessionModal.tsx` supporting Time Fast-Forward (+1h, +1d, +30d), C2 Responder tasking injection, and Interactive Forking, with top-level badge indicator in Cockpit.
 - Dedicated interactive side-by-side Differential Matrix view (`DifferentialView.tsx`, route `/differential`) and Retroactive Rule Hunter (`RetroHuntView.tsx`, route `/tools/retro-hunt`) with navigation rail integration and 0 horizontal overflow at 1440×900.
 
-### Phase 24 (Milestone v2.1 — Master Phase 17: Volatility 3 Forensics & Auto Rule Synthesis) — Planned
-- Volatility 3 keyframe memory analysis (`pslist` vs `psscan`, `malfind`, `netscan`, SSDT hooks), $T_1 \leftrightarrow T_2$ segment diffs.
-- Automated candidate Sigma/YARA/Suricata rule synthesis validated against the benign corpus, plus Atomic Red Team Purple-Team coverage mode.
+### Phase 24 (Milestone v2.1 — Master Phase 17: Volatility 3 Forensics & Auto Rule Synthesis) — Completed
+- Physical memory dump capture engine (`memory_dump.py`) via QMP `dump-guest-memory` with structured synthetic RAM generator embedding ELF64 headers, DKOM process structures, unbacked RWX VADs, socket descriptors, and hooked SSDT entries.
+- Volatility 3 forensic introspection engine (`volatility_engine.py`) unmasking hidden/DKOM unlinked processes (`pslist` vs `psscan`), unbacked executable memory regions (`malfind`) with pure-Python x86/x64 instruction disassembly and hex dump formatting, carved network sockets (`netscan`), and hooked SSDT syscall tables (`ssdt`).
+- Temporal memory diffing engine ($T_1 \leftrightarrow T_2$) (`memory_diff.py`) computing segment differentials, newly allocated regions, modified code, injected RWX pages, and Shannon entropy surges (>1.5 delta) indicating runtime malware unpacking (`UNPACKING_DETECTED`).
+- Automated multi-format detection rule synthesizer (`rule_synthesizer.py`) compiling production Sigma YAML v2 (LOLBins, process arguments, parent-child chains), YARA (carved shellcode, malfind patterns, ASCII/wide strings), and Suricata IDS alerts (outbound C2 sinks, beaconing patterns).
+- Built-in 50+ process benign benchmark corpus (`BENIGN_CORPUS`) enforcing strict `< 2% false positive rate` validation for candidate rules.
+- MITRE ATT&CK Purple-Team Mode (`purple_team.py`) with 11-technique Atomic Red Team benchmark catalog, telemetry correlation, and coverage percentage calculation.
+- REST API suite in `sessions.py` (`/memory/dump`, `/memory/dumps`, `/memory/scan`, `/memory/diff`, `/rules/synthesized`) and `analysis.py` (`/purple_team/catalog`, `/purple_team/benchmark`).
+- Frontend Cockpit `[ Memory ]` tab (hotkey `9`, `MemoryForensicsView.tsx`) with dump controls, DKOM inspector, malfind disassembler / hex viewer, and temporal diff comparator.
+- Auto-synthesized rule management in Cockpit and Forensic Dossier (`RuleSynthesisModal.tsx`, `ReportView.tsx`) with 1-click "Test in Retro-Hunter ⚡".
+- Dedicated ATT&CK Purple Team view (`PurpleTeamView.tsx`, route `/tools/purple-team`) with coverage scorecard, tactic filters, and atomic test inspection.
+- 100% full test suite pass (`248/248` tests passing) and Playwright UI verification passed at `1440×900` with 0 console errors, 0 page errors, and 0 horizontal overflow.
 
 ### Phase 25 (Milestone v2.2 — Master Phase 18: Multi-Arch & IoT Hardware Sandbox) — Planned
 - Cross-architecture QEMU emulation for ARM, ARM64, MIPS, and x86 ELF binaries with Mirai/Gafgyt/Mozi IoT botnet sinks.

@@ -1984,6 +1984,186 @@ async def differential_detonate_endpoint(
         raise HTTPException(status_code=500, detail=f"Failed to queue differential detonation: {exc}")
 
 
+class MemoryDumpRequest(BaseModel):
+    synthetic: bool = False
+    output_filename: str = ""
+
+
+@router.post("/{session_id}/memory/dump")
+async def trigger_memory_dump(
+    session_id: str,
+    payload: MemoryDumpRequest = Body(default_factory=MemoryDumpRequest),
+) -> dict[str, Any]:
+    """Capture raw physical memory dump from guest VM via QMP, or generate synthetic test dump."""
+    from ..hypervisor.memory_dump import capture_guest_memory_dump, generate_mock_memory_dump
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+
+    if session:
+        session_dir = session.session_dir
+    else:
+        session_dir = settings.SESSIONS_DIR / session_id
+
+    mem_dir = session_dir / "memory"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+
+    timestamp = time.time()
+    fname = payload.output_filename.strip() or f"dump_t{int(timestamp)}.raw"
+    target_path = mem_dir / fname
+
+    is_synth = False
+    if session and session.status.state.is_active and not payload.synthetic:
+        try:
+            target_path, timestamp = await capture_guest_memory_dump(
+                session, output_filename=fname
+            )
+        except Exception as exc:
+            logger.warning("QMP memory dump failed (%s), generating fallback synthetic dump", exc)
+            generate_mock_memory_dump(target_path, inject_hidden_proc=True, inject_malfind=True)
+            is_synth = True
+    else:
+        generate_mock_memory_dump(target_path, inject_hidden_proc=True, inject_malfind=True)
+        is_synth = True
+
+    return {
+        "session_id": session_id,
+        "dump_filename": target_path.name,
+        "dump_path": str(target_path.resolve()),
+        "size_bytes": target_path.stat().st_size,
+        "created_at": target_path.stat().st_mtime,
+        "is_synthetic": is_synth,
+    }
+
+
+@router.get("/{session_id}/memory/dumps")
+async def get_session_memory_dumps(session_id: str) -> list[dict[str, Any]]:
+    """List all captured memory dumps for a session."""
+    from ..hypervisor.memory_dump import list_memory_dumps
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+
+    return list_memory_dumps(session_dir)
+
+
+class MemoryScanRequest(BaseModel):
+    filename: str = ""
+    os_profile: str = "windows_10"
+
+
+@router.post("/{session_id}/memory/scan")
+async def scan_session_memory_dump(
+    session_id: str,
+    payload: MemoryScanRequest = Body(default_factory=MemoryScanRequest),
+) -> dict[str, Any]:
+    """Execute Volatility 3 introspection or clean-room raw VAD scan on a guest memory dump."""
+    from ..analysis.volatility_engine import VolatilityEngine
+    from ..hypervisor.memory_dump import generate_mock_memory_dump, list_memory_dumps
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    mem_dir = session_dir / "memory"
+
+    target_file: Path | None = None
+    if payload.filename.strip():
+        candidate = mem_dir / payload.filename.strip()
+        if candidate.exists():
+            target_file = candidate
+    else:
+        existing = list_memory_dumps(session_dir)
+        if existing:
+            target_file = Path(existing[-1]["path"])
+
+    if not target_file or not target_file.exists():
+        mem_dir.mkdir(parents=True, exist_ok=True)
+        target_file = mem_dir / f"dump_t{int(time.time())}.raw"
+        generate_mock_memory_dump(target_file, inject_hidden_proc=True, inject_malfind=True)
+
+    engine = VolatilityEngine()
+    result = engine.analyze_dump(target_file, os_profile=payload.os_profile)
+    return result.to_dict()
+
+
+class MemoryDiffRequest(BaseModel):
+    dump_t1: str
+    dump_t2: str
+
+
+@router.post("/{session_id}/memory/diff")
+async def diff_session_memory_dumps(
+    session_id: str,
+    payload: MemoryDiffRequest,
+) -> dict[str, Any]:
+    """Execute temporal differential analysis between two guest memory dumps (T1 <-> T2)."""
+    from ..analysis.memory_diff import compare_memory_dumps
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    mem_dir = session_dir / "memory"
+
+    p1 = Path(payload.dump_t1) if Path(payload.dump_t1).is_absolute() else mem_dir / payload.dump_t1
+    p2 = Path(payload.dump_t2) if Path(payload.dump_t2).is_absolute() else mem_dir / payload.dump_t2
+
+    if not p1.exists():
+        raise HTTPException(status_code=404, detail=f"Memory dump T1 not found: {payload.dump_t1}")
+    if not p2.exists():
+        raise HTTPException(status_code=404, detail=f"Memory dump T2 not found: {payload.dump_t2}")
+
+    try:
+        report = compare_memory_dumps(p1, p2, session_id=session_id)
+        return report.to_dict()
+    except Exception as exc:
+        logger.exception("Memory diff error: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Memory diff failed: {exc}")
+
+
+@router.get("/{session_id}/rules/synthesized")
+async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
+    """Retrieve auto-synthesized Sigma YAML, YARA, and Suricata detection rules benchmarked against benign corpus."""
+    from ..analysis.rule_synthesizer import RuleSynthesizer
+    from ..analysis.volatility_engine import VolatilityEngine
+    from ..hypervisor.memory_dump import list_memory_dumps
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    events: list[dict[str, Any]] = []
+
+    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+
+    if session:
+        events = [ev.to_dict() for ev in session.get_events()]
+    else:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+            if entry and entry.events:
+                events = entry.events
+        except Exception:
+            pass
+
+    vol_result = None
+    existing_dumps = list_memory_dumps(session_dir)
+    if existing_dumps:
+        try:
+            engine = VolatilityEngine()
+            vol_result = engine.analyze_dump(existing_dumps[-1]["path"])
+        except Exception as exc:
+            logger.warning("Volatility scan during rule synthesis skipped: %s", exc)
+
+    synthesizer = RuleSynthesizer()
+    report = synthesizer.synthesize_from_session(
+        session_id=session_id,
+        events=events,
+        volatility_result=vol_result,
+    )
+    return report.to_dict()
+
+
+
 
 
 

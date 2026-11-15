@@ -17,6 +17,7 @@ import {
   LicenseInfoModal,
 } from '../components/modals';
 import { ForkSessionModal } from '../components/modals/ForkSessionModal';
+import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
@@ -70,6 +71,7 @@ export const AnalystCockpit: React.FC = () => {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showRestartModal, setShowRestartModal] = useState(false);
   const [showForkModal, setShowForkModal] = useState(false);
+  const [showRuleModal, setShowRuleModal] = useState(false);
   const [isVmPaused, setIsVmPaused] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
@@ -309,6 +311,8 @@ export const AnalystCockpit: React.FC = () => {
           setActiveCausalityTab('c2');
         } else if (e.key === '8') {
           setActiveCausalityTab('sql');
+        } else if (e.key === '9') {
+          setActiveCausalityTab('memory');
         }
       }
     };
@@ -568,6 +572,13 @@ export const AnalystCockpit: React.FC = () => {
                   >
                     <span>🔱 Fork</span>
                   </button>
+                  <button
+                    onClick={() => setShowRuleModal(true)}
+                    className="hbtn bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 border border-[#00d2ff]/50 text-[#00d2ff] text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    title="Auto-Synthesized Detection Rules (Sigma/YARA/Suricata)"
+                  >
+                    <span>⚡ Rules</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -763,6 +774,11 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showForkModal}
         onClose={() => setShowForkModal(false)}
         parentSessionId={session.id}
+      />
+      <RuleSynthesisModal
+        isOpen={showRuleModal}
+        onClose={() => setShowRuleModal(false)}
+        sessionId={session.id}
       />
       <LicenseInfoModal
         isOpen={showLicenseModal}
