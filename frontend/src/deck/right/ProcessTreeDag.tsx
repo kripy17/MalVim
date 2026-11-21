@@ -25,6 +25,9 @@ import {
   Download,
   AlertOctagon,
   Zap,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
 } from 'lucide-react';
 import {
   ProcessNode,
@@ -198,6 +201,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
 
   // In-flight process controls and memory strings state
+  const [zoomLevel, setZoomLevel] = useState<number>(1.0);
   const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
   const [isKillingPid, setIsKillingPid] = useState(false);
   const [stringsCache, setStringsCache] = useState<Record<number, string[]>>({});
@@ -447,7 +451,54 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
           </div>
         </div>
       ) : (
-        <div className="proc-tree-viewport flex-1 overflow-y-auto p-2 flex flex-col gap-1 font-mono text-xs select-none" id="proc-tree-list">
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Zoom & Fit-to-View Controls Strip */}
+          <div className="h-7 bg-[#0b1726] border-b border-[#1a3654] flex items-center justify-between px-3 text-[11px] font-mono text-slate-400 shrink-0">
+            <span className="flex items-center gap-1.5 text-slate-300">
+              <GitBranch className="w-3.5 h-3.5 text-[#00b4d8]" />
+              <span>{flattenedList.length} Process{flattenedList.length !== 1 ? 'es' : ''} Tracked</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setZoomLevel((z) => Math.max(0.6, parseFloat((z - 0.15).toFixed(2))))}
+                className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                title="Zoom Out (-)"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1.5 py-0.5 rounded bg-black/40 text-[10px] text-cyan-300 font-bold min-w-[38px] text-center tabular-nums">
+                {Math.round(zoomLevel * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomLevel((z) => Math.min(2.0, parseFloat((z + 0.15).toFixed(2))))}
+                className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                title="Zoom In (+)"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomLevel(1.0)}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white text-[10px] transition-colors cursor-pointer ml-1 border border-slate-700/60"
+                title="Fit to View (Reset 100%)"
+              >
+                <Maximize2 className="w-3 h-3 text-[#00b4d8]" />
+                <span>Fit</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="proc-tree-viewport flex-1 overflow-auto p-2 flex flex-col gap-1 font-mono text-xs select-none custom-scrollbar"
+            id="proc-tree-list"
+            style={{
+              transform: `scale(${zoomLevel})`,
+              transformOrigin: 'top left',
+              width: `${100 / zoomLevel}%`,
+            }}
+          >
           {flattenedList.map(({ node, depth, isLast }) => {
             const isSelected = effectivePid === node.pid;
             const isMalicious = node.risk === 'malicious';
@@ -506,6 +557,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               </div>
             );
           })}
+          </div>
         </div>
       )}
 

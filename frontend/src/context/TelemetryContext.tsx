@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { useTelemetryFeed } from '../deck/services/useTelemetryFeed';
+import { ToastItem, ToastType } from '../components/common/ToastContainer';
 
 type TelemetryFeedReturn = ReturnType<typeof useTelemetryFeed>;
 
@@ -15,6 +16,10 @@ export interface TelemetryContextType extends TelemetryFeedReturn {
   setDetonateModalInitialTab: (tab: 'file' | 'url') => void;
   selectedProcessName: string | null;
   setSelectedProcessName: (name: string | null) => void;
+  // Unified Global Toast Notification System
+  toasts: ToastItem[];
+  showToast: (message: string, type?: ToastType, durationMs?: number) => void;
+  dismissToast: (id: string) => void;
 }
 
 const TelemetryContext = createContext<TelemetryContextType | null>(null);
@@ -34,6 +39,29 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [showHotkeyHelpModal, setShowHotkeyHelpModal] = useState<boolean>(false);
   const [detonateModalInitialTab, setDetonateModalInitialTab] = useState<'file' | 'url'>('file');
   const [selectedProcessName, setSelectedProcessName] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'info', durationMs: number = 3000) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const newToast: ToastItem = {
+        id,
+        message,
+        type,
+        durationMs,
+        createdAt: Date.now(),
+      };
+      setToasts((prev) => [...prev.slice(-4), newToast]);
+      setTimeout(() => {
+        dismissToast(id);
+      }, durationMs);
+    },
+    [dismissToast]
+  );
 
   const sendPayloadToCyberChef = (payload: string) => {
     setActiveCyberChefInput(payload);
@@ -52,6 +80,9 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     setDetonateModalInitialTab,
     selectedProcessName,
     setSelectedProcessName,
+    toasts,
+    showToast,
+    dismissToast,
   };
 
   return (

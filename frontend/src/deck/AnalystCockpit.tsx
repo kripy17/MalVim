@@ -18,6 +18,7 @@ import {
 } from '../components/modals';
 import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
+import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
@@ -332,7 +333,7 @@ export const AnalystCockpit: React.FC = () => {
   }, [networkSinks, events, droppedArtifacts]);
 
   return (
-    <div className="flex flex-col h-full w-full min-w-0 overflow-hidden bg-[#040810] text-slate-200 font-sans select-none">
+    <div className="flex flex-col h-full w-full min-w-0 overflow-hidden bg-[#060b13] text-slate-200 font-sans select-none">
       {/* Invisible Full-Screen Drag Shield Overlay to prevent iframe/canvas pointer swallow */}
       {isDragging && (
         <div
@@ -344,69 +345,75 @@ export const AnalystCockpit: React.FC = () => {
       {/* Main Dual-Deck Operational Cockpit with Draggable Resizable Splitter */}
       <main
         ref={containerRef}
-        className={`flex-1 flex flex-col md:flex-row min-h-0 min-w-0 overflow-hidden bg-[#040810] ${
+        className={`flex-1 flex flex-col md:flex-row min-h-0 min-w-0 overflow-hidden bg-[#060b13] ${
           isDragging ? 'select-none cursor-col-resize' : ''
         }`}
       >
         {/* Left Deck: In-Browser Interactive Desktop Viewport + Scrubber + Lower Telemetry Deck */}
         <div
           style={{ width: `${leftWidthPct}%` }}
-          className={`h-full min-h-0 min-w-0 flex flex-col border-r border-[#143554] bg-black max-md:!w-full overflow-hidden ${
+          className={`h-full min-h-0 min-w-0 flex flex-col border-r border-[#1a3654] bg-black max-md:!w-full overflow-hidden ${
             isDragging ? 'pointer-events-none select-none' : ''
           }`}
         >
           {/* Top: VM Live Screen Display */}
           <div className="flex-[58] min-h-0 flex flex-col overflow-hidden relative">
-            <VncDeck
-              vncUrl={session.vncUrl}
-              isAirGapped={session.isAirGapped}
-              timeRemainingSec={session.timeRemainingSec}
-              onExtendTime={extendTime}
-              onPanic={panicSession}
-              onFastForward={() => {
-                if (session.id && session.id !== 'standby') {
-                  fetch(`/api/v1/sessions/${session.id}/fast_forward?seconds=60`, { method: 'POST' }).catch(() => {});
-                }
-                extendTime();
-              }}
-              sessionId={session.id}
-              connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
-              timeTravelTime={timeTravelTime}
-              keyframes={keyframes}
-              onReturnToLive={() => setTimeTravelTime(null)}
-              osProfile={session.osProfile}
-              isPaused={isVmPaused}
-              onPausedChange={setIsVmPaused}
-            />
+            <PanelErrorBoundary name="VNC Display">
+              <VncDeck
+                vncUrl={session.vncUrl}
+                isAirGapped={session.isAirGapped}
+                timeRemainingSec={session.timeRemainingSec}
+                onExtendTime={extendTime}
+                onPanic={panicSession}
+                onFastForward={() => {
+                  if (session.id && session.id !== 'standby') {
+                    fetch(`/api/v1/sessions/${session.id}/fast_forward?seconds=60`, { method: 'POST' }).catch(() => {});
+                  }
+                  extendTime();
+                }}
+                sessionId={session.id}
+                connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
+                timeTravelTime={timeTravelTime}
+                keyframes={keyframes}
+                onReturnToLive={() => setTimeTravelTime(null)}
+                osProfile={session.osProfile}
+                isPaused={isVmPaused}
+                onPausedChange={setIsVmPaused}
+              />
+            </PanelErrorBoundary>
           </div>
 
           {/* Scrubber Bar */}
-          <PlaybackScrubber
-            currentTime={effectiveTime}
-            totalDuration={session.durationSec}
-            isLive={timeTravelTime === null}
-            sessionMode={session.id === 'standby' ? 'standby' : isLiveStreaming ? 'live' : 'replay'}
-            onSeek={(t) => setTimeTravelTime(t)}
-            onToggleLive={() => setTimeTravelTime(timeTravelTime === null ? effectiveTime : null)}
-            events={rawEvents}
-            networkSinks={rawNetworkSinks}
-            keyframes={keyframes}
-            searchQuery={searchQuery}
-          />
+          <PanelErrorBoundary name="Timeline Scrubber">
+            <PlaybackScrubber
+              currentTime={effectiveTime}
+              totalDuration={session.durationSec}
+              isLive={timeTravelTime === null}
+              sessionMode={session.id === 'standby' ? 'standby' : isLiveStreaming ? 'live' : 'replay'}
+              onSeek={(t) => setTimeTravelTime(t)}
+              onToggleLive={() => setTimeTravelTime(timeTravelTime === null ? effectiveTime : null)}
+              events={rawEvents}
+              networkSinks={rawNetworkSinks}
+              keyframes={keyframes}
+              searchQuery={searchQuery}
+            />
+          </PanelErrorBoundary>
 
           {/* Bottom: Lower-Left Horizontal Telemetry Deck (NETWORK | FILES | DEBUG) */}
           <div className="flex-[42] min-h-0 flex flex-col overflow-hidden">
-            <CockpitTelemetryDeck
-              events={events}
-              networkSinks={networkSinks}
-              droppedArtifacts={droppedArtifacts}
-              session={session}
-              onSelectPid={setSelectedPid}
-              onOpenCyberChef={(p) => {
-                sendPayloadToCyberChef(p);
-                navigate('/tools/cyberchef');
-              }}
-            />
+            <PanelErrorBoundary name="Telemetry Deck">
+              <CockpitTelemetryDeck
+                events={events}
+                networkSinks={networkSinks}
+                droppedArtifacts={droppedArtifacts}
+                session={session}
+                onSelectPid={setSelectedPid}
+                onOpenCyberChef={(p) => {
+                  sendPayloadToCyberChef(p);
+                  navigate('/tools/cyberchef');
+                }}
+              />
+            </PanelErrorBoundary>
           </div>
         </div>
 
@@ -429,7 +436,7 @@ export const AnalystCockpit: React.FC = () => {
         {/* Right Deck: Analysis Header + Live Causality DAG */}
         <div
           style={{ width: `${100 - leftWidthPct}%`, maxWidth: `calc(100% - ${leftWidthPct}%)` }}
-          className={`cockpit-right-deck h-full min-h-0 min-w-0 flex-shrink-0 flex flex-col bg-[#0a1827] relative max-md:!w-full overflow-hidden ${
+          className={`cockpit-right-deck h-full min-h-0 min-w-0 flex-shrink-0 flex flex-col bg-[#0b1726] relative max-md:!w-full overflow-hidden ${
             isDragging ? 'pointer-events-none select-none' : ''
           }`}
         >
@@ -437,7 +444,7 @@ export const AnalystCockpit: React.FC = () => {
           <div
             className={`threat-banner-top h-7 flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider text-white flex-shrink-0 ${
               session.id === 'standby'
-                ? 'bg-[#143554]'
+                ? 'bg-[#0f1f33]'
                 : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
                 ? 'bg-[#e74c3c]'
                 : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
@@ -458,7 +465,7 @@ export const AnalystCockpit: React.FC = () => {
           </div>
 
           {/* Cockpit Analysis Header Strip */}
-          <div className="cockpit-analysis-header p-3 bg-[#0d2238] border-b border-[#143554] flex gap-3 flex-shrink-0 min-w-0">
+          <div className="cockpit-analysis-header p-3 bg-[#0b1726] border-b border-[#1a3654] flex gap-3 flex-shrink-0 min-w-0">
             {/* OS Badge */}
             <div className="header-os-badge flex flex-col items-center gap-1 w-14 shrink-0">
               {osMeta.kind === 'alpine' ? (
@@ -587,7 +594,7 @@ export const AnalystCockpit: React.FC = () => {
           </div>
 
           {/* Histogram Strip */}
-          <div className="histogram-bar-strip h-7 bg-[#091724] border-b border-[#143554] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0">
+          <div className="histogram-bar-strip h-7 bg-[#060b13] border-b border-[#1a3654] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0">
             <div className="hist-cpu-wrap flex items-center gap-2">
               <span className="text-[#799ab8]">ACTIVITY</span>
               <div className="hist-bars flex items-end gap-0.5 h-3.5">
@@ -629,41 +636,43 @@ export const AnalystCockpit: React.FC = () => {
                 </button>
               </div>
             )}
-            <CausalityDeck
-              tree={processTree}
-              events={filteredEvents}
-              networkSinks={networkSinks}
-              verdict={verdict}
-              selectedPid={selectedPid}
-              onSelectPid={setSelectedPid}
-              selectedCategory={selectedCategory}
-              onSelectCategory={setSelectedCategory}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
-              sessionId={session.id}
-              osProfile={session.osProfile}
-              activeTab={activeCausalityTab}
-              onTabChange={setActiveCausalityTab}
-              onDetonateChild={(childData) => {
-                const port =
-                  childData.session?.ws_port ||
-                  childData.vnc_port ||
-                  (childData.vnc_url ? parseInt(childData.vnc_url.split(':').pop() || '6080', 10) : 6080);
-                switchSession(
-                  childData.session_id,
-                  childData.sample_metadata || childData.sample,
-                  port,
-                  childData.os_profile || childData.session?.os_profile
-                );
-              }}
-            />
+            <PanelErrorBoundary name="Causality Deck">
+              <CausalityDeck
+                tree={processTree}
+                events={filteredEvents}
+                networkSinks={networkSinks}
+                verdict={verdict}
+                selectedPid={selectedPid}
+                onSelectPid={setSelectedPid}
+                selectedCategory={selectedCategory}
+                onSelectCategory={setSelectedCategory}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
+                sessionId={session.id}
+                osProfile={session.osProfile}
+                activeTab={activeCausalityTab}
+                onTabChange={setActiveCausalityTab}
+                onDetonateChild={(childData) => {
+                  const port =
+                    childData.session?.ws_port ||
+                    childData.vnc_port ||
+                    (childData.vnc_url ? parseInt(childData.vnc_url.split(':').pop() || '6080', 10) : 6080);
+                  switchSession(
+                    childData.session_id,
+                    childData.sample_metadata || childData.sample,
+                    port,
+                    childData.os_profile || childData.session?.os_profile
+                  );
+                }}
+              />
+            </PanelErrorBoundary>
           </div>
         </div>
       </main>
 
       {/* Global Persistent Bottom Bar: OpenWare Autonomous Engine Telemetry */}
-      <footer className="cockpit-bottom-bar h-7 z-35 bg-[#06101c] border-t border-[#143554] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0 select-none">
+      <footer className="cockpit-bottom-bar h-7 z-35 bg-[#060b13] border-t border-[#1a3654] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0 select-none">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={() => setShowLicenseModal(true)}

@@ -318,7 +318,7 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                           : 'bg-[#040a13] hover:bg-[#0c1c2e]'
                       }`}
                     >
-                      <div className="col-span-2 text-slate-400 font-bold truncate">
+                      <div className="col-span-2 text-slate-400 font-bold truncate tabular-nums">
                         +{row.relative_sec.toFixed(3)}s
                       </div>
                       <div
@@ -326,7 +326,7 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                           e.stopPropagation();
                           if (row.pid && onSelectPid) onSelectPid(row.pid);
                         }}
-                        className="col-span-1 text-cyan-400 hover:underline cursor-pointer truncate font-bold"
+                        className="col-span-1 text-cyan-400 hover:underline cursor-pointer truncate font-bold tabular-nums"
                         title="Click to filter by PID"
                       >
                         {row.pid || '-'}
@@ -352,8 +352,21 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                       <div className="col-span-2 font-bold text-slate-300 truncate" title={row.action}>
                         {row.action || '-'}
                       </div>
-                      <div className="col-span-3 text-slate-400 truncate" title={row.targetStr}>
-                        {row.targetStr || '-'}
+                      <div className="col-span-3 text-slate-400 truncate flex items-center justify-between group" title={row.targetStr}>
+                        <span className="truncate">{row.targetStr || '-'}</span>
+                        {row.targetStr && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigator.clipboard.writeText(row.targetStr);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-cyan-300 hover:bg-slate-800 transition-opacity shrink-0 ml-1 cursor-pointer"
+                            title="Copy target to clipboard"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                       <div className="col-span-1 flex justify-end truncate">
                         <span

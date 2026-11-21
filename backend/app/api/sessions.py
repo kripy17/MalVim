@@ -642,6 +642,8 @@ async def download_session_pcap(session_id: str) -> FileResponse:
 
 
 @router.get("/{session_id}/network")
+@router.get("/{session_id}/network/sinks")
+@router.get("/{session_id}/network_sinks")
 async def get_session_network_sinks(session_id: str) -> list[dict[str, Any]]:
     """Retrieve all network sink events (DNS, HTTP, TLS) captured for this session."""
     manager = get_manager()

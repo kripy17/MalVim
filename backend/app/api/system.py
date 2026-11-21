@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from ..hypervisor.models import OSProfile
 from ..hypervisor.session_manager import OS_BASE_IMAGES
 from ..cli.doctor import run_doctor_checks
+from ..core.config import settings
 
 logger = logging.getLogger("malvim.api.system")
 
@@ -104,14 +105,15 @@ async def list_os_profiles() -> list[OSProfileInfo]:
 
     for profile in OSProfile:
         meta = PROFILE_METADATA.get(profile, {})
-        base_path = OS_BASE_IMAGES.get(profile, Path(f"guest/images/base_{profile.value}.qcow2"))
+        default_path = settings.GUEST_IMAGE_DIR / f"base_{profile.value}.qcow2"
+        base_path = OS_BASE_IMAGES.get(profile, default_path)
 
         installed = False
         size_mb = 0.0
 
         candidates = [base_path]
         if profile == OSProfile.WINDOWS_10:
-            candidates.append(Path("guest/images/base_windows.qcow2"))
+            candidates.append(settings.GUEST_IMAGE_DIR / "base_windows.qcow2")
 
         for cand in candidates:
             if cand.exists():

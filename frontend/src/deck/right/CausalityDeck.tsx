@@ -33,6 +33,7 @@ import { MemoryForensicsView } from './MemoryForensicsView';
 import { BotnetDeckView } from './BotnetDeckView';
 import { BehaviorGraphView } from './BehaviorGraphView';
 import { VirtualizedTraceTable } from './VirtualizedTraceTable';
+import { PanelErrorBoundary } from '../../components/common/PanelErrorBoundary';
 
 export type CausalityTabType = 'dag' | 'events' | 'network' | 'registry' | 'iocs' | 'attack' | 'c2' | 'sql' | 'memory' | 'botnet' | 'graph' | 'trace';
 
@@ -213,82 +214,108 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
       {/* Tab Body */}
       <div className="flex-1 overflow-hidden">
         {currentTab === 'dag' && (
-          <ProcessTreeDag
-            tree={tree}
-            selectedPid={selectedPid}
-            onSelectPid={onSelectPid}
-            events={events}
-            networkSinks={networkSinks}
-            connectionMode={connectionMode}
-            sessionId={sessionId}
-            osProfile={osProfile}
-            searchQuery={searchQuery}
-          />
+          <PanelErrorBoundary name="Process Tree DAG">
+            <ProcessTreeDag
+              tree={tree}
+              selectedPid={selectedPid}
+              onSelectPid={onSelectPid}
+              events={events}
+              networkSinks={networkSinks}
+              connectionMode={connectionMode}
+              sessionId={sessionId}
+              osProfile={osProfile}
+              searchQuery={searchQuery}
+            />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'events' && (
-          <EventTimeline
-            events={events}
-            selectedCategory={selectedCategory}
-            onSelectCategory={onSelectCategory}
-            searchQuery={searchQuery}
-            onSearchChange={onSearchChange}
-            selectedPid={selectedPid}
-            onClearPidFilter={() => onSelectPid(null)}
-          />
+          <PanelErrorBoundary name="Events Timeline">
+            <EventTimeline
+              events={events}
+              selectedCategory={selectedCategory}
+              onSelectCategory={onSelectCategory}
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
+              selectedPid={selectedPid}
+              onClearPidFilter={() => onSelectPid(null)}
+            />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'network' && (
-          <NetworkSinksView
-            sinks={networkSinks}
-            sessionId={sessionId}
-            selectedPid={selectedPid}
-            onClearPidFilter={() => onSelectPid(null)}
-          />
+          <PanelErrorBoundary name="Network Sinks">
+            <NetworkSinksView
+              sinks={networkSinks}
+              sessionId={sessionId}
+              selectedPid={selectedPid}
+              onClearPidFilter={() => onSelectPid(null)}
+            />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'registry' && (
-          <RegistryView events={events} sessionId={sessionId} />
+          <PanelErrorBoundary name="Registry Activity">
+            <RegistryView events={events} sessionId={sessionId} />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'iocs' && (
-          <IocView
-            sessionId={sessionId}
-            events={events}
-            networkSinks={networkSinks}
-            onDetonateChild={onDetonateChild}
-          />
+          <PanelErrorBoundary name="Forensic IOCs">
+            <IocView
+              sessionId={sessionId}
+              events={events}
+              networkSinks={networkSinks}
+              onDetonateChild={onDetonateChild}
+            />
+          </PanelErrorBoundary>
         )}
-        {currentTab === 'attack' && <AttackMatrixView verdict={verdict} events={events} />}
+        {currentTab === 'attack' && (
+          <PanelErrorBoundary name="ATT&CK Matrix">
+            <AttackMatrixView verdict={verdict} events={events} />
+          </PanelErrorBoundary>
+        )}
         {currentTab === 'c2' && (
-          <C2SinksView
-            sessionId={sessionId}
-            networkSinks={networkSinks}
-            events={events}
-          />
+          <PanelErrorBoundary name="C2 Sinks">
+            <C2SinksView
+              sessionId={sessionId}
+              networkSinks={networkSinks}
+              events={events}
+            />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'sql' && (
-          <SqlHuntView sessionId={sessionId} selectedPid={selectedPid} />
+          <PanelErrorBoundary name="SQL Hunt">
+            <SqlHuntView sessionId={sessionId} selectedPid={selectedPid} />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'memory' && (
-          <MemoryForensicsView sessionId={sessionId} />
+          <PanelErrorBoundary name="Memory Forensics">
+            <MemoryForensicsView sessionId={sessionId} />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'botnet' && (
-          <BotnetDeckView sessionId={sessionId} osProfile={osProfile} />
+          <PanelErrorBoundary name="IoT Botnet">
+            <BotnetDeckView sessionId={sessionId} osProfile={osProfile} />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'graph' && (
-          <BehaviorGraphView
-            tree={tree}
-            events={events}
-            networkSinks={networkSinks}
-            selectedPid={selectedPid}
-            onSelectPid={onSelectPid}
-            sessionId={sessionId}
-          />
+          <PanelErrorBoundary name="Behavioral Graph">
+            <BehaviorGraphView
+              tree={tree}
+              events={events}
+              networkSinks={networkSinks}
+              selectedPid={selectedPid}
+              onSelectPid={onSelectPid}
+              sessionId={sessionId}
+            />
+          </PanelErrorBoundary>
         )}
         {currentTab === 'trace' && (
-          <VirtualizedTraceTable
-            events={events}
-            selectedPid={selectedPid}
-            onSelectPid={onSelectPid}
-            onClearPidFilter={() => onSelectPid(null)}
-          />
+          <PanelErrorBoundary name="Virtualized Trace">
+            <VirtualizedTraceTable
+              events={events}
+              selectedPid={selectedPid}
+              onSelectPid={onSelectPid}
+              onClearPidFilter={() => onSelectPid(null)}
+            />
+          </PanelErrorBoundary>
         )}
       </div>
     </div>

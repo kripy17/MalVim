@@ -150,13 +150,21 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   };
 
   const activeKeyframe = useMemo(() => {
-    if (timeTravelTime === null || !keyframes || keyframes.length === 0) return null;
-    return keyframes.reduce((prev, curr) =>
-      Math.abs(curr.relative_sec - timeTravelTime) < Math.abs(prev.relative_sec - timeTravelTime)
-        ? curr
-        : prev
-    );
+    if (!keyframes || keyframes.length === 0) return null;
+    if (timeTravelTime !== null) {
+      return keyframes.reduce((prev, curr) =>
+        Math.abs(curr.relative_sec - timeTravelTime) < Math.abs(prev.relative_sec - timeTravelTime)
+          ? curr
+          : prev
+      );
+    }
+    return keyframes[keyframes.length - 1];
   }, [timeTravelTime, keyframes]);
+
+  const isArchivedReplay =
+    Boolean(sessionId) &&
+    sessionId !== 'standby' &&
+    (connectionMode === 'demo' || timeTravelTime !== null || (connectionStatus === 'disconnected' && Boolean(keyframes && keyframes.length > 0)));
 
   const injectFile = async (file: File) => {
     setIsInjecting(true);
@@ -302,7 +310,8 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       vncUrl &&
       vncUrl.startsWith('ws') &&
       sessionId &&
-      sessionId !== 'standby'
+      sessionId !== 'standby' &&
+      timeTravelTime === null
     ) {
       connectRFB();
     } else {
@@ -322,7 +331,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         rfbRef.current = null;
       }
     };
-  }, [connectionMode, vncUrl, sessionId, connectRFB]);
+  }, [connectionMode, vncUrl, sessionId, timeTravelTime, connectRFB]);
 
   // Handle Fullscreen Toggle
   const toggleFullscreen = () => {
@@ -762,56 +771,73 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           className="w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:object-contain"
         />
 
-        {/* Time-Travel Keyframe Replay Overlay */}
-        {timeTravelTime !== null && activeKeyframe && (
+        {/* Archived Session Replay & Keyframe Replay Overlay */}
+        {isArchivedReplay && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/95 overflow-hidden">
             {/* Keyframe Visual */}
-            {activeKeyframe.data_uri || activeKeyframe.data_url ? (
+            {activeKeyframe && (activeKeyframe.data_uri || activeKeyframe.data_url) ? (
               <img
                 src={activeKeyframe.data_uri || activeKeyframe.data_url}
                 alt={activeKeyframe.label || 'Historical Keyframe'}
-                className="w-full h-full object-contain pointer-events-none select-none"
+                className={`w-full h-full ${scaleMode === 'fit' ? 'object-contain' : 'object-none overflow-auto'} pointer-events-none select-none`}
               />
             ) : (
               <div className="text-slate-400 font-mono text-xs flex flex-col items-center gap-2">
-                <Camera className="h-8 w-8 text-indigo-400 animate-pulse" />
-                <span>Captured Frame at T+{activeKeyframe.relative_sec.toFixed(1)}s</span>
+                <Camera className="h-8 w-8 text-cyan-400 animate-pulse" />
+                <span className="font-bold text-white">Archived Session Replay</span>
+                <span className="text-slate-500 text-[11px]">
+                  Frame {activeKeyframe ? `T+${activeKeyframe.relative_sec.toFixed(1)}s` : 'Recording Ready'}
+                </span>
               </div>
             )}
 
             {/* Top Watermark & Return-to-Live Pill */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-auto">
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/90 backdrop-blur-md border border-purple-500/50 text-purple-200 text-xs font-mono shadow-2xl">
-                <Camera className="h-3.5 w-3.5 text-purple-400 animate-pulse" />
-                <span className="font-bold text-white tracking-wide">KEYFRAME REPLAY</span>
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/90 backdrop-blur-md border border-[#00b4d8]/50 text-cyan-200 text-xs font-mono shadow-2xl">
+                <Camera className="h-3.5 w-3.5 text-[#00b4d8] animate-pulse" />
+                <span className="font-bold text-white tracking-wide">
+                  {connectionMode === 'demo' ? 'ARCHIVED SESSION REPLAY' : 'KEYFRAME REPLAY'}
+                </span>
                 <span className="text-slate-600">|</span>
-                <span className="text-cyan-300 font-bold">T+{activeKeyframe.relative_sec.toFixed(1)}s</span>
-                {activeKeyframe.label && (
+                <span className="text-cyan-300 font-bold">
+                  T+{activeKeyframe ? activeKeyframe.relative_sec.toFixed(1) : '0.0'}s
+                </span>
+                {activeKeyframe?.label && (
                   <span className="hidden sm:inline text-slate-400 font-normal">({activeKeyframe.label})</span>
                 )}
               </div>
 
-              {onReturnToLive && (
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={onReturnToLive}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold shadow-xl transition-all"
-                  title="Resume live RFB console"
+                  type="button"
+                  onClick={toggleScaleMode}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-mono font-medium shadow-lg transition-all"
+                  title={scaleMode === 'fit' ? 'Switch to 1:1 Native Resolution' : 'Switch to Fit to Screen'}
                 >
-                  <Wifi className="h-3.5 w-3.5" />
-                  <span>Resume Live View</span>
+                  {scaleMode === 'fit' ? '📐 Fit' : '🔍 1:1'}
                 </button>
-              )}
+                {onReturnToLive && timeTravelTime !== null && connectionMode === 'live_ws' && (
+                  <button
+                    onClick={onReturnToLive}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold shadow-xl transition-all"
+                    title="Resume live RFB console"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    <span>Resume Live View</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Bottom Scrub Position Watermark */}
             <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-slate-800 text-[11px] font-mono text-slate-400">
-              Scrub Position: <span className="text-cyan-400 font-bold">T+{timeTravelTime.toFixed(1)}s</span>
+              Scrub Position: <span className="text-cyan-400 font-bold">T+{(timeTravelTime !== null ? timeTravelTime : (activeKeyframe?.relative_sec || 0)).toFixed(1)}s</span>
             </div>
           </div>
         )}
 
         {/* State: Disconnected / Standby -> Authentic Sandbox Ready Desktop & Launchpad */}
-        {(connectionStatus === 'disconnected' || sessionId === 'standby') && (
+        {!isArchivedReplay && (connectionStatus === 'disconnected' || sessionId === 'standby') && (
           <div className="absolute inset-0 flex flex-col overflow-hidden z-10 select-none bg-[#071321]">
             <div className="flex-1 w-full h-full relative flex flex-col items-center justify-center p-6 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#0d2238] via-[#081525] to-[#040b13]">
               {/* Target OS Badge */}
@@ -1041,6 +1067,14 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             title={isLiveMode ? 'Reboot live virtual machine (QMP system_reset)' : 'Available only during live VM detonation'}
           >
             🔄 Reboot
+          </button>
+          <button
+            type="button"
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
+            onClick={toggleScaleMode}
+            title={scaleMode === 'fit' ? 'Switch to 1:1 Native Resolution' : 'Switch to Fit to Screen'}
+          >
+            {scaleMode === 'fit' ? '📐 Fit' : '🔍 1:1'}
           </button>
           <button
             type="button"

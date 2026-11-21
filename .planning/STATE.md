@@ -1,9 +1,38 @@
 # Project State
 
-**Current Milestone**: v2.4 Cross-Cutting Engineering Tracks A–C (Phase 27)  
-**Current Phase**: Phase 27 (WebGL behavior graph, 100k+ row virtualized syscall trace, guest build automation & SOC write-ups)  
-**Status**: Completed ✓ (Master Roadmap Phases 1–27 Complete)  
-**Last Updated**: 2026-11-15  
+**Current Milestone**: v2.5 Production Hardening, Visual Polish & Zero-Crash Architecture (Phase 28)  
+**Current Phase**: Phase 28 (Zero-crash error boundaries, backend health monitoring, absolute image paths, code-splitting & Cyber Obsidian polish)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–28 Complete)  
+**Last Updated**: 2026-11-21  
+
+## Summary
+- **Milestone v2.5 (Production Hardening, Visual Polish & Zero-Crash Architecture — Phase 28)**:
+  - **Operational Resilience & Absolute Paths**:
+    - Resolved base guest image paths (`OS_BASE_IMAGES`), direct kernel boot artifacts (`vmlinuz-virt`, `initramfs-virt`), and cloud-init generators using `settings.GUEST_IMAGE_DIR` and `settings.PROJECT_ROOT` across `session_manager.py` and `api/system.py`, completely eliminating HTTP 400 image not found errors regardless of working directory.
+    - Added route aliases `/{session_id}/network/sinks` and `/{session_id}/network_sinks` in `backend/app/api/sessions.py` to prevent 404 errors during network polling, and added `/api/health` alias in `main.py`.
+    - Added Vite proxy `error` event handler in `frontend/vite.config.ts`, writing structured HTTP 503 JSON responses on `ECONNREFUSED` instead of dumping raw Node socket dumps.
+  - **Backend Health Monitoring**:
+    - Created `useBackendHealth.ts` hook polling `/api/health` and `/health` every 5s with auto-recovery.
+    - Added dynamic health indicator in `NavigationRail.tsx` supporting collapsed (56px) and expanded modes (emerald "BACKEND ONLINE :8000" / pulsing rose "BACKEND OFFLINE").
+    - Created `BackendDiagnosticsModal.tsx` displaying gateway status, 1-click copyable `./scripts/dev.sh`, and live connection retry.
+    - Integrated offline warning banner and submit disabling in `SampleUploadModal.tsx`.
+  - **Zero-Crash Error Boundaries & Code Splitting**:
+    - Created `AppErrorBoundary.tsx` wrapping the application root with reload and storage-reset recovery actions.
+    - Created `PanelErrorBoundary.tsx` wrapping deck panels (`VncDeck`, `PlaybackScrubber`, `CockpitTelemetryDeck`, `CausalityDeck`) and every causality tab (`dag`, `events`, `network`, `registry`, `iocs`, `attack`, `c2`, `sql`, `memory`, `botnet`, `graph`, `trace`).
+    - Configured route-level `React.lazy()` with `Suspense` and `ViewLoadingFallback`.
+    - Configured Vite `manualChunks` (`vendor-react`, `vendor-novnc`, `vendor-icons`), reducing main bundle size to 287 kB (<600 kB constraint).
+  - **Cyber Obsidian Visual Polish & Ergonomics**:
+    - Standardized Cyber Obsidian color tokens, prioritized `@fontsource/ibm-plex-sans` and `@fontsource/jetbrains-mono`, custom thin scrollbars, and `.tabular-nums` in `anyrun_blueprint.css`.
+    - Integrated stacked toasts via `ToastContainer.tsx` and `showToast` across `VaultView.tsx`, `ExportReportModal.tsx`, and Cockpit.
+    - VNC Deck: aspect ratio toggle (`📐 Fit` vs `🔍 1:1`) and "Archived Session Replay" watermark overlay when replaying or demo.
+    - Process Tree DAG: added zoom controls (`-`, `+`, percentage badge) and `Fit` button with `tabular-nums`.
+    - Virtualized Trace Table: hover copy buttons for target/arguments and `tabular-nums` formatting for time/PID.
+    - DuckDB sandbox: enforced `SET max_memory = '512MB'` and `SET max_execution_time`.
+  - **Verification**:
+    - Backend test suite: `pytest backend/tests/` -> **286/286 passing tests (100%) in 18.17s** (including 5 new tests in `test_phase28_zero_crash_and_health.py`).
+    - Clean frontend build: `tsc -b && vite build` -> **0 errors** in 3.46s (`dist/assets/index-CAgmI6aC.js 287.05 kB`).
+    - Live detonation test: Verified on `linux_alpine` (`crypto_miner_sim.sh`) with 17 streamed events, DNS sink interception, score 100 MALICIOUS, clean unlinking, and SQLite vault archival.
+    - Playwright Chromium visual audit: `node scripts/verify_phase28_polish_ui.cjs` -> **0 errors, 0 overflow at 1440×900**, with visual artifact saved to `phase28_polish_ui.png`.
 
 ## Summary
 - **Milestone v2.4 (Cross-Cutting Engineering Tracks A–C — Phase 27)**:

@@ -31,7 +31,7 @@ export interface VaultSessionEntry {
 
 export const VaultView: React.FC = () => {
   const navigate = useNavigate();
-  const { rehydrateSession, switchSession } = useTelemetryContext();
+  const { rehydrateSession, switchSession, showToast } = useTelemetryContext();
 
   const [entries, setEntries] = useState<VaultSessionEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,14 +50,6 @@ export const VaultView: React.FC = () => {
   });
   const [sortBy, setSortBy] = useState<'env' | 'verdict' | 'name' | 'duration' | null>(null);
   const [sortAsc, setSortAsc] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 2500);
-  };
 
   // Fetch real sessions directly from vault.db
   useEffect(() => {
@@ -414,13 +406,7 @@ export const VaultView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0a1929] text-[#cfddec] p-6 lg:p-8 select-none">
-      {toastMessage && (
-        <div className="fixed top-4 right-6 z-50 bg-[#00b4d8] text-[#000] text-xs font-bold px-4 py-2 rounded shadow-2xl font-mono animate-fade-in">
-          {toastMessage}
-        </div>
-      )}
-
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#060b13] text-[#cfddec] p-6 lg:p-8 select-none">
       {/* Top Controls & Search Bar */}
       <div className="sub-header-bar flex items-center justify-between pb-4 border-b border-[#143554] mb-4 gap-4 flex-wrap">
         <div>

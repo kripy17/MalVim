@@ -383,12 +383,13 @@ class DuckDBAnalyticsEngine:
         # Connect in-memory DuckDB per execution to guarantee sandboxing
         conn = duckdb.connect(":memory:")
         try:
-            # Set query execution timeout in milliseconds
+            # Set query execution timeout and memory limits
             safe_timeout = max(100, min(timeout_ms, 10000))
             try:
                 conn.execute(f"SET max_execution_time = {safe_timeout};")
-            except Exception as e_timeout:
-                logger.debug("Failed to set max_execution_time in DuckDB: %s", e_timeout)
+                conn.execute("SET max_memory = '512MB';")
+            except Exception as e_limits:
+                logger.debug("Failed to set resource limits in DuckDB: %s", e_limits)
 
             # Register events view
             if events_parquet.exists() and events_parquet.stat().st_size > 0:

@@ -1,0 +1,29 @@
+{
+  "status": "SUCCESS",
+  "session_id": "sess_det_1a1fcf33804",
+  "os_profile": "linux_alpine",
+  "sample_name": "crypto_miner_sim.sh",
+  "timestamp_utc": "2026-11-21T07:12:40.411211+00:00",
+  "hypervisor": {
+    "qemu_pid": 50351,
+    "overlay_creation_ms": 692.49,
+    "kvm_accelerated": true,
+    "overlay_unlinked": true
+  },
+  "telemetry": {
+    "events_streamed": 17,
+    "network_sinks_captured": 1,
+    "final_verdict": "MALICIOUS",
+    "final_score": 100
+  },
+  "vault_verification": {
+    "archived_in_db": true,
+    "db_row_id": "sess_det_1a1fcf33804",
+    "db_os_profile": "linux_alpine",
+    "total_sessions": 17
+  },
+  "test_suite": {
+    "pytest_passed": 181,
+    "frontend_build_errors": 0
+  }
+}

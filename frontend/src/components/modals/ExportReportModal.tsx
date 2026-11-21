@@ -17,7 +17,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   taskId,
   sessionId,
 }) => {
-  const { session } = useTelemetryContext();
+  const { session, showToast } = useTelemetryContext();
   const querySession = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('session') : null;
   const activeSessionId = sessionId || (session?.id && session.id !== 'standby' ? session.id : null) || taskId || querySession || 'standby';
   const activeSampleName = sampleName || session?.sample?.name || 'sample.bin';
@@ -25,8 +25,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   const [activeTab, setActiveTab] = useState<'exports' | 'soar'>('exports');
   const [exportingKey, setExportingKey] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [toastIsError, setToastIsError] = useState(false);
 
   // SOAR Forwarding state
   const [soarTarget, setSoarTarget] = useState<string>('elasticsearch');
@@ -61,24 +59,19 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   const handleExport = (key: string, label: string, action: () => void | Promise<void>) => {
     setExportingKey(key);
-    setToastIsError(false);
-    setToastMsg(`Preparing ${label}...`);
+    showToast(`Preparing ${label}...`, 'info');
     Promise.resolve()
       .then(() => action())
       .then(() => {
         setTimeout(() => {
           setExportingKey(null);
-          setToastIsError(false);
-          setToastMsg(`✓ ${label} exported successfully`);
-          setTimeout(() => setToastMsg(null), 3500);
+          showToast(`✓ ${label} exported successfully`, 'success');
         }, 450);
       })
       .catch((err) => {
         console.warn(`Export error for ${label}:`, err);
         setExportingKey(null);
-        setToastIsError(true);
-        setToastMsg(`✗ Failed to export ${label}${err?.message ? `: ${err.message}` : ''}`);
-        setTimeout(() => setToastMsg(null), 4500);
+        showToast(`✗ Failed to export ${label}${err?.message ? `: ${err.message}` : ''}`, 'error');
       });
   };
 
@@ -539,26 +532,9 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
         {/* Footer */}
         <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-5 font-mono gap-3">
-          {toastMsg ? (
-            <div
-              className={`text-xs font-bold px-2.5 py-1 rounded flex items-center gap-2 ${
-                toastIsError
-                  ? 'bg-[#e74c3c]/20 border border-[#e74c3c]/60 text-[#ff8b80]'
-                  : 'bg-[#00b4d8]/20 border border-[#00b4d8]/60 text-[#00b4d8]'
-              }`}
-            >
-              <span
-                className={`inline-block w-2 h-2 rounded-full ${
-                  toastIsError ? 'bg-[#e74c3c]' : 'bg-[#00b4d8]'
-                }`}
-              />
-              <span>{toastMsg}</span>
-            </div>
-          ) : (
-            <span className="text-[11px] text-[#799ab8]">
-              OpenWare v1.10 · DuckDB Columnar · OCSF/ECS · STIX 2.1 · MISP · OpenIOC
-            </span>
-          )}
+          <span className="text-[11px] text-[#799ab8]">
+            OpenWare v2.5 · DuckDB Columnar · OCSF/ECS · STIX 2.1 · MISP · OpenIOC
+          </span>
           <button
             onClick={onClose}
             className="bg-[#143554] hover:bg-[#1b4975] text-white text-[11px] font-semibold px-3 py-1 rounded cursor-pointer transition-colors"

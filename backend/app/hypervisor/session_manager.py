@@ -44,15 +44,15 @@ from .virtio_reader import VirtioReader
 logger = logging.getLogger("malvim.hypervisor.session_manager")
 
 OS_BASE_IMAGES: dict[OSProfile, Path] = {
-    OSProfile.LINUX_ALPINE: Path("guest/images/base_linux.qcow2"),
-    OSProfile.LINUX_UBUNTU: Path("guest/images/base_ubuntu.qcow2"),
-    OSProfile.LINUX_ARM64: Path("guest/images/base_arm64.qcow2"),
-    OSProfile.LINUX_ARM: Path("guest/images/base_arm.qcow2"),
-    OSProfile.LINUX_MIPS: Path("guest/images/base_mips.qcow2"),
-    OSProfile.LINUX_MIPSEL: Path("guest/images/base_mipsel.qcow2"),
-    OSProfile.LINUX_X86: Path("guest/images/base_x86.qcow2"),
-    OSProfile.WINDOWS_10: Path("guest/images/base_win10.qcow2"),
-    OSProfile.WINDOWS_11: Path("guest/images/base_win11.qcow2"),
+    OSProfile.LINUX_ALPINE: settings.GUEST_IMAGE_DIR / "base_linux.qcow2",
+    OSProfile.LINUX_UBUNTU: settings.GUEST_IMAGE_DIR / "base_ubuntu.qcow2",
+    OSProfile.LINUX_ARM64: settings.GUEST_IMAGE_DIR / "base_arm64.qcow2",
+    OSProfile.LINUX_ARM: settings.GUEST_IMAGE_DIR / "base_arm.qcow2",
+    OSProfile.LINUX_MIPS: settings.GUEST_IMAGE_DIR / "base_mips.qcow2",
+    OSProfile.LINUX_MIPSEL: settings.GUEST_IMAGE_DIR / "base_mipsel.qcow2",
+    OSProfile.LINUX_X86: settings.GUEST_IMAGE_DIR / "base_x86.qcow2",
+    OSProfile.WINDOWS_10: settings.GUEST_IMAGE_DIR / "base_win10.qcow2",
+    OSProfile.WINDOWS_11: settings.GUEST_IMAGE_DIR / "base_win11.qcow2",
 }
 
 
@@ -205,8 +205,8 @@ class HypervisorSession:
 
         # Fast direct kernel boot only for Alpine Linux when guest kernel & initramfs exist
         if self.config.os_profile == OSProfile.LINUX_ALPINE:
-            kernel_path = Path("guest/images/vmlinuz-virt")
-            initrd_path = Path("guest/images/initramfs-virt")
+            kernel_path = settings.GUEST_IMAGE_DIR / "vmlinuz-virt"
+            initrd_path = settings.GUEST_IMAGE_DIR / "initramfs-virt"
             if kernel_path.exists() and initrd_path.exists():
                 args.extend([
                     "-kernel",
@@ -219,22 +219,22 @@ class HypervisorSession:
 
         # Optional 9p guest directory share for Linux guest agent injection
         if "linux" in self.config.os_profile.value:
-            guest_dir = Path("guest").resolve()
+            guest_dir = settings.PROJECT_ROOT / "guest"
             if guest_dir.exists():
                 args.extend([
                     "-fsdev",
-                    f"local,security_model=none,id=fsdev_guest,path={guest_dir}",
+                    f"local,security_model=none,id=fsdev_guest,path={guest_dir.resolve()}",
                     "-device",
                     "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
                 ])
 
         # Cloud-init cidata seed for Ubuntu if present (auto-build if missing)
         if self.config.os_profile == OSProfile.LINUX_UBUNTU:
-            cidata_path = Path("guest/images/cidata_ubuntu.iso")
+            cidata_path = settings.GUEST_IMAGE_DIR / "cidata_ubuntu.iso"
             if not cidata_path.exists():
                 try:
                     import importlib.util
-                    builder_path = Path("guest/make_cidata_iso.py")
+                    builder_path = settings.PROJECT_ROOT / "guest" / "make_cidata_iso.py"
                     if builder_path.exists():
                         spec = importlib.util.spec_from_file_location("make_cidata_iso", builder_path)
                         if spec and spec.loader:

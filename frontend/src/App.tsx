@@ -1,20 +1,31 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import './theme/anyrun_blueprint.css';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { TelemetryProvider, useTelemetryContext } from './context/TelemetryContext';
 import { NavigationRail } from './components/navigation/NavigationRail';
-import { WelcomeView } from './views/WelcomeView';
-import { VaultView } from './views/VaultView';
-import { SandboxView } from './views/SandboxView';
-import { CyberChefView } from './views/CyberChefView';
-import { ReportView } from './views/ReportView';
-import { DifferentialView } from './views/DifferentialView';
-import { RetroHuntView } from './views/RetroHuntView';
-import { PurpleTeamView } from './views/PurpleTeamView';
-import { ClusterDashboardView } from './views/ClusterDashboardView';
 import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
 import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
 import { CommandPalette } from './components/palette/CommandPalette';
+import { AppErrorBoundary } from './components/common/AppErrorBoundary';
+import { ToastContainer } from './components/common/ToastContainer';
+
+// Route-level code-splitting (Lazy Loading for sub-500kB chunks)
+const WelcomeView = React.lazy(() => import('./views/WelcomeView').then((m) => ({ default: m.WelcomeView })));
+const VaultView = React.lazy(() => import('./views/VaultView').then((m) => ({ default: m.VaultView })));
+const SandboxView = React.lazy(() => import('./views/SandboxView').then((m) => ({ default: m.SandboxView })));
+const CyberChefView = React.lazy(() => import('./views/CyberChefView').then((m) => ({ default: m.CyberChefView })));
+const ReportView = React.lazy(() => import('./views/ReportView').then((m) => ({ default: m.ReportView })));
+const DifferentialView = React.lazy(() => import('./views/DifferentialView').then((m) => ({ default: m.DifferentialView })));
+const RetroHuntView = React.lazy(() => import('./views/RetroHuntView').then((m) => ({ default: m.RetroHuntView })));
+const PurpleTeamView = React.lazy(() => import('./views/PurpleTeamView').then((m) => ({ default: m.PurpleTeamView })));
+const ClusterDashboardView = React.lazy(() => import('./views/ClusterDashboardView').then((m) => ({ default: m.ClusterDashboardView })));
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="h-full w-full flex flex-col items-center justify-center bg-[#060b13] text-[#00b4d8] font-mono text-xs gap-3 select-none">
+    <div className="w-8 h-8 rounded-full border-2 border-[#1a3654] border-t-[#00b4d8] animate-spin" />
+    <span className="tracking-wider uppercase text-slate-400">Loading Forensic View...</span>
+  </div>
+);
 
 const AppLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -26,6 +37,8 @@ const AppLayout: React.FC = () => {
     setShowHotkeyHelpModal,
     switchSession,
     showNotification,
+    toasts,
+    dismissToast,
   } = useTelemetryContext();
 
   const [showCommandPalette, setShowCommandPalette] = React.useState(false);
@@ -146,31 +159,33 @@ const AppLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#040810] text-slate-100 font-sans antialiased">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#060b13] text-slate-100 font-sans antialiased">
       {/* Navigation Rail (210px expanded / 56px collapsed) */}
       <NavigationRail />
 
-      {/* Main View Area */}
-      <main className="flex-1 h-screen overflow-hidden flex flex-col relative">
-        <Routes>
-          <Route path="/" element={<Navigate to="/welcome" replace />} />
-          <Route path="/welcome" element={<WelcomeView />} />
-          <Route path="/vault" element={<VaultView />} />
-          <Route path="/sandbox" element={<SandboxView />} />
-          <Route path="/sandbox/:sessionId" element={<SandboxView />} />
-          <Route path="/tools/cyberchef" element={<CyberChefView />} />
-          <Route path="/cyberchef" element={<Navigate to="/tools/cyberchef" replace />} />
-          <Route path="/report" element={<ReportView />} />
-          <Route path="/report/:sessionId" element={<ReportView />} />
-          <Route path="/differential" element={<DifferentialView />} />
-          <Route path="/tools/retro-hunt" element={<RetroHuntView />} />
-          <Route path="/retro-hunt" element={<Navigate to="/tools/retro-hunt" replace />} />
-          <Route path="/tools/purple-team" element={<PurpleTeamView />} />
-          <Route path="/purple-team" element={<Navigate to="/tools/purple-team" replace />} />
-          <Route path="/tools/cluster" element={<ClusterDashboardView />} />
-          <Route path="/cluster" element={<Navigate to="/tools/cluster" replace />} />
-          <Route path="*" element={<Navigate to="/welcome" replace />} />
-        </Routes>
+      {/* Main View Area with Suspense Lazy-Loading Fallback */}
+      <main className="flex-1 h-screen overflow-hidden flex flex-col relative bg-[#060b13]">
+        <Suspense fallback={<ViewLoadingFallback />}>
+          <Routes>
+            <Route path="/" element={<Navigate to="/welcome" replace />} />
+            <Route path="/welcome" element={<WelcomeView />} />
+            <Route path="/vault" element={<VaultView />} />
+            <Route path="/sandbox" element={<SandboxView />} />
+            <Route path="/sandbox/:sessionId" element={<SandboxView />} />
+            <Route path="/tools/cyberchef" element={<CyberChefView />} />
+            <Route path="/cyberchef" element={<Navigate to="/tools/cyberchef" replace />} />
+            <Route path="/report" element={<ReportView />} />
+            <Route path="/report/:sessionId" element={<ReportView />} />
+            <Route path="/differential" element={<DifferentialView />} />
+            <Route path="/tools/retro-hunt" element={<RetroHuntView />} />
+            <Route path="/retro-hunt" element={<Navigate to="/tools/retro-hunt" replace />} />
+            <Route path="/tools/purple-team" element={<PurpleTeamView />} />
+            <Route path="/purple-team" element={<Navigate to="/tools/purple-team" replace />} />
+            <Route path="/tools/cluster" element={<ClusterDashboardView />} />
+            <Route path="/cluster" element={<Navigate to="/tools/cluster" replace />} />
+            <Route path="*" element={<Navigate to="/welcome" replace />} />
+          </Routes>
+        </Suspense>
       </main>
 
       {/* Global Modals */}
@@ -190,12 +205,15 @@ const AppLayout: React.FC = () => {
         onClose={() => setShowCommandPalette(false)}
       />
 
-      {/* Global Transient Notification Pill (Single non-overlapping bottom-right toast) */}
+      {/* Unified Global Toast Notification System */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+
+      {/* Backward-compatible Transient Notification Pill */}
       {showNotification && (
         <div
           className={`fixed ${
             location.pathname.startsWith('/sandbox') ? 'bottom-9 right-4' : 'bottom-2 right-4'
-          } bg-[#081b2e] border border-[#00b4d8] text-white px-4 py-2 rounded-xl shadow-2xl font-mono text-xs z-50 flex items-center gap-2`}
+          } bg-[#0b1726] border border-[#00b4d8] text-white px-4 py-2 rounded-xl shadow-2xl font-mono text-xs z-50 flex items-center gap-2`}
         >
           <span className="w-2 h-2 rounded-full bg-[#00b4d8]" />
           <span>{showNotification}</span>
@@ -207,11 +225,13 @@ const AppLayout: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <BrowserRouter>
-      <TelemetryProvider>
-        <AppLayout />
-      </TelemetryProvider>
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <TelemetryProvider>
+          <AppLayout />
+        </TelemetryProvider>
+      </BrowserRouter>
+    </AppErrorBoundary>
   );
 };
 

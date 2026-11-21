@@ -142,3 +142,31 @@
   - 100% full test suite pass (`281/281` tests passing in 32.06s).
   - Clean frontend build (`tsc -b && vite build` clean in 7.18s).
   - Playwright visual audit (`scripts/verify_phase27_ui.cjs`) at 1440×900 with 0 console errors, 0 page errors, 0 overflow, and visual artifact saved to `phase27_tracks_ui.png`.
+
+### Phase 28 (Milestone v2.5 — Production Hardening, Visual Polish & Zero-Crash Architecture) — Completed
+- **Root Cause & Operational Resilience**:
+  - **Absolute Guest Image Path Bug (`HTTP 400`)**: Standardized `OS_BASE_IMAGES`, direct kernel boot artifacts (`vmlinuz-virt`, `initramfs-virt`), and cloud-init ISO generators to resolve strictly as absolute paths using `settings.GUEST_IMAGE_DIR` and `settings.PROJECT_ROOT` across `session_manager.py` and `api/system.py`, eliminating directory-dependent detonation failures.
+  - **FastAPI Route Aliases**: Added `@router.get("/{session_id}/network/sinks")` and `@router.get("/{session_id}/network_sinks")` to `backend/app/api/sessions.py` to prevent 404 mismatch during live network sinks polling. Added `/api/health` alias in `main.py`.
+  - **Vite Proxy Graceful Error Interceptor**: In `frontend/vite.config.ts`, intercepted `ECONNREFUSED` on `/api` and `/health`, writing structured HTTP 503 JSON (`OpenWare API Gateway offline (127.0.0.1:8000)...`) rather than dumping raw Node socket stack traces.
+- **Backend Health Monitoring & Diagnostics**:
+  - `useBackendHealth.ts`: Real-time health polling hook querying `/api/health` and `/health` with automatic status recovery.
+  - `NavigationRail.tsx`: Dynamic health status indicator (Online: emerald `BACKEND ONLINE :8000`, `KVM READY`; Offline: pulsing rose `BACKEND OFFLINE`, `CLICK TO FIX`) supporting collapsed (56px) and expanded modes.
+  - `BackendDiagnosticsModal.tsx`: Comprehensive modal with gateway connectivity status, explanation, 1-click copyable `./scripts/dev.sh`, and live connection retry button.
+  - `SampleUploadModal.tsx`: Warning banner alerting analyst when backend is unreachable and disabling detonation submissions to prevent submission errors.
+- **Zero-Crash React Error Boundaries & Code Splitting**:
+  - `AppErrorBoundary.tsx`: Root-level React error boundary in `App.tsx` with error recovery actions ("Reload Application", "Reset Local Storage & Return to Vault").
+  - `PanelErrorBoundary.tsx`: Panel-level React error boundaries wrapping `VncDeck`, `PlaybackScrubber`, `CockpitTelemetryDeck`, `CausalityDeck`, and each individual causality tab (`dag`, `events`, `network`, `registry`, `iocs`, `attack`, `c2`, `sql`, `memory`, `botnet`, `graph`, `trace`).
+  - Route-level `React.lazy()` with `Suspense` and `ViewLoadingFallback`.
+  - Vite `manualChunks` optimization (`vendor-react`, `vendor-novnc`, `vendor-icons`), reducing main bundle size to 287 kB (strict `< 600 kB` constraint achieved).
+- **Cyber Obsidian Visual Polish & Ergonomics**:
+  - `anyrun_blueprint.css`: Standardized Cyber Obsidian color tokens (`--ar-bg-shell: #060b13`, `--ar-bg-surface: #0f1f33`, `--ar-border: #1a3654`, `--ar-cyan: #00b4d8`), prioritized `@fontsource/ibm-plex-sans` and `@fontsource/jetbrains-mono`, custom thin webkit/firefox scrollbars, and `.tabular-nums` alignment.
+  - Unified `ToastContainer.tsx` and `showToast` in `TelemetryContext.tsx` across `VaultView.tsx`, `ExportReportModal.tsx`, and Cockpit.
+  - `VncDeck.tsx`: RFB connection suppression when `timeTravelTime !== null` or `connectionMode === 'demo'`, "Archived Session Replay" watermark overlay, and aspect ratio toggle button (`📐 Fit` vs `🔍 1:1`).
+  - `ProcessTreeDag.tsx`: Zoom controls (`-`, `+`, percentage badge) and `Fit` button with `tabular-nums`.
+  - `VirtualizedTraceTable.tsx`: Hover copy buttons for target and arguments, with `tabular-nums` formatting for time and PIDs.
+  - DuckDB Sandbox: Enforced `SET max_memory = '512MB'` and `SET max_execution_time`.
+- **Verification**:
+  - 100% full test suite pass (`286/286` tests passing in 18.17s), including 5 new tests in `backend/tests/test_phase28_zero_crash_and_health.py`.
+  - Clean frontend build (`tsc -b && vite build` clean in 3.46s, main bundle 287.05 kB).
+  - Live detonation test verified on `linux_alpine` (`scripts/execute_live_detonation.py --headless --os linux_alpine --timeout 15`): COW overlay created in 692.49ms, QEMU PID 50351, 17 events streamed, DNS query `pool.supportxmr.com` intercepted, `score=100`, `verdict=MALICIOUS`, clean unlinking, and SQLite vault archival.
+  - Playwright visual audit (`scripts/verify_phase28_polish_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, 0 overflow, and visual artifact saved to `phase28_polish_ui.png`.

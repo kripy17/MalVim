@@ -1,27 +1,75 @@
     :root {
-      --ar-bg-shell: #0a1929;
-      --ar-bg-dock: #050e18;
-      --ar-bg-nav: #081624;
-      --ar-bg-deck: #0e2438;
-      --ar-bg-surface: #112235;
-      --ar-bg-card: #162a42;
-      --ar-bg-row: #182e47;
-      --ar-bg-row-hover: #203c5d;
-      --ar-border: #1c3d5d;
+      --ar-bg-shell: #060b13;
+      --ar-bg-dock: #04080e;
+      --ar-bg-nav: #070e18;
+      --ar-bg-deck: #0b1726;
+      --ar-bg-surface: #0f1f33;
+      --ar-bg-card: #132740;
+      --ar-bg-row: #162c47;
+      --ar-bg-row-hover: #1e3b5e;
+      --ar-border: #1a3654;
       --ar-border-light: rgba(255, 255, 255, 0.08);
-      --ar-cyan: #00a2e8;
-      --ar-cyan-glow: #00b0f0;
+      --ar-cyan: #00b4d8;
+      --ar-cyan-glow: #00e5ff;
       --ar-teal: #00b894;
-      --ar-green: #00d68f;
-      --ar-red: #e74c3c;
-      --ar-orange: #e67e22;
-      --ar-yellow: #f1c40f;
+      --ar-green: #00e676;
+      --ar-red: #ff3d71;
+      --ar-orange: #ff9100;
+      --ar-yellow: #ffea00;
       --ar-text-primary: #ffffff;
       --ar-text-secondary: #c4d7e6;
       --ar-text-muted: #7193b2;
       --ar-text-dim: #507191;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+    }
+
+    /* Custom Cyber Obsidian Scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--ar-border);
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--ar-cyan);
+    }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--ar-border) transparent;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar,
+    .scrollbar-thin::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track,
+    .scrollbar-thin::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb,
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background: var(--ar-border);
+      border-radius: 3px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover,
+    .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+      background: var(--ar-cyan);
+    }
+    .custom-scrollbar,
+    .scrollbar-thin {
+      scrollbar-width: thin;
+      scrollbar-color: var(--ar-border) transparent;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
     }
 
     @layer base {

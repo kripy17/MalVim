@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from .api.analysis import botnet_router, purple_router, router as analysis_router
@@ -48,6 +48,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(FileNotFoundError)
+async def file_not_found_handler(_request, exc):
+    return JSONResponse(
+        status_code=404,
+        content={"detail": str(exc), "error": "Not Found", "code": "FILE_NOT_FOUND"},
+    )
+
+
+@app.exception_handler(KeyError)
+async def key_error_handler(_request, exc):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": f"Missing key: {exc}", "error": "Bad Request", "code": "KEY_ERROR"},
+    )
+
+
+@app.exception_handler(ValueError)
+async def value_error_handler(_request, exc):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": str(exc), "error": "Bad Request", "code": "VALUE_ERROR"},
+    )
+
 app.include_router(sessions_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(purple_router, prefix="/api/v1")
@@ -58,6 +82,7 @@ app.include_router(system_router, prefix="/api/v1")
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health_check():
     return {"status": "ok", "service": "openware-api"}
 

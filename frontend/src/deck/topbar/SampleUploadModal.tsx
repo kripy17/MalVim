@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { OSProfile, ElfTriageResult } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { useBackendHealth } from '../../hooks/useBackendHealth';
 
 export interface OSProfileDetail {
   id: OSProfile;
@@ -128,7 +129,8 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   onClose,
   onDetonateSuccess,
 }) => {
-  const { detonateModalInitialTab } = useTelemetryContext();
+  const { detonateModalInitialTab, showToast } = useTelemetryContext();
+  const { isHealthy } = useBackendHealth();
   const [detonationMode, setDetonationMode] = useState<'file' | 'url'>('file');
 
   useEffect(() => {
@@ -398,7 +400,8 @@ echo "[+] Exfiltration payload executed."
 
   const isFormValid =
     (detonationMode === 'file' ? Boolean(selectedFile) : Boolean(targetUrl.trim())) &&
-    isProfileInstalled;
+    isProfileInstalled &&
+    isHealthy;
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
@@ -433,6 +436,25 @@ echo "[+] Exfiltration payload executed."
 
         {/* Modal Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
+          {/* Backend Offline Warning Banner */}
+          {!isHealthy && (
+            <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3 font-mono">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 animate-pulse" />
+                <span>⚠️ Backend API Gateway on 127.0.0.1:8000 is offline. Detonations require the hypervisor supervisor.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText('./scripts/dev.sh');
+                  showToast('Copied "./scripts/dev.sh" to clipboard', 'info');
+                }}
+                className="px-2.5 py-1 rounded bg-rose-900/60 hover:bg-rose-800 text-rose-100 border border-rose-600/50 text-[10px] whitespace-nowrap cursor-pointer transition-all"
+              >
+                Launch ./scripts/dev.sh
+              </button>
+            </div>
+          )}
           {/* Dual-Mode Selector Tabs */}
           <div className="grid grid-cols-2 p-1 bg-slate-950 rounded-xl border border-slate-800/80 font-mono text-xs">
             <button

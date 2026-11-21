@@ -14,11 +14,15 @@ import {
   Server,
 } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { useBackendHealth } from '../../hooks/useBackendHealth';
+import { BackendDiagnosticsModal } from '../modals/BackendDiagnosticsModal';
 
 export const NavigationRail: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const currentPath = location.pathname;
+  const { isHealthy, error: healthError, retry: retryHealth } = useBackendHealth();
+  const [showDiagModal, setShowDiagModal] = React.useState(false);
 
   // Native Blueprint Auto-Collapse Rules:
   // - /sandbox, /vault, /tools/cyberchef, /cyberchef: 56px collapsed
@@ -179,28 +183,55 @@ export const NavigationRail: React.FC = () => {
         })}
       </div>
 
-      {/* Footer System Status Strip (Hidden when collapsed) */}
-      {!isCollapsed && (
-        <div className="rail-footer-strip p-2.5 border-t border-[#143554] flex flex-col gap-2 bg-[#06101c]">
-          <div className="p-2 rounded bg-[#040c14] border border-[#143554] font-mono text-[9.5px] text-slate-400 flex flex-col gap-1">
-            <div className="flex items-center justify-between text-emerald-400 font-bold">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                KVM HYPERVISOR
+      {/* Dynamic Backend Health & System Status Strip */}
+      {!isCollapsed ? (
+        <div className="rail-footer-strip p-2.5 border-t border-[#1a3654] flex flex-col gap-2 bg-[#060b13]">
+          <div
+            onClick={() => setShowDiagModal(true)}
+            className={`p-2 rounded-xl border font-mono text-[9.5px] flex flex-col gap-1 cursor-pointer transition-all ${
+              isHealthy
+                ? 'bg-[#0b1726] border-[#1a3654] hover:border-[#00b4d8]/60 text-slate-400'
+                : 'bg-rose-950/30 border-rose-500/50 hover:border-rose-400 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.2)]'
+            }`}
+            title="Click for Backend Diagnostics"
+          >
+            <div className="flex items-center justify-between font-bold">
+              <span className={`flex items-center gap-1.5 ${isHealthy ? 'text-emerald-400' : 'text-rose-400 font-extrabold'}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isHealthy ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'}`} />
+                {isHealthy ? 'BACKEND ONLINE :8000' : 'BACKEND OFFLINE'}
               </span>
-              <span className="text-[8.5px] text-slate-500">READY</span>
+              <span className={`text-[8.5px] ${isHealthy ? 'text-slate-500' : 'text-rose-400 font-bold underline'}`}>
+                {isHealthy ? 'KVM READY' : 'CLICK TO FIX'}
+              </span>
             </div>
-            <div className="text-slate-400 truncate">Storage: SQLite vault.db</div>
-            <div className="text-cyan-400/90 text-[8.5px]">Zero External Leaks</div>
+            <div className="text-slate-400 truncate">
+              {isHealthy ? 'Storage: SQLite vault.db' : 'Port 8000 Unreachable'}
+            </div>
+            <div className={isHealthy ? 'text-cyan-400/90 text-[8.5px]' : 'text-rose-300 text-[8.5px]'}>
+              {isHealthy ? 'Zero External Leaks' : 'Detonations Disabled'}
+            </div>
           </div>
+        </div>
+      ) : (
+        <div className="border-t border-[#1a3654] p-2 flex justify-center bg-[#060b13]">
+          <button
+            type="button"
+            onClick={() => setShowDiagModal(true)}
+            className={`w-3.5 h-3.5 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+              isHealthy ? 'bg-emerald-500/20 hover:bg-emerald-500/40' : 'bg-rose-500/30 hover:bg-rose-500/60 animate-pulse'
+            }`}
+            title={isHealthy ? 'Backend Online (127.0.0.1:8000)' : 'Backend Offline! Click for diagnostics'}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${isHealthy ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+          </button>
         </div>
       )}
 
       {/* Action icons bar (Hotkeys only, no chevrons) */}
       <div
-        className={`rail-footer-list border-t border-[#143554] flex items-center ${
+        className={`rail-footer-list border-t border-[#1a3654] flex items-center ${
           isCollapsed ? 'justify-center p-[10px_0]' : 'p-2.5 justify-start'
-        } text-slate-400 text-xs bg-[#06101c]`}
+        } text-slate-400 text-xs bg-[#060b13]`}
       >
         <button
           onClick={() => setShowHotkeyHelpModal(true)}
@@ -213,6 +244,14 @@ export const NavigationRail: React.FC = () => {
           {!isCollapsed && <span>Hotkeys [?]</span>}
         </button>
       </div>
+
+      <BackendDiagnosticsModal
+        isOpen={showDiagModal}
+        onClose={() => setShowDiagModal(false)}
+        isHealthy={isHealthy}
+        error={healthError}
+        onRetry={retryHealth}
+      />
     </aside>
   );
 };
