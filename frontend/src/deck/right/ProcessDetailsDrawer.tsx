@@ -359,20 +359,36 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   return (
     <div
       id="proc-details-drawer"
-      className={`proc-details-drawer active absolute bottom-0 left-0 right-0 w-full bg-[#091a2b] border-t-2 border-[#00b4d8] shadow-[0_-8px_24px_rgba(0,0,0,0.6)] flex flex-col z-40 select-none overflow-hidden transition-all duration-200 ${
-        isMaximized ? 'h-[94%] max-h-[94%]' : 'h-[56%] max-h-[56%]'
-      }`}
+      className="proc-details-drawer active absolute inset-0 w-full h-full bg-[#091a2b] flex flex-col z-30 select-none overflow-hidden animate-in fade-in slide-in-from-right-4 duration-150"
       style={{ padding: 0 }}
     >
-      {/* Header Bar */}
-      <div className="pdrawer-header h-9 bg-[#050e18] border-b border-[#143554] px-3 flex items-center justify-between flex-shrink-0">
-        <div className="pdrawer-header-left flex items-center gap-2 overflow-hidden">
-          <span className="text-xs font-bold text-white whitespace-nowrap">
-            Process details ID <span id="pdr-pid" className="text-cyan-400 font-mono font-black">{node.pid}</span>
+      {/* Full-Height Slide-Over Header Bar */}
+      <div className="pdrawer-header h-10 bg-[#050e18] border-b border-[#143554] px-3 flex items-center justify-between flex-shrink-0 gap-2">
+        {/* Left: Back to Tree Button + Process Name + PID + Verdict */}
+        <div className="pdrawer-header-left flex items-center gap-2 overflow-hidden min-w-0">
+          <button
+            type="button"
+            id="pdr-btn-back-tree"
+            onClick={onClose}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#143554]/90 hover:bg-[#1c4a75] text-cyan-300 hover:text-white font-mono text-[11px] font-bold transition-colors cursor-pointer shrink-0 border border-cyan-500/40 shadow-sm"
+            title="Return to full Process Tree (Esc)"
+          >
+            <span>← Back to Tree</span>
+          </button>
+
+          <span className="text-slate-600">|</span>
+
+          <span className="font-bold text-white text-xs truncate font-mono">
+            {node.name ? node.name.split(/[\\/]/).pop() : (node.exe ? node.exe.split(/[\\/]/).pop() : 'process')}
           </span>
+
+          <span id="pdr-pid" className="tree-pid-badge bg-slate-800 text-cyan-300 font-mono px-1.5 py-0.5 rounded text-[10.5px] font-bold shrink-0">
+            PID {node.pid}
+          </span>
+
           <span
             id="pdr-verdict"
-            className={`sub-verdict-pill text-[9.5px] px-1.5 py-0.2 rounded font-extrabold uppercase tracking-wider border ${
+            className={`sub-verdict-pill text-[9.5px] px-1.5 py-0.2 rounded font-extrabold uppercase tracking-wider border shrink-0 ${
               verdictClass === 'malicious'
                 ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                 : verdictClass === 'suspicious'
@@ -386,7 +402,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
           {/* Lineage Breadcrumbs */}
           <div
             id="pdr-lineage"
-            className="hidden lg:flex items-center gap-1 font-mono text-[10.5px] text-slate-400 ml-2 truncate"
+            className="hidden 2xl:flex items-center gap-1 font-mono text-[10px] text-slate-400 ml-1 truncate"
           >
             {lineage.map((parent) => (
               <React.Fragment key={parent.pid}>
@@ -397,20 +413,30 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                 >
                   {parent.name} ({parent.pid})
                 </button>
-                <ChevronRight className="w-3 h-3 text-slate-600 shrink-0" />
+                <ChevronRight className="w-2.5 h-2.5 text-slate-600 shrink-0" />
               </React.Fragment>
             ))}
-            <strong id="pdr-lineage-self" className="text-white font-bold">
-              {node.name} ({node.pid})
+            <strong id="pdr-lineage-self" className="text-white font-semibold">
+              {node.name}
             </strong>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Right Quick Actions */}
+        <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
+          <button
+            type="button"
+            onClick={() => handleSendToCyberChef(node.cmdline || node.exe || '')}
+            disabled={!(node.cmdline || node.exe)}
+            className="px-2 py-0.5 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/40 text-[#00b4d8] font-bold transition-colors cursor-pointer flex items-center gap-1"
+            title="Send Process Commandline to CyberChef"
+          >
+            <span>🍳 Chef</span>
+          </button>
           {onKillPid && !isKilled && (
             <button
               onClick={() => onKillPid(node.pid)}
-              className="flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 cursor-pointer"
+              className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 cursor-pointer"
               title="Send in-flight SIGKILL over VirtIO"
             >
               <XCircle className="w-3 h-3" />
@@ -422,14 +448,15 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
             type="button"
             onClick={() => setIsMaximized(!isMaximized)}
             className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer"
-            title={isMaximized ? 'Restore Default Height' : 'Maximize Drawer (88vh)'}
+            title={isMaximized ? 'Restore Default Height' : 'Maximize Drawer'}
           >
-            {isMaximized ? <Minimize2 className="w-4 h-4 text-cyan-400" /> : <Maximize2 className="w-4 h-4" />}
+            {isMaximized ? <Minimize2 className="w-3.5 h-3.5 text-cyan-400" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
           <button
+            id="pdr-btn-close"
             onClick={onClose}
-            className="drawer-close-btn p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Close Drawer (Esc)"
+            className="drawer-close-btn p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer ml-0.5"
+            title="Close Inspector (Esc)"
           >
             <X className="w-4 h-4" />
           </button>

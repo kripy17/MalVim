@@ -439,217 +439,170 @@ export const AnalystCockpit: React.FC = () => {
           />
         </div>
 
-        {/* Right Deck: Analysis Header + Live Causality DAG */}
+        {/* Right Deck: Consolidated Sleek Analysis Header + Live Causality DAG */}
         <div
           style={{ width: `${100 - leftWidthPct}%`, maxWidth: `calc(100% - ${leftWidthPct}%)` }}
           className={`cockpit-right-deck h-full min-h-0 min-w-0 flex-shrink-0 flex flex-col bg-[#0b1726] relative max-md:!w-full overflow-hidden ${
             isDragging ? 'pointer-events-none select-none' : ''
           }`}
         >
-          {/* Top Threat Banner */}
-          <div
-            onClick={() => {
-              if (session.id !== 'standby') {
-                setShowScoreProvenance((prev) => !prev);
-              }
-            }}
-            title={session.id !== 'standby' ? 'Click to inspect threat score provenance and weighted heuristics' : undefined}
-            className={`threat-banner-top h-7 flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider text-white flex-shrink-0 ${
-              session.id !== 'standby' ? 'cursor-pointer hover:brightness-110 transition-all' : ''
-            } ${
-              session.id === 'standby'
-                ? 'bg-[#0f1f33]'
-                : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
-                ? 'bg-[#e74c3c]'
-                : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
-                ? 'bg-[#f39c12]'
-                : 'bg-[#2ecc71]'
-            }`}
-          >
-            <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
-            <span>
-              {session.id === 'standby'
-                ? 'HYPERVISOR STANDBY · AWAITING SAMPLE'
-                : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
-                ? `MALICIOUS ACTIVITY (${verdict.score}/100)`
-                : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
-                ? `SUSPICIOUS BEHAVIOR (${verdict.score}/100)`
-                : `CLEAN BEHAVIOR (${verdict.score}/100)`}
-            </span>
-          </div>
+          {/* Consolidated Sleek 42px Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
+          <div className="h-[42px] min-h-[42px] max-h-[42px] bg-[#091726] border-b border-[#1a3654] px-3 flex items-center justify-between gap-2 text-xs flex-shrink-0 z-20">
+            {/* Left: OS Icon + Sample Name + Threat Verdict Pill */}
+            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+              {/* OS Icon */}
+              <div className="w-5 h-5 shrink-0 flex items-center justify-center" title={osMeta.label}>
+                {osMeta.kind === 'alpine' ? (
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                    <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
+                    <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
+                  </svg>
+                ) : osMeta.kind === 'ubuntu' ? (
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="10" fill="#e95420" />
+                    <circle cx="12" cy="12" r="4" fill="#ffffff" />
+                  </svg>
+                ) : osMeta.kind === 'standby' ? (
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
+                    <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
+                  </svg>
+                ) : (
+                  <svg className="w-4 h-4" viewBox="0 0 88 88" fill="#00a2e8">
+                    <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
+                  </svg>
+                )}
+              </div>
 
-          {/* Cockpit Analysis Header Strip */}
-          <div className="cockpit-analysis-header p-3 bg-[#0b1726] border-b border-[#1a3654] flex gap-3 flex-shrink-0 min-w-0">
-            {/* OS Badge */}
-            <div className="header-os-badge flex flex-col items-center gap-1 w-14 shrink-0">
-              {osMeta.kind === 'alpine' ? (
-                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
-                  <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
-                  <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
-                </svg>
-              ) : osMeta.kind === 'ubuntu' ? (
-                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" fill="#e95420" />
-                  <circle cx="12" cy="12" r="4" fill="#ffffff" />
-                </svg>
-              ) : osMeta.kind === 'standby' ? (
-                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
-                  <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
-                </svg>
-              ) : (
-                <svg className="w-8 h-8" viewBox="0 0 88 88" fill="#00a2e8">
-                  <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
-                </svg>
-              )}
-              <span className="header-os-label text-[10px] text-[#7193b2] font-semibold text-center leading-tight">
-                {osMeta.label}
+              {/* Sample Name */}
+              <span
+                onClick={() => setIsFinishModalOpen(true)}
+                className="font-bold text-white text-xs truncate max-w-[150px] lg:max-w-[190px] cursor-pointer hover:text-cyan-300 transition-colors"
+                title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
+              >
+                {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
               </span>
-            </div>
 
-            {/* Header Details */}
-            <div className="header-details-col flex-1 min-w-0 flex flex-col gap-1.5 overflow-hidden">
-              <div className="header-title-row flex items-center justify-between">
-                <h2 className="text-base font-bold text-white flex items-center gap-2 truncate">
-                  <span className="truncate">
-                    {session.id === 'standby' ? 'Awaiting Sample Upload' : (session.sample?.name || 'sample.bin')}
-                  </span>
-                  <span
-                    onClick={() => setIsFinishModalOpen(true)}
-                    className="text-xs text-[#799ab8] hover:text-white cursor-pointer"
-                    title="Sample Inspection Info"
-                  >
-                    ⓘ
-                  </span>
-                  {(session.id.includes('_fork_') || session.id.includes('_branch_') || (session as any).parent_session_id || (session as any).parentSessionId) && (
-                    <span
-                      className="px-1.5 py-0.5 rounded bg-purple-950/60 border border-purple-500/50 text-purple-300 font-mono text-[10px] flex items-center gap-1 font-semibold whitespace-nowrap shrink-0"
-                      title="Child fork branched from parent detonation"
-                    >
-                      🔱 Forked Branch
-                    </span>
-                  )}
-                </h2>
-              </div>
-
-              <div className="header-meta-strip text-[11px] font-mono text-[#799ab8] flex gap-2 flex-wrap">
-                <span>MD5: {session.sample?.md5 || 'N/A'}</span>
-                <span>|</span>
-                <span>Start: {session.startedAt ? new Date(session.startedAt).toLocaleTimeString() : 'Standby'}</span>
-                <span>|</span>
-                <span>Total time: {session.id === 'standby' ? 'N/A' : `${session.durationSec}s`}</span>
-              </div>
-
-              {threatTags.length > 0 && (
-                <div className="header-pills-row flex gap-1 flex-wrap">
-                  {threatTags.map((tag, idx) => (
-                    <span key={idx} className="header-pill bg-[#143554] text-[#8bbdde] text-[10px] font-mono px-1.5 py-0.2 rounded">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
+              {/* Fork badge if applicable */}
+              {(session.id.includes('_fork_') || session.id.includes('_branch_') || (session as any).parent_session_id || (session as any).parentSessionId) && (
+                <span className="px-1 py-0.2 rounded bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-[9px] font-semibold shrink-0">
+                  🔱 Fork
+                </span>
               )}
 
-              <div className="header-actions-row flex items-center justify-between mt-1 min-w-0">
-                <div className="header-btn-group flex items-center gap-1 flex-wrap py-0.5">
-                  <button
-                    onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>Results</span>
-                    <span className="bg-[#f1c40f] text-black text-[9px] px-1 py-0.2 rounded font-bold">new</span>
-                  </button>
-                  <button
-                    onClick={() => setShowExportModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>📑 Get report</span>
-                  </button>
-                  <button
-                    onClick={() => setShowMitreModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>🎯 ATT&CK</span>
-                  </button>
-                  <button
-                    onClick={() => setShowIocModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>🔍 IOCs ({iocCount})</span>
-                  </button>
-                  <button
-                    onClick={() => setShowDownloadModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>⬇ Get sample</span>
-                  </button>
-                  <button
-                    onClick={() => setShowRestartModal(true)}
-                    className="hbtn bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>🔄 Restart</span>
-                  </button>
-                  <button
-                    onClick={() => setShowForkModal(true)}
-                    className="hbtn bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/50 text-[#00b4d8] text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                    title="Branch Detonation into Child Fork"
-                  >
-                    <span>🔱 Fork</span>
-                  </button>
-                  <button
-                    onClick={() => setShowRuleModal(true)}
-                    className="hbtn bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 border border-[#00d2ff]/50 text-[#00d2ff] text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                    title="Auto-Synthesized Detection Rules (Sigma/YARA/Suricata)"
-                  >
-                    <span>⚡ Rules</span>
-                  </button>
-                </div>
-              </div>
+              {/* Threat Verdict Pill (Clickable for Score Provenance) */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
+                }}
+                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border ${
+                  session.id === 'standby'
+                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                    : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)] hover:bg-rose-500/30'
+                    : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.2)] hover:bg-amber-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.2)] hover:bg-emerald-500/30'
+                }`}
+                title={session.id !== 'standby' ? 'Click to inspect mathematical score provenance' : undefined}
+              >
+                <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
+                <span>
+                  {session.id === 'standby'
+                    ? 'STANDBY'
+                    : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
+                </span>
+              </button>
             </div>
-          </div>
 
-          {/* Histogram Strip */}
-          <div className="histogram-bar-strip h-7 bg-[#060b13] border-b border-[#1a3654] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0">
-            <div className="hist-cpu-wrap flex items-center gap-2">
-              <span className="text-[#799ab8]">ACTIVITY</span>
-              <div className="hist-bars flex items-end gap-0.5 h-3.5">
-                {activityBars.map((bar, idx) => (
-                  <div key={idx} className={`w-1 ${bar.colorClass} ${bar.heightClass} rounded-xs`} />
-                ))}
-              </div>
+            {/* Center: Compact Forensic Metrics & Metadata */}
+            <div className="hidden xl:flex items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0">
+              {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
+                <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
+                  MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
+                </span>
+              )}
+              <span className="text-slate-600">·</span>
+              <span>
+                <strong className="text-cyan-300">{events.length}</strong> Evs
+              </span>
+              <span className="text-slate-600">·</span>
+              <span>
+                <strong className="text-cyan-300">{processTree.length}</strong> Procs
+              </span>
+              <span className="text-slate-600">·</span>
+              <span>
+                T+<strong className="text-white">{session.id === 'standby' ? '0s' : `${session.durationSec}s`}</strong>
+              </span>
+              <span className="text-slate-600">·</span>
+              <span className={`text-[10px] font-bold ${session.id === 'standby' ? 'text-slate-500' : 'text-emerald-400'}`}>
+                {session.id === 'standby' ? 'Idle' : 'KVM Tap'}
+              </span>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-[#799ab8]">
-                Events: <strong className="text-white">{events.length}</strong> · Procs: <strong className="text-white">{processTree.length}</strong>
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className={session.id === 'standby' ? 'text-slate-400' : 'text-emerald-400'}>
-                {session.id === 'standby' ? 'Hypervisor Idle' : session.isAirGapped ? 'Air-Gapped KVM Tap' : 'KVM Tap'}
-              </span>
+
+            {/* Right: Consolidated Action Toolbar */}
+            <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+              <button
+                type="button"
+                onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1"
+                title="Comprehensive Forensic Report"
+              >
+                <span>📑 Report</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(true)}
+                className="px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                title="Export Forensic Bundle (.openware, PDF, STIX)"
+              >
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRuleModal(true)}
+                className="px-1.5 py-1 rounded bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 border border-[#00d2ff]/40 text-[#00d2ff] font-bold transition-colors cursor-pointer"
+                title="Auto-Synthesized Detection Rules (Sigma/YARA/Suricata)"
+              >
+                <span>⚡ Rules</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowIocModal(true)}
+                className="hidden lg:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                title={`View IOCs (${iocCount})`}
+              >
+                <span>IOCs ({iocCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDownloadModal(true)}
+                className="hidden xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                title="Download Defanged Malware Sample"
+              >
+                <span>⬇ Sample</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowForkModal(true)}
+                className="px-1.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-300 font-semibold transition-colors cursor-pointer"
+                title="Branch Detonation into Child Fork"
+              >
+                <span>🔱 Fork</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRestartModal(true)}
+                className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                title="Restart Scenario"
+              >
+                <span>🔄</span>
+              </button>
             </div>
           </div>
 
           {/* Live Causality Deck Body */}
-          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-            {selectedPid !== null && (
-              <div className="bg-emerald-950/90 border-b border-emerald-600/60 px-3 py-1 flex items-center justify-between text-xs text-emerald-300 font-mono shrink-0 shadow-sm animate-in fade-in duration-100">
-                <div className="flex items-center gap-2">
-                  <span className="text-emerald-400 font-bold">🔍 FILTER ACTIVE:</span>
-                  <span>
-                    Process PID <strong className="text-emerald-200">{selectedPid}</strong>
-                    {selectedProcessName ? ` (${selectedProcessName})` : ''}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedPid(null)}
-                  className="px-2 py-0.5 rounded bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 hover:text-white border border-emerald-700/60 transition-colors flex items-center gap-1 text-[11px] font-sans cursor-pointer"
-                  title="Clear process filter"
-                >
-                  <span>Clear Filter</span>
-                  <span className="font-bold">✕</span>
-                </button>
-              </div>
-            )}
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col relative">
             <PanelErrorBoundary name="Causality Deck">
               <CausalityDeck
                 tree={processTree}
@@ -658,6 +611,7 @@ export const AnalystCockpit: React.FC = () => {
                 verdict={verdict}
                 selectedPid={selectedPid}
                 onSelectPid={setSelectedPid}
+                selectedProcessName={selectedProcessName}
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
                 searchQuery={searchQuery}

@@ -49,6 +49,7 @@ interface ProcessTreeDagProps {
   sessionId?: string;
   searchQuery?: string;
   osProfile?: string;
+  selectedProcessName?: string | null;
 }
 
 interface FlattenedProcess {
@@ -222,6 +223,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   sessionId,
   searchQuery = '',
   osProfile,
+  selectedProcessName,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
@@ -521,7 +523,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* Triage & Zoom Controls Strip */}
           <div className="h-8 bg-[#0b1726] border-b border-[#1a3654] flex items-center justify-between px-2 text-[11px] font-mono text-slate-400 shrink-0 gap-2 overflow-x-auto">
-            {/* Left: Triage View Segments */}
+            {/* Left: Triage View Segments + Compact Filter Active Pill */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -555,6 +557,26 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   {flattenProcessTree(effectiveTree).length}
                 </span>
               </button>
+              {selectedPid !== null && (
+                <div
+                  id="pill-filter-active"
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono font-bold shrink-0 animate-in fade-in"
+                  title="Click ✕ to clear process filter"
+                >
+                  <span>🔍 PID: {selectedPid}</span>
+                  {selectedProcessName && <span className="opacity-75 font-sans">({selectedProcessName})</span>}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectPid(null);
+                    }}
+                    className="hover:text-white hover:bg-emerald-500/30 rounded px-1 cursor-pointer transition-colors"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Right: Zoom controls */}

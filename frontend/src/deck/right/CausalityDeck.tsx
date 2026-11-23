@@ -54,6 +54,7 @@ interface CausalityDeckProps {
   activeTab?: CausalityTabType;
   onTabChange?: (tab: CausalityTabType) => void;
   onDetonateChild?: (childData: any) => void;
+  selectedProcessName?: string | null;
 }
 
 export const CausalityDeck: React.FC<CausalityDeckProps> = ({
@@ -73,6 +74,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   activeTab,
   onTabChange,
   onDetonateChild,
+  selectedProcessName,
 }) => {
   const [internalTab, setInternalTab] = useState<CausalityTabType>('dag');
   const currentTab = activeTab !== undefined ? activeTab : internalTab;
@@ -273,6 +275,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               tree={tree}
               selectedPid={selectedPid}
               onSelectPid={onSelectPid}
+              selectedProcessName={selectedProcessName}
               events={events}
               networkSinks={networkSinks}
               connectionMode={connectionMode}
