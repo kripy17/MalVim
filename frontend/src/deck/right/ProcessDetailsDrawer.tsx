@@ -21,6 +21,12 @@ import {
   Sliders,
   Layers,
   ArrowRight,
+  Maximize2,
+  Minimize2,
+  Search,
+  ExternalLink,
+  Shield,
+  Zap,
 } from 'lucide-react';
 import { ProcessNode, AnalysisEvent, NetworkSinkEntry } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
@@ -38,6 +44,23 @@ interface ProcessDetailsDrawerProps {
   isKilled?: boolean;
 }
 
+const MITRE_LOOKUP: Record<string, { tactic: string; name: string }> = {
+  'T1059': { tactic: 'Execution', name: 'Command and Scripting Interpreter' },
+  'T1059.001': { tactic: 'Execution', name: 'PowerShell' },
+  'T1059.003': { tactic: 'Execution', name: 'Windows Command Shell' },
+  'T1059.004': { tactic: 'Execution', name: 'Unix Shell' },
+  'T1055': { tactic: 'Privilege Escalation / Defense Evasion', name: 'Process Injection' },
+  'T1082': { tactic: 'Discovery', name: 'System Information Discovery' },
+  'T1083': { tactic: 'Discovery', name: 'File and Directory Discovery' },
+  'T1071': { tactic: 'Command and Control', name: 'Application Layer Protocol' },
+  'T1071.001': { tactic: 'Command and Control', name: 'Web Protocols (HTTP/HTTPS)' },
+  'T1041': { tactic: 'Exfiltration', name: 'Exfiltration Over C2 Channel' },
+  'T1486': { tactic: 'Impact', name: 'Data Encrypted for Impact' },
+  'T1027': { tactic: 'Defense Evasion', name: 'Obfuscated Files or Information' },
+  'T1566': { tactic: 'Initial Access', name: 'Phishing' },
+  'T1105': { tactic: 'Command and Control', name: 'Ingress Tool Transfer' },
+};
+
 export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   node,
   tree,
@@ -50,11 +73,15 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
 }) => {
   const navigate = useNavigate();
   const { sendPayloadToCyberChef, verdict, session, droppedArtifacts = [] } = useTelemetryContext();
-  const [activeTab, setActiveTab] = useState<'overview' | 'script' | 'rwx' | 'meta'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'events' | 'network' | 'files' | 'registry' | 'rwx' | 'script' | 'mitre' | 'meta'
+  >('overview');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [showScoreProvenance, setShowScoreProvenance] = useState<boolean>(false);
   const [showAdvProcModal, setShowAdvProcModal] = useState<boolean>(false);
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
+  const [eventsFilter, setEventsFilter] = useState<string>('');
 
   const showToast = (msg: string) => {
     setStatusToast(msg);
@@ -148,25 +175,38 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       : processNetworkSinks.length + processNetworkEvents.length;
   const memCount = memEvents.length;
 
-  const mitreCount = useMemo(() => {
-    const ids = new Set<string>();
+  const mitreList = useMemo(() => {
+    const map = new Map<string, { id: string; tactic: string; name: string; source: string; severity: string }>();
+
     (node.tags || []).forEach((t) => {
-      if (/^T\d{4}/.test(t)) ids.add(t);
+      if (/^T\d{4}/.test(t)) {
+        const info = MITRE_LOOKUP[t] || { tactic: 'Defense Evasion', name: t };
+        map.set(t, { id: t, tactic: info.tactic, name: info.name, source: 'Process Tag', severity: node.risk });
+      }
     });
+
     procEvents.forEach((ev) => {
       (ev.tags || []).forEach((t) => {
-        if (/^T\d{4}/.test(t)) ids.add(t);
-      });
-    });
-    processNetworkSinks.forEach((s) => {
-      (s.ids_alerts || []).forEach((a) => {
-        if (a.mitre_technique && /^T\d{4}/.test(a.mitre_technique)) {
-          ids.add(a.mitre_technique);
+        if (/^T\d{4}/.test(t) && !map.has(t)) {
+          const info = MITRE_LOOKUP[t] || { tactic: 'Execution', name: t };
+          map.set(t, { id: t, tactic: info.tactic, name: info.name, source: `Event: ${ev.action}`, severity: ev.severity });
         }
       });
     });
-    return ids.size;
-  }, [node.tags, procEvents, processNetworkSinks]);
+
+    processNetworkSinks.forEach((s) => {
+      (s.ids_alerts || []).forEach((a) => {
+        if (a.mitre_technique && /^T\d{4}/.test(a.mitre_technique) && !map.has(a.mitre_technique)) {
+          const info = MITRE_LOOKUP[a.mitre_technique] || { tactic: 'Command and Control', name: a.name };
+          map.set(a.mitre_technique, { id: a.mitre_technique, tactic: info.tactic, name: info.name, source: `IDS Alert: ${a.sid}`, severity: a.severity });
+        }
+      });
+    });
+
+    return Array.from(map.values());
+  }, [node.tags, node.risk, procEvents, processNetworkSinks]);
+
+  const mitreCount = mitreList.length;
 
   // 3. Factual Threat Score & Verdict derived from real telemetry + node risk
   const { score, verdictLabel, verdictClass } = useMemo(() => {
@@ -302,10 +342,26 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     navigate('/tools/cyberchef');
   };
 
+  const filteredProcEvents = useMemo(() => {
+    if (!eventsFilter.trim()) return procEvents;
+    const q = eventsFilter.toLowerCase().trim();
+    return procEvents.filter(
+      (e) =>
+        e.action.toLowerCase().includes(q) ||
+        e.category.toLowerCase().includes(q) ||
+        (e.target?.path && e.target.path.toLowerCase().includes(q)) ||
+        (e.target?.domain && e.target.domain.toLowerCase().includes(q)) ||
+        (e.target?.addr && e.target.addr.toLowerCase().includes(q)) ||
+        (e.tags && e.tags.some((t) => t.toLowerCase().includes(q)))
+    );
+  }, [procEvents, eventsFilter]);
+
   return (
     <div
       id="proc-details-drawer"
-      className="proc-details-drawer active absolute bottom-0 left-0 right-0 w-full bg-[#091a2b] border-t-2 border-[#00b4d8] shadow-[0_-8px_24px_rgba(0,0,0,0.6)] flex flex-col z-40 select-none overflow-hidden max-h-[58vh]"
+      className={`proc-details-drawer active absolute bottom-0 left-0 right-0 w-full bg-[#091a2b] border-t-2 border-[#00b4d8] shadow-[0_-8px_24px_rgba(0,0,0,0.6)] flex flex-col z-40 select-none overflow-hidden transition-all duration-200 ${
+        isMaximized ? 'h-[94%] max-h-[94%]' : 'h-[56%] max-h-[56%]'
+      }`}
       style={{ padding: 0 }}
     >
       {/* Header Bar */}
@@ -362,6 +418,15 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
             </button>
           )}
           <button
+            id="pdr-btn-maximize"
+            type="button"
+            onClick={() => setIsMaximized(!isMaximized)}
+            className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer"
+            title={isMaximized ? 'Restore Default Height' : 'Maximize Drawer (88vh)'}
+          >
+            {isMaximized ? <Minimize2 className="w-4 h-4 text-cyan-400" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+          <button
             onClick={onClose}
             className="drawer-close-btn p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer"
             title="Close Drawer (Esc)"
@@ -371,55 +436,110 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         </div>
       </div>
 
-      {/* Process Drawer Sub-Tabs */}
-      <div className="flex gap-1 px-3 bg-[#06111d] border-b border-[#143554] text-xs font-mono">
+      {/* Process Drawer Sub-Tabs Strip */}
+      <div className="flex gap-1 px-3 bg-[#06111d] border-b border-[#143554] text-xs font-mono overflow-x-auto shrink-0">
         <button
           id="pdrtab-overview"
           onClick={() => setActiveTab('overview')}
-          className={`pdr-tab-btn px-3 py-1 border-b-2 font-semibold transition-colors cursor-pointer ${
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'overview'
               ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          📊 Threat Analysis & Evidence
+          📊 Overview
         </button>
         <button
-          id="pdrtab-script"
-          onClick={() => setActiveTab('script')}
-          className={`pdr-tab-btn px-3 py-1 border-b-2 font-semibold transition-colors cursor-pointer ${
-            activeTab === 'script'
+          id="pdrtab-events"
+          onClick={() => setActiveTab('events')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'events'
               ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          📜 Script Peel View
+          ⚡ Events &amp; Syscalls ({procEvents.length})
+        </button>
+        <button
+          id="pdrtab-network"
+          onClick={() => setActiveTab('network')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'network'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          🌐 Network ({netCount})
+        </button>
+        <button
+          id="pdrtab-files"
+          onClick={() => setActiveTab('files')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'files'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          📁 Files ({fileCount})
+        </button>
+        <button
+          id="pdrtab-registry"
+          onClick={() => setActiveTab('registry')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'registry'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          🔑 Registry ({regCount})
         </button>
         <button
           id="pdrtab-rwx"
           onClick={() => setActiveTab('rwx')}
-          className={`pdr-tab-btn px-3 py-1 border-b-2 font-semibold transition-colors cursor-pointer ${
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'rwx'
               ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          🛡️ RWX Memory Map
+          🛡️ RWX Memory ({memCount})
+        </button>
+        <button
+          id="pdrtab-script"
+          onClick={() => setActiveTab('script')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'script'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          📜 Script Peel
+        </button>
+        <button
+          id="pdrtab-mitre"
+          onClick={() => setActiveTab('mitre')}
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'mitre'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          🎯 MITRE ({mitreCount})
         </button>
         <button
           id="pdrtab-meta"
           onClick={() => setActiveTab('meta')}
-          className={`pdr-tab-btn px-3 py-1 border-b-2 font-semibold transition-colors cursor-pointer ${
+          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'meta'
               ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          📋 Process Metadata
+          📋 Meta
         </button>
       </div>
 
-      {/* Tab 1: Threat Analysis & Evidence */}
+      {/* Tab 1: Threat Analysis & Evidence (Overview) */}
       {activeTab === 'overview' && (
         <div
           id="pdrview-overview"
@@ -427,9 +547,8 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         >
             {/* Col 1: Identification & Incident Explanation */}
             <div className="flex flex-col gap-1.5 min-w-0">
-              {/* Stacked Clean Header (Row 1: Exe + Badges, Row 2: Metadata) */}
+              {/* Stacked Clean Header */}
               <div className="flex flex-col gap-0.5">
-                {/* Row 1: Executable name + Badges */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-white text-base font-bold font-mono">
                     <span id="pdr-exe">{node.name ? node.name.split(/[\\/]/).pop() : (node.exe ? node.exe.split(/[\\/]/).pop() : 'process')}</span>
@@ -448,7 +567,6 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   </span>
                 </div>
 
-                {/* Row 2: Start time + Parent */}
                 <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1.5 flex-wrap mt-0.5">
                   <span>Start: <strong id="pdr-start-time" className="text-white">+{node.startTimeSec.toFixed(2)}s</strong></span>
                   <span className="text-slate-600">·</span>
@@ -501,7 +619,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               {/* Key Behavioral Triggers (Score Drivers) */}
               <div className="mt-1">
                 <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 font-mono">
-                  Key Behavioral Triggers & ATT&CK Mappings
+                  Key Behavioral Triggers &amp; ATT&amp;CK Mappings
                 </div>
                 <div id="pdr-triggers-list" className="flex flex-col gap-1 font-mono text-[10.5px]">
                   {triggers.length === 0 ? (
@@ -545,14 +663,19 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               </div>
             </div>
 
-            {/* Col 2: Actionable Security Counters */}
+            {/* Col 2: Actionable Security Counters (Interactive Jump to Tabs) */}
             <div className="flex flex-col gap-1.5 bg-[#06111d] border border-[#143554] rounded p-2 min-w-0 w-full">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono mb-0.5">
                 Investigate Artifacts
               </div>
 
               <div className="flex flex-col gap-1 font-mono text-[10.5px]">
-                <div className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors">
+                <div
+                  id="pdr-chip-files"
+                  onClick={() => setActiveTab('files')}
+                  className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors"
+                  title="View Modified Files for PID"
+                >
                   <span className="text-slate-300 flex items-center gap-1 min-w-0">
                     <Folder className="w-3 h-3 text-cyan-400 shrink-0" />
                     <span>Modified Files</span>
@@ -562,7 +685,12 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   </strong>
                 </div>
 
-                <div className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors">
+                <div
+                  id="pdr-chip-reg"
+                  onClick={() => setActiveTab('registry')}
+                  className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors"
+                  title="View Registry Changes for PID"
+                >
                   <span className="text-slate-300 flex items-center gap-1 min-w-0">
                     <Key className="w-3 h-3 text-cyan-400 shrink-0" />
                     <span>Registry Changes</span>
@@ -572,7 +700,12 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   </strong>
                 </div>
 
-                <div className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors">
+                <div
+                  id="pdr-chip-net"
+                  onClick={() => setActiveTab('network')}
+                  className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors"
+                  title="View Network Sockets for PID"
+                >
                   <span className="text-slate-300 flex items-center gap-1 min-w-0">
                     <Globe className="w-3 h-3 text-rose-400 shrink-0" />
                     <span>Network Sockets</span>
@@ -583,8 +716,10 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                 </div>
 
                 <div
+                  id="pdr-chip-rwx"
                   onClick={() => setActiveTab('rwx')}
                   className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors"
+                  title="View Memory Injections & RWX for PID"
                 >
                   <span className="text-slate-300 flex items-center gap-1 min-w-0">
                     <Syringe className="w-3 h-3 text-rose-400 shrink-0" />
@@ -595,7 +730,12 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   </strong>
                 </div>
 
-                <div className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors">
+                <div
+                  id="pdr-chip-mitre"
+                  onClick={() => setActiveTab('mitre')}
+                  className="pdr-counter-chip bg-[#081726] hover:bg-[#0c243d] border border-[#143554] rounded p-1 px-1.5 flex items-center justify-between cursor-pointer transition-colors"
+                  title="View MITRE ATT&CK Tactics for PID"
+                >
                   <span className="text-slate-300 flex items-center gap-1 min-w-0">
                     <Crosshair className="w-3 h-3 text-amber-400 shrink-0" />
                     <span>MITRE Tactics</span>
@@ -657,28 +797,337 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
           </div>
       )}
 
-      {/* Tab 2: Script Peel View */}
-      {activeTab === 'script' && (
-        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 font-mono text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-white text-xs">Captured Command &amp; Script Payload</span>
-            <button
-              onClick={() => handleSendToCyberChef(node.cmdline || node.exe || '')}
-              disabled={!(node.cmdline || node.exe)}
-              className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] disabled:opacity-40 text-black text-xs font-bold transition-colors cursor-pointer"
-            >
-              <span>🔪 Send to CyberChef</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+      {/* Tab 2: Chronological Events & Syscalls */}
+      {activeTab === 'events' && (
+        <div className="flex-1 overflow-hidden flex flex-col p-3 font-mono text-xs">
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white text-xs">Events &amp; In-Guest Syscalls (PID {node.pid})</span>
+              <span className="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[10px]">
+                {filteredProcEvents.length} of {procEvents.length} Recorded
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 bg-[#03080e] border border-[#143554] rounded px-2 py-0.5">
+              <Search className="w-3 h-3 text-slate-400" />
+              <input
+                type="text"
+                value={eventsFilter}
+                onChange={(e) => setEventsFilter(e.target.value)}
+                placeholder="Filter action, category, path..."
+                className="bg-transparent text-white text-[11px] outline-none font-mono placeholder:text-slate-500 w-48"
+              />
+              {eventsFilter && (
+                <button onClick={() => setEventsFilter('')} className="text-slate-400 hover:text-white">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex-1 bg-[#03080e] border border-[#143554] rounded p-3 text-cyan-200 overflow-y-auto font-mono text-xs leading-relaxed select-all">
-            {node.cmdline || 'No script or command line recorded for this process'}
+          <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
+            {filteredProcEvents.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                {procEvents.length === 0
+                  ? `No telemetry events or syscalls captured for PID ${node.pid}.`
+                  : 'No events match the current filter query.'}
+              </div>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                  <tr>
+                    <th className="p-2 w-20">TIME</th>
+                    <th className="p-2 w-24">CATEGORY</th>
+                    <th className="p-2 w-36">ACTION / SYSCALL</th>
+                    <th className="p-2">TARGET / DETAILS</th>
+                    <th className="p-2 w-24">SEVERITY</th>
+                    <th className="p-2 w-32">TAGS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {filteredProcEvents.map((ev, idx) => (
+                    <tr
+                      key={ev.seq ?? idx}
+                      className={`hover:bg-[#0c243d]/50 transition-colors ${
+                        ev.severity === 'malicious'
+                          ? 'bg-rose-500/5'
+                          : ev.severity === 'suspicious'
+                          ? 'bg-amber-500/5'
+                          : ''
+                      }`}
+                    >
+                      <td className="p-2 text-cyan-400 font-bold whitespace-nowrap">
+                        +{ev.relative_sec.toFixed(2)}s
+                      </td>
+                      <td className="p-2 uppercase text-[10px] text-slate-400 font-bold">
+                        {ev.category}
+                      </td>
+                      <td className="p-2 font-bold text-white whitespace-nowrap">
+                        {ev.action}
+                      </td>
+                      <td className="p-2 text-slate-300 break-all select-all">
+                        {ev.target?.path ||
+                          ev.target?.domain ||
+                          ev.target?.addr ||
+                          ev.target?.rule ||
+                          ev.actor.cmdline ||
+                          '—'}
+                      </td>
+                      <td className="p-2">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                            ev.severity === 'malicious'
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                              : ev.severity === 'suspicious'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          }`}
+                        >
+                          {ev.severity}
+                        </span>
+                      </td>
+                      <td className="p-2 flex items-center gap-1 flex-wrap">
+                        {(ev.tags || []).slice(0, 3).map((tag, tIdx) => (
+                          <span
+                            key={tIdx}
+                            className={`px-1 py-0.2 rounded text-[8.5px] font-mono ${
+                              /^T\d{4}/.test(tag)
+                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                : 'bg-slate-800 text-slate-300 border border-slate-700'
+                            }`}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
 
-      {/* Tab 3: RWX Memory Map */}
+      {/* Tab 3: Network Sinks & Socket Connections */}
+      {activeTab === 'network' && (
+        <div className="flex-1 overflow-hidden flex flex-col p-3 font-mono text-xs">
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <span className="font-bold text-white text-xs">
+              Network Sinks &amp; Outbound Sockets (PID {node.pid})
+            </span>
+            <span className="text-[10px] text-cyan-400 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded">
+              {netCount} Active Sink(s)
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
+            {processNetworkSinks.length === 0 && processNetworkEvents.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                No outbound network sockets, HTTP requests, or DNS queries recorded for PID {node.pid}.
+              </div>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                  <tr>
+                    <th className="p-2 w-20">PROTO</th>
+                    <th className="p-2">DESTINATION / SINK</th>
+                    <th className="p-2">REQUEST / PAYLOAD</th>
+                    <th className="p-2 w-32">STATUS / RESPONSE</th>
+                    <th className="p-2 w-32">IDS ALERTS</th>
+                    <th className="p-2 w-28 text-right">ACTION</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {processNetworkSinks.map((sink, idx) => (
+                    <tr key={`sink-${idx}`} className="hover:bg-[#0c243d]/50 transition-colors">
+                      <td className="p-2 font-bold text-cyan-400 uppercase">{sink.type}</td>
+                      <td className="p-2 text-white font-mono break-all select-all">
+                        {sink.sni || sink.request || '—'}
+                      </td>
+                      <td className="p-2 text-slate-300 font-mono break-all select-all">
+                        {sink.request}
+                      </td>
+                      <td className="p-2 font-mono text-cyan-300">
+                        {sink.response || '—'}
+                      </td>
+                      <td className="p-2">
+                        {(sink.ids_alerts || []).length > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-bold">
+                            ⚠️ {(sink.ids_alerts || []).length} Alert(s)
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">None</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSendToCyberChef(sink.request_body || sink.request || sink.response || '')}
+                          className="px-2 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/35 text-[#00b4d8] border border-[#00b4d8]/40 text-[10px] font-bold transition-colors cursor-pointer"
+                          title="Extract and decode payload in CyberChef"
+                        >
+                          🍳 Chef
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {processNetworkEvents.map((ev, idx) => (
+                    <tr key={`net-ev-${idx}`} className="hover:bg-[#0c243d]/50 transition-colors">
+                      <td className="p-2 font-bold text-amber-400 uppercase">{ev.target?.type || 'SOCKET'}</td>
+                      <td className="p-2 text-white font-mono break-all select-all">
+                        {ev.target?.addr || ev.target?.domain || '—'}
+                      </td>
+                      <td className="p-2 text-slate-300 font-mono break-all select-all">
+                        {ev.action} {ev.target?.path || ''}
+                      </td>
+                      <td className="p-2 font-mono text-slate-400">
+                        +{ev.relative_sec.toFixed(2)}s
+                      </td>
+                      <td className="p-2">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[9px]">
+                          {ev.severity}
+                        </span>
+                      </td>
+                      <td className="p-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSendToCyberChef(ev.target?.addr || ev.target?.domain || '')}
+                          className="px-2 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/35 text-[#00b4d8] border border-[#00b4d8]/40 text-[10px] font-bold transition-colors cursor-pointer"
+                        >
+                          🍳 Chef
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: File Activity */}
+      {activeTab === 'files' && (
+        <div className="flex-1 overflow-hidden flex flex-col p-3 font-mono text-xs">
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <span className="font-bold text-white text-xs">File System Operations (PID {node.pid})</span>
+            <span className="text-[10px] text-cyan-400 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded">
+              {fileCount} File Operation(s)
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
+            {processFileEvents.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                No file modifications, drops, or read operations recorded for PID {node.pid}.
+              </div>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                  <tr>
+                    <th className="p-2 w-20">TIME</th>
+                    <th className="p-2 w-28">ACTION</th>
+                    <th className="p-2">FILE PATH</th>
+                    <th className="p-2 w-24">SEVERITY</th>
+                    <th className="p-2 w-32">TAGS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {processFileEvents.map((ev, idx) => (
+                    <tr
+                      key={idx}
+                      className={`hover:bg-[#0c243d]/50 transition-colors ${
+                        ev.action === 'drop' || ev.severity === 'malicious' ? 'bg-rose-500/10' : ''
+                      }`}
+                    >
+                      <td className="p-2 text-cyan-400 font-bold whitespace-nowrap">
+                        +{ev.relative_sec.toFixed(2)}s
+                      </td>
+                      <td className="p-2 font-bold text-white uppercase">{ev.action}</td>
+                      <td className="p-2 text-cyan-200 font-mono break-all select-all">
+                        {ev.target?.path || '—'}
+                      </td>
+                      <td className="p-2">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            ev.severity === 'malicious'
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                              : ev.severity === 'suspicious'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          }`}
+                        >
+                          {ev.severity}
+                        </span>
+                      </td>
+                      <td className="p-2 text-slate-400 text-[10px]">
+                        {(ev.tags || []).join(', ') || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Registry Activity */}
+      {activeTab === 'registry' && (
+        <div className="flex-1 overflow-hidden flex flex-col p-3 font-mono text-xs">
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <span className="font-bold text-white text-xs">Registry Modifications (PID {node.pid})</span>
+            <span className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
+              {regCount} Registry Operation(s)
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
+            {processRegistryEvents.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                No Windows registry modifications, key creations, or value queries observed for PID {node.pid}.
+              </div>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                  <tr>
+                    <th className="p-2 w-20">TIME</th>
+                    <th className="p-2 w-28">OPERATION</th>
+                    <th className="p-2">REGISTRY KEY / VALUE</th>
+                    <th className="p-2 w-24">SEVERITY</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {processRegistryEvents.map((ev, idx) => (
+                    <tr key={idx} className="hover:bg-[#0c243d]/50 transition-colors">
+                      <td className="p-2 text-cyan-400 font-bold whitespace-nowrap">
+                        +{ev.relative_sec.toFixed(2)}s
+                      </td>
+                      <td className="p-2 font-bold text-amber-300">{ev.action}</td>
+                      <td className="p-2 text-slate-200 font-mono break-all select-all">
+                        {ev.target?.path || (ev.target as any)?.key || '—'}
+                      </td>
+                      <td className="p-2">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            ev.severity === 'malicious'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {ev.severity}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 6: RWX Memory Map */}
       {activeTab === 'rwx' && (
         <div className="flex-1 overflow-y-auto p-4 font-mono text-xs">
           <div className="flex items-center justify-between mb-3">
@@ -719,7 +1168,83 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         </div>
       )}
 
-      {/* Tab 4: Process Metadata */}
+      {/* Tab 7: Script Peel View */}
+      {activeTab === 'script' && (
+        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 font-mono text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-white text-xs">Captured Command &amp; Script Payload</span>
+            <button
+              onClick={() => handleSendToCyberChef(node.cmdline || node.exe || '')}
+              disabled={!(node.cmdline || node.exe)}
+              className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] disabled:opacity-40 text-black text-xs font-bold transition-colors cursor-pointer"
+            >
+              <span>🔪 Send to CyberChef</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex-1 bg-[#03080e] border border-[#143554] rounded p-3 text-cyan-200 overflow-y-auto font-mono text-xs leading-relaxed select-all">
+            {node.cmdline || 'No script or command line recorded for this process'}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 8: MITRE ATT&CK Mapping */}
+      {activeTab === 'mitre' && (
+        <div className="flex-1 overflow-hidden flex flex-col p-3 font-mono text-xs">
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <span className="font-bold text-white text-xs">MITRE ATT&amp;CK Tactics &amp; Techniques (PID {node.pid})</span>
+            <span className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
+              {mitreCount} Technique(s) Mapped
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
+            {mitreList.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                No MITRE ATT&amp;CK technique signatures triggered for PID {node.pid}.
+              </div>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                  <tr>
+                    <th className="p-2 w-28">TECHNIQUE ID</th>
+                    <th className="p-2 w-48">TACTIC</th>
+                    <th className="p-2">NAME / DESCRIPTION</th>
+                    <th className="p-2 w-48">DETECTION SOURCE</th>
+                    <th className="p-2 w-28 text-right">MITRE LINK</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#143554] text-slate-300">
+                  {mitreList.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#0c243d]/50 transition-colors">
+                      <td className="p-2 font-mono font-bold text-amber-400">
+                        {item.id}
+                      </td>
+                      <td className="p-2 text-slate-300 font-medium">{item.tactic}</td>
+                      <td className="p-2 text-white font-semibold">{item.name}</td>
+                      <td className="p-2 text-slate-400 text-[10.5px]">{item.source}</td>
+                      <td className="p-2 text-right">
+                        <a
+                          href={`https://attack.mitre.org/techniques/${item.id.replace('.', '/')}/`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] text-cyan-400 hover:text-cyan-300 hover:underline"
+                        >
+                          <span>attack.mitre.org</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 9: Process Metadata */}
       {activeTab === 'meta' && (
         <div className="flex-1 overflow-y-auto p-4 font-mono text-xs grid grid-cols-2 gap-3 text-slate-300">
           <div className="p-3 rounded bg-[#050e18] border border-[#143554]">

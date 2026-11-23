@@ -186,6 +186,32 @@ function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | null {
   return null;
 }
 
+// Check if a process node or any of its descendants belongs to the malware execution branch
+function isMalwareLineage(node: ProcessNode): boolean {
+  if (
+    node.risk === 'malicious' ||
+    node.risk === 'suspicious' ||
+    (node.exe && node.exe.includes('/tmp')) ||
+    (node.cmdline && node.cmdline.includes('/tmp')) ||
+    (node.tags &&
+      node.tags.some(
+        (t) =>
+          t === 'sample_root' ||
+          t === 'execution:entry' ||
+          t === 'payload:dropped' ||
+          t === 'time-based-evasion' ||
+          t === 'ransomware' ||
+          t === 'injection'
+      ))
+  ) {
+    return true;
+  }
+  if (node.children && node.children.length > 0) {
+    return node.children.some(isMalwareLineage);
+  }
+  return false;
+}
+
 export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   tree,
   selectedPid,
@@ -199,6 +225,10 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
+
+  // Malware Tree vs All Processes triage mode
+  const [treeMode, setTreeMode] = useState<'malware' | 'all'>('malware');
+  const [showSystemDaemons, setShowSystemDaemons] = useState(false);
 
   // In-flight process controls and memory strings state
   const [zoomLevel, setZoomLevel] = useState<number>(1.0);
@@ -222,17 +252,54 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
 
   const effectivePid = selectedPid;
 
-  const flattenedList = useMemo(() => {
-    const list = flattenProcessTree(effectiveTree);
-    if (!searchQuery || !searchQuery.trim()) return list;
+  // Classify roots into Malware Tree vs Background System Daemons
+  const { malwareRoots, systemRoots, sampleRootNode } = useMemo(() => {
+    const mRoots: ProcessNode[] = [];
+    const sRoots: ProcessNode[] = [];
+
+    for (const root of effectiveTree) {
+      if (isMalwareLineage(root)) {
+        mRoots.push(root);
+      } else {
+        sRoots.push(root);
+      }
+    }
+
+    // Fallback: If no root flagged as malware (e.g. initial start or clean sample), treat the first root as sample root
+    if (mRoots.length === 0 && effectiveTree.length > 0) {
+      mRoots.push(effectiveTree[0]);
+      sRoots.splice(0, 1);
+    }
+
+    const sampleRoot = mRoots.length > 0 ? mRoots[0] : null;
+
+    return {
+      malwareRoots: mRoots,
+      systemRoots: sRoots,
+      sampleRootNode: sampleRoot,
+    };
+  }, [effectiveTree]);
+
+  // Flattened lists
+  const flattenedMalwareList = useMemo(() => {
+    return flattenProcessTree(malwareRoots);
+  }, [malwareRoots]);
+
+  const flattenedSystemList = useMemo(() => {
+    return flattenProcessTree(systemRoots);
+  }, [systemRoots]);
+
+  const displayedList = useMemo(() => {
+    const baseList = treeMode === 'malware' ? flattenedMalwareList : flattenProcessTree(effectiveTree);
+    if (!searchQuery || !searchQuery.trim()) return baseList;
     const q = searchQuery.toLowerCase().trim();
-    return list.filter(
+    return baseList.filter(
       ({ node }) =>
         node.name.toLowerCase().includes(q) ||
         String(node.pid).includes(q) ||
         (node.cmdline && node.cmdline.toLowerCase().includes(q))
     );
-  }, [effectiveTree, searchQuery]);
+  }, [treeMode, flattenedMalwareList, effectiveTree, searchQuery]);
 
   const selectedNode = useMemo(
     () => (effectivePid !== null ? findNodeByPid(effectiveTree, effectivePid) : null),
@@ -438,7 +505,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   return (
     <div className="relative flex flex-col h-full overflow-hidden bg-[#080C14] font-sans">
       {/* Main Dense Tree List (ANY.RUN Style) */}
-      {flattenedList.length === 0 ? (
+      {displayedList.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center select-none bg-[#080C14]">
           <div className="w-12 h-12 rounded-full border border-[#00b4d8]/30 bg-[#00b4d8]/10 flex items-center justify-center mb-3">
             <Terminal className="h-6 w-6 text-[#00b4d8]" />
@@ -452,13 +519,46 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Zoom & Fit-to-View Controls Strip */}
-          <div className="h-7 bg-[#0b1726] border-b border-[#1a3654] flex items-center justify-between px-3 text-[11px] font-mono text-slate-400 shrink-0">
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <GitBranch className="w-3.5 h-3.5 text-[#00b4d8]" />
-              <span>{flattenedList.length} Process{flattenedList.length !== 1 ? 'es' : ''} Tracked</span>
-            </span>
-            <div className="flex items-center gap-1.5">
+          {/* Triage & Zoom Controls Strip */}
+          <div className="h-8 bg-[#0b1726] border-b border-[#1a3654] flex items-center justify-between px-2 text-[11px] font-mono text-slate-400 shrink-0 gap-2 overflow-x-auto">
+            {/* Left: Triage View Segments */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                id="btn-tree-malware-only"
+                onClick={() => setTreeMode('malware')}
+                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
+                  treeMode === 'malware'
+                    ? 'bg-red-500/20 text-red-300 border-red-500/50 shadow-[0_0_8px_rgba(239,68,68,0.3)]'
+                    : 'bg-slate-900/60 text-slate-400 border-slate-700/60 hover:text-slate-200 hover:bg-slate-800'
+                }`}
+                title="Filter strictly to sample root process and its recursive descendants"
+              >
+                <span>🎯 Malware Tree Only</span>
+                <span className="px-1 py-0.1 rounded bg-black/40 text-[9px] font-mono">
+                  {flattenedMalwareList.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                id="btn-tree-all-procs"
+                onClick={() => setTreeMode('all')}
+                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
+                  treeMode === 'all'
+                    ? 'bg-[#00b4d8]/20 text-cyan-300 border-[#00b4d8]/50 shadow-[0_0_8px_rgba(0,180,216,0.3)]'
+                    : 'bg-slate-900/60 text-slate-400 border-slate-700/60 hover:text-slate-200 hover:bg-slate-800'
+                }`}
+                title="Show all tracked processes including background daemons"
+              >
+                <span>🌐 All Processes</span>
+                <span className="px-1 py-0.1 rounded bg-black/40 text-[9px] font-mono">
+                  {flattenProcessTree(effectiveTree).length}
+                </span>
+              </button>
+            </div>
+
+            {/* Right: Zoom controls */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setZoomLevel((z) => Math.max(0.6, parseFloat((z - 0.15).toFixed(2))))}
@@ -499,12 +599,13 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               width: `${100 / zoomLevel}%`,
             }}
           >
-          {flattenedList.map(({ node, depth, isLast }) => {
+          {displayedList.map(({ node, depth, isLast }) => {
             const isSelected = effectivePid === node.pid;
             const isMalicious = node.risk === 'malicious';
             const isSuspicious = node.risk === 'suspicious';
             const counts = getArtifactCounts(node, events, networkSinks);
             const binBadge = getBinaryTypeBadge(node, osProfile);
+            const isSampleRoot = sampleRootNode && sampleRootNode.pid === node.pid;
 
             return (
               <div
@@ -516,12 +617,22 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   isSelected ? 'selected' : ''
                 } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''}`}
               >
-                {/* Left: Branch symbol + PID Badge + Process Name + Type Badge + Cmdline */}
+                {/* Left: Branch symbol + Sample Root Badge + PID Badge + Process Name + Type Badge + Cmdline */}
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-2">
                   {depth > 0 && (
                     <span className="tree-branch-symbol text-[#3b74a6] select-none text-[11px] shrink-0 mr-0.5">
                       {isLast ? '└──' : '├──'}
                     </span>
+                  )}
+                  {isSampleRoot && (
+                    <>
+                      <span className="px-1.5 py-0.2 rounded bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-[9px] tracking-wider uppercase border border-rose-400 shrink-0 mr-1 shadow-[0_0_8px_rgba(244,63,94,0.6)]">
+                        🚀 SAMPLE ROOT
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded bg-red-500/25 text-red-300 border border-red-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                        {node.risk === 'malicious' ? 'MALICIOUS 100' : 'SUSPICIOUS 60'}
+                      </span>
+                    </>
                   )}
                   <span className="tree-pid-badge bg-slate-800 text-slate-300 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
                     {node.pid}
@@ -557,6 +668,72 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               </div>
             );
           })}
+
+          {/* Collapsible Background System Daemons in Malware Tree Mode */}
+          {treeMode === 'malware' && flattenedSystemList.length > 0 && !searchQuery && (
+            <div className="mt-2 pt-2 border-t border-slate-800/80">
+              <button
+                type="button"
+                id="btn-toggle-system-daemons"
+                onClick={() => setShowSystemDaemons(!showSystemDaemons)}
+                className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-mono font-semibold text-slate-400 hover:text-slate-200 bg-slate-900/60 hover:bg-slate-800/80 border border-slate-800 rounded transition-colors w-full cursor-pointer"
+              >
+                <ChevronRight className={`w-3 h-3 transition-transform ${showSystemDaemons ? 'rotate-90 text-cyan-400' : 'text-slate-500'}`} />
+                <span>⚙️ Background System Daemons ({flattenedSystemList.length})</span>
+              </button>
+              {showSystemDaemons && (
+                <div className="mt-1 flex flex-col gap-1 pl-2 opacity-80">
+                  {flattenedSystemList.map(({ node, depth, isLast }) => {
+                    const isSelected = effectivePid === node.pid;
+                    const isMalicious = node.risk === 'malicious';
+                    const isSuspicious = node.risk === 'suspicious';
+                    const counts = getArtifactCounts(node, events, networkSinks);
+                    const binBadge = getBinaryTypeBadge(node, osProfile);
+
+                    return (
+                      <div
+                        key={`sys-${node.pid}`}
+                        data-pid={node.pid}
+                        onClick={() => onSelectPid(isSelected ? null : node.pid)}
+                        style={{ paddingLeft: `${Math.max(6, depth * 14)}px` }}
+                        className={`tree-row h-[26px] min-h-[26px] max-h-[26px] px-2 flex items-center justify-between cursor-pointer select-none transition-colors ${
+                          isSelected ? 'selected' : ''
+                        } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''}`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-2">
+                          {depth > 0 && (
+                            <span className="tree-branch-symbol text-slate-600 select-none text-[11px] shrink-0 mr-0.5">
+                              {isLast ? '└──' : '├──'}
+                            </span>
+                          )}
+                          <span className="tree-pid-badge bg-slate-800 text-slate-400 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
+                            {node.pid}
+                          </span>
+                          <span className="tree-proc-name font-bold text-slate-300 text-[11px] shrink-0 mr-1.5">
+                            {node.name}
+                          </span>
+                          <span className={`tree-badge-pe ${binBadge.className} text-[9px] font-bold px-1 py-0.2 rounded shrink-0 mr-1.5`}>
+                            {binBadge.label}
+                          </span>
+                          <span
+                            className="tree-cmd-preview font-mono text-slate-500 text-[10.5px] truncate flex-1 opacity-70"
+                            title={node.cmdline || node.exe}
+                          >
+                            {node.cmdline || node.exe}
+                          </span>
+                        </div>
+                        <div className="tree-counters flex items-center gap-2 font-mono text-[10px] shrink-0 ml-2">
+                          <span className="text-cyan-400/70" title="File Artifacts">📁 {counts.files}</span>
+                          <span className="text-amber-400/70" title="Registry Artifacts">🔑 {counts.reg}</span>
+                          <span className="text-rose-400/70" title="Network/API Sinks">⚙️ {counts.net}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           </div>
         </div>
       )}

@@ -10,6 +10,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry, SessionInfo } from '../../types/telemetry';
 
@@ -28,7 +29,9 @@ interface CockpitTelemetryDeckProps {
   networkSinks: NetworkSinkEntry[];
   droppedArtifacts?: DroppedArtifactInfo[];
   session: SessionInfo;
-  onSelectPid?: (pid: number) => void;
+  selectedPid?: number | null;
+  selectedProcessName?: string | null;
+  onSelectPid?: (pid: number | null) => void;
   onOpenCyberChef?: (payload: string) => void;
 }
 
@@ -40,6 +43,8 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   networkSinks,
   droppedArtifacts = [],
   session,
+  selectedPid,
+  selectedProcessName,
   onSelectPid,
   onOpenCyberChef,
 }) => {
@@ -53,9 +58,20 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
     setTimeout(() => setToastMessage(null), 2500);
   };
 
+  // Filter network sinks by selected PID if active
+  const effectiveNetworkSinks = useMemo(() => {
+    if (selectedPid !== null && selectedPid !== undefined) {
+      return networkSinks.filter((s) => s.pid === selectedPid);
+    }
+    return networkSinks;
+  }, [networkSinks, selectedPid]);
+
+  const pidHasZeroConnections =
+    selectedPid !== null && selectedPid !== undefined && effectiveNetworkSinks.length === 0;
+
   // Extract HTTP requests from actual network sinks
   const httpRows = useMemo(() => {
-    return networkSinks
+    return effectiveNetworkSinks
       .filter((s) => s.type === 'http' || s.type === 'https' || s.request.startsWith('http'))
       .map((s) => ({
         timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
@@ -71,11 +87,11 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         contentColor: s.status === 'sinked' ? '#00d68f' : '#ff7d86',
         payload: s.response || s.request,
       }));
-  }, [networkSinks, session]);
+  }, [effectiveNetworkSinks, session]);
 
   // Extract TCP / UDP socket connections from network sinks
   const connRows = useMemo(() => {
-    return networkSinks
+    return effectiveNetworkSinks
       .filter((s) => s.type === 'raw_tcp')
       .map((s) => {
         const parts = s.request.split(':');
@@ -92,11 +108,11 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
           bytes: `${Math.round(s.bytes / 2)} B / ${Math.round(s.bytes / 2)} B`,
         };
       });
-  }, [networkSinks, session]);
+  }, [effectiveNetworkSinks, session]);
 
   // Extract DNS queries from network sinks
   const dnsRows = useMemo(() => {
-    return networkSinks
+    return effectiveNetworkSinks
       .filter((s) => s.type === 'dns')
       .map((s) => ({
         timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
@@ -106,11 +122,11 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         status: 'NOERROR',
         process: session.sample?.name || 'target',
       }));
-  }, [networkSinks, session]);
+  }, [effectiveNetworkSinks, session]);
 
   // Extract Threat alerts from network sinks
   const threatRows = useMemo(() => {
-    return networkSinks
+    return effectiveNetworkSinks
       .filter((s) => (s.ids_alerts && s.ids_alerts.length > 0) || s.status === 'blocked')
       .map((s) => {
         const alertName = s.ids_alerts?.[0]?.name;
@@ -122,7 +138,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
           message: alertName || `Outbound traffic sinked: ${s.request}`,
         };
       });
-  }, [networkSinks, session]);
+  }, [effectiveNetworkSinks, session]);
 
   const formatBytes = (raw?: number): string => {
     if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return 'N/A';
@@ -302,6 +318,16 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               </div>
 
               <div className="flex items-center gap-2 text-[11px] font-mono text-[#799ab8]">
+                {selectedPid !== null && selectedPid !== undefined && (
+                  <button
+                    onClick={() => onSelectPid && onSelectPid(null)}
+                    className="flex items-center gap-1 text-[10px] text-cyan-300 bg-cyan-950/60 border border-cyan-700/60 px-1.5 py-0.5 rounded hover:bg-cyan-900 transition cursor-pointer"
+                    title="Clear PID Filter"
+                  >
+                    <span>PID {selectedPid}</span>
+                    <span className="text-slate-400 hover:text-white">✕</span>
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     window.open(`/api/v1/sessions/${session.id}/pcap`, '_blank');
@@ -321,8 +347,32 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               </div>
             </div>
 
-            {/* Dense Network Tables */}
-            <div className="net-table-container flex-1 overflow-y-auto">
+            {/* If selected PID has 0 network activity across all protocols */}
+            {pidHasZeroConnections ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center font-mono select-none bg-[#07121e]/80">
+                <div className="w-10 h-10 rounded-full bg-slate-800/80 border border-[#143554] flex items-center justify-center mb-3 text-slate-400">
+                  <Globe className="w-5 h-5 text-cyan-400/80" />
+                </div>
+                <div className="text-sm font-semibold text-slate-200 mb-1">
+                  No network activity for PID {selectedPid} ({selectedProcessName || 'Process'}).
+                </div>
+                <div className="text-xs text-slate-400 max-w-md mb-4 font-sans">
+                  This process executed locally without generating intercepted DNS queries, HTTP flows, or socket connections.
+                </div>
+                {onSelectPid && (
+                  <button
+                    id="btn-view-all-session-connections"
+                    onClick={() => onSelectPid(null)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/25 text-[#00b4d8] border border-[#00b4d8]/30 text-xs font-bold font-mono transition cursor-pointer shadow-sm"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>View All Session Connections ({networkSinks.length})</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* Dense Network Tables */
+              <div className="net-table-container flex-1 overflow-y-auto">
               {activeNetTab === 'http' && (
                 <table className="net-dense-table w-full text-left font-mono text-[11px] border-collapse">
                   <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[10px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
@@ -538,6 +588,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 </table>
               )}
             </div>
+            )}
           </div>
         )}
 

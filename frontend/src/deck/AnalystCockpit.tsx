@@ -411,6 +411,8 @@ export const AnalystCockpit: React.FC = () => {
                 networkSinks={networkSinks}
                 droppedArtifacts={droppedArtifacts}
                 session={session}
+                selectedPid={selectedPid}
+                selectedProcessName={selectedProcessName}
                 onSelectPid={setSelectedPid}
                 onOpenCyberChef={(p) => {
                   sendPayloadToCyberChef(p);
