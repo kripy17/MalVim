@@ -29,12 +29,17 @@ class AnalystNote:
     content: str = ""
     tags: list[str] = field(default_factory=list)
     severity: str = "info"  # info, low, medium, high, critical
+    timestamp_anchor: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], default_session_id: str = "") -> AnalystNote:
+        raw_anchor = data.get("timestamp_anchor")
+        if not raw_anchor and data.get("keyframe_sec") is not None:
+            raw_anchor = f"T+{data['keyframe_sec']}s"
+
         return cls(
             id=str(data.get("id") or f"note_{uuid.uuid4().hex[:8]}"),
             session_id=str(data.get("session_id") or default_session_id),
@@ -44,6 +49,7 @@ class AnalystNote:
             content=str(data.get("content") or ""),
             tags=list(data.get("tags") or []),
             severity=str(data.get("severity") or "info").lower(),
+            timestamp_anchor=str(raw_anchor or ""),
         )
 
 
@@ -123,6 +129,10 @@ def update_note(
         target.tags = list(updates["tags"])
     if "severity" in updates:
         target.severity = str(updates["severity"]).lower()
+    if "timestamp_anchor" in updates:
+        target.timestamp_anchor = str(updates["timestamp_anchor"])
+    elif "keyframe_sec" in updates and updates["keyframe_sec"] is not None:
+        target.timestamp_anchor = f"T+{updates['keyframe_sec']}s"
 
     save_note(session_dir, target)
     return target

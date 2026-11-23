@@ -400,7 +400,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 disabled={exportingKey !== null}
                 onClick={() =>
                   handleExport('pcap', 'Wireshark PCAP', () => {
-                    triggerDownload(`/api/v1/sessions/${activeSessionId}/capture.pcap`, `Network_Capture_${baseName}.pcap`);
+                    triggerDownload(`/api/v1/sessions/${activeSessionId}/pcap`, `Network_Capture_${baseName}.pcap`);
                   })
                 }
                 className="self-start bg-[#143554] hover:bg-[#00b4d8] hover:text-black border border-[#1c4a75] text-[#00b4d8] text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer transition-colors disabled:opacity-50"
@@ -449,7 +449,8 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                     onChange={(e) => setSoarTarget(e.target.value)}
                     className="w-full bg-[#081525] border border-slate-700 rounded px-2.5 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
                   >
-                    <option value="elasticsearch">Elasticsearch / OpenSearch (_bulk)</option>
+                    <option value="elasticsearch">Elasticsearch (_bulk)</option>
+                    <option value="opensearch">OpenSearch (_bulk)</option>
                     <option value="splunk">Splunk HEC (HTTP Event Collector)</option>
                     <option value="wazuh">Wazuh Manager Alerts API</option>
                     <option value="thehive">TheHive / Cortex Alert API</option>
@@ -520,7 +521,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 >
                   <div className="font-semibold mb-1">{soarStatus.msg}</div>
                   {soarStatus.preview && (
-                    <pre className="text-[10px] bg-black/40 p-2 rounded overflow-x-auto text-slate-300">
+                    <pre
+                      id="soar-preview-block"
+                      className="text-[10px] bg-black/60 p-2.5 rounded border border-slate-800 overflow-x-auto text-emerald-300 font-mono mt-1"
+                    >
                       {soarStatus.preview}
                     </pre>
                   )}

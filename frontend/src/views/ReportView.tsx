@@ -18,6 +18,29 @@ export const ReportView: React.FC = () => {
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [c2SinksData, setC2SinksData] = useState<any>(null);
   const [botnetData, setBotnetData] = useState<any>(null);
+  const [reportJsonData, setReportJsonData] = useState<any>(null);
+  const [memoryScanData, setMemoryScanData] = useState<any>(null);
+  const [notes, setNotes] = useState<Array<{
+    id: string;
+    session_id: string;
+    created_at: string;
+    author: string;
+    title: string;
+    content: string;
+    tags: string[];
+    severity: string;
+    timestamp_anchor?: string;
+  }>>([]);
+  const [showNoteModal, setShowNoteModal] = useState<boolean>(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteForm, setNoteForm] = useState({
+    title: '',
+    content: '',
+    author: 'SecOps Analyst',
+    severity: 'HIGH',
+    timestampAnchor: 'T+12.0s',
+    tags: '',
+  });
 
   useEffect(() => {
     if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === session.id) {
@@ -166,6 +189,16 @@ export const ReportView: React.FC = () => {
   useEffect(() => {
     if (!activeSessionId || activeSessionId === 'standby') return;
     let isMounted = true;
+
+    // 1. Fetch full report.json
+    fetch(`/api/v1/sessions/${activeSessionId}/report.json`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setReportJsonData(data);
+      })
+      .catch(() => {});
+
+    // 2. Fetch C2 protocol sinks
     fetch(`/api/v1/sessions/${activeSessionId}/c2/sinks`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -173,6 +206,7 @@ export const ReportView: React.FC = () => {
       })
       .catch(() => {});
 
+    // 3. Fetch IoT botnet telemetry
     fetch(`/api/v1/sessions/${activeSessionId}/botnet/telemetry`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -180,10 +214,208 @@ export const ReportView: React.FC = () => {
       })
       .catch(() => {});
 
+    // 4. Fetch analyst field notes
+    fetch(`/api/v1/sessions/${activeSessionId}/notes`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data && Array.isArray(data.notes)) {
+          setNotes(data.notes);
+        }
+      })
+      .catch(() => {});
+
+    // 5. Fetch Volatility 3 memory scan
+    fetch(`/api/v1/sessions/${activeSessionId}/memory/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setMemoryScanData(data);
+      })
+      .catch(() => {});
+
     return () => {
       isMounted = false;
     };
   }, [activeSessionId]);
+
+  // Derived Dropped Files
+  const droppedFiles = useMemo(() => {
+    if (reportJsonData?.dropped_artifacts && Array.isArray(reportJsonData.dropped_artifacts)) {
+      return reportJsonData.dropped_artifacts;
+    }
+    const drops: any[] = [];
+    events.forEach((e) => {
+      const tgt = e.target as any;
+      if (tgt?.path && (e.action === 'write' || e.action === 'create' || e.category === 'file')) {
+        drops.push({
+          path: tgt.path,
+          sha256: tgt.sha256 || tgt.details?.sha256 || 'N/A',
+          size_bytes: tgt.size || tgt.details?.size || 0,
+          threat_verdict: e.severity || 'clean',
+          yara_rules: [],
+        });
+      }
+    });
+    return drops;
+  }, [reportJsonData, events]);
+
+  // Derived Registry Modifications
+  const registryModifications = useMemo(() => {
+    if (reportJsonData?.registry_modifications && Array.isArray(reportJsonData.registry_modifications)) {
+      return reportJsonData.registry_modifications;
+    }
+    const regs: any[] = [];
+    events.forEach((e) => {
+      const tgt = e.target as any;
+      if (e.category === 'registry' || tgt?.key) {
+        regs.push({
+          pid: e.actor?.pid || 0,
+          exe: e.actor?.exe ? e.actor.exe.split(/[\\/]/).pop() : 'process.exe',
+          action: e.action || 'SetValue',
+          key: tgt?.key || tgt?.path || 'HKCU\\...',
+          value: tgt?.value || tgt?.data || 'data',
+          relative_sec: e.relative_sec || 0,
+          is_persistence: e.tags?.includes('persistence') || false,
+        });
+      }
+    });
+    return regs;
+  }, [reportJsonData, events]);
+
+  // Derived Memory Introspection Findings
+  const malfindRegions = memoryScanData?.malfind_regions || [];
+  const hiddenProcs = memoryScanData?.hidden_processes || [];
+  const memorySockets = memoryScanData?.network_sockets || [];
+
+  // Note CRUD Actions
+  const openAddNoteModal = () => {
+    setEditingNoteId(null);
+    setNoteForm({
+      title: '',
+      content: '',
+      author: 'SecOps Analyst',
+      severity: 'HIGH',
+      timestampAnchor: 'T+12.0s',
+      tags: 'malware, triage',
+    });
+    setShowNoteModal(true);
+  };
+
+  const openEditNoteModal = (note: any) => {
+    setEditingNoteId(note.id);
+    setNoteForm({
+      title: note.title,
+      content: note.content,
+      author: note.author,
+      severity: note.severity ? note.severity.toUpperCase() : 'HIGH',
+      timestampAnchor: note.timestamp_anchor || 'T+0.0s',
+      tags: Array.isArray(note.tags) ? note.tags.join(', ') : '',
+    });
+    setShowNoteModal(true);
+  };
+
+  const handleSaveNote = async () => {
+    if (!noteForm.title.trim() || !noteForm.content.trim()) {
+      setCopyFeedback('Note title and content are required');
+      setTimeout(() => setCopyFeedback(null), 2500);
+      return;
+    }
+
+    const tagsArray = noteForm.tags
+      .split(',')
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0);
+
+    if (editingNoteId) {
+      const updatedPayload = {
+        title: noteForm.title,
+        content: noteForm.content,
+        author: noteForm.author,
+        severity: noteForm.severity.toLowerCase(),
+        timestamp_anchor: noteForm.timestampAnchor,
+        tags: tagsArray,
+      };
+
+      setNotes((prev) =>
+        prev.map((n) => (n.id === editingNoteId ? { ...n, ...updatedPayload } : n))
+      );
+      setShowNoteModal(false);
+      setCopyFeedback('✓ Field note updated successfully');
+      setTimeout(() => setCopyFeedback(null), 2000);
+
+      try {
+        await fetch(`/api/v1/sessions/${activeSessionId}/notes/${editingNoteId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedPayload),
+        });
+      } catch (err: any) {
+        console.warn('Failed to persist note update:', err);
+      }
+    } else {
+      const tempId = `note_tmp_${Date.now()}`;
+      const newNote = {
+        id: tempId,
+        session_id: activeSessionId,
+        created_at: new Date().toISOString(),
+        author: noteForm.author,
+        title: noteForm.title,
+        content: noteForm.content,
+        severity: noteForm.severity.toLowerCase(),
+        timestamp_anchor: noteForm.timestampAnchor,
+        tags: tagsArray,
+      };
+
+      setNotes((prev) => [newNote, ...prev]);
+      setShowNoteModal(false);
+      setCopyFeedback('✓ Field note added');
+      setTimeout(() => setCopyFeedback(null), 2000);
+
+      try {
+        const res = await fetch(`/api/v1/sessions/${activeSessionId}/notes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: noteForm.title,
+            content: noteForm.content,
+            author: noteForm.author,
+            severity: noteForm.severity.toLowerCase(),
+            timestamp_anchor: noteForm.timestampAnchor,
+            tags: tagsArray,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.note) {
+            setNotes((prev) => prev.map((n) => (n.id === tempId ? data.note : n)));
+          }
+        }
+      } catch (err: any) {
+        console.warn('Failed to persist new note:', err);
+      }
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    const toDelete = notes.find((n) => n.id === noteId);
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setCopyFeedback('✓ Field note deleted');
+    setTimeout(() => setCopyFeedback(null), 2000);
+
+    try {
+      await fetch(`/api/v1/sessions/${activeSessionId}/notes/${noteId}`, {
+        method: 'DELETE',
+      });
+    } catch (err: any) {
+      if (toDelete) {
+        setNotes((prev) => [toDelete, ...prev]);
+      }
+      console.warn('Failed to delete note:', err);
+    }
+  };
 
   const handlePrint = () => {
     window.print();
@@ -194,7 +426,7 @@ export const ReportView: React.FC = () => {
   };
 
   const handleDownloadPcap = () => {
-    window.open(`/api/v1/sessions/${activeSessionId}/capture.pcap`, '_blank');
+    window.open(`/api/v1/sessions/${activeSessionId}/pcap`, '_blank');
   };
 
   const handleDownloadSample = () => {
@@ -247,9 +479,10 @@ export const ReportView: React.FC = () => {
             <button
               className="hbtn"
               onClick={() => {
-                window.open(`/api/v1/sessions/${activeSessionId}/iocs/export?format=stix2`, '_blank');
+                window.open(`/api/v1/sessions/${activeSessionId}/export/stix`, '_blank');
                 handleCopy('STIX 2.1 Bundle Exported', 'STIX 2.1');
               }}
+              title="Export OASIS STIX 2.1 JSON bundle"
             >
               🎯 STIX 2.1
             </button>
@@ -831,6 +1064,367 @@ export const ReportView: React.FC = () => {
           </div>
         )}
 
+        {/* Section 5: Volatility 3 Memory Findings & Process Introspection */}
+        <div className="report-section-card">
+          <div className="report-card-header">
+            <div className="report-card-title">
+              <span style={{ color: '#00d2ff' }}>🧠</span>
+              <span>Volatility 3 Memory Findings &amp; Process Introspection</span>
+            </div>
+            <button
+              className="hbtn"
+              onClick={() => navigate(activeSessionId !== 'standby' ? `/sandbox?session=${activeSessionId}` : '/sandbox')}
+            >
+              Inspect in Cockpit Memory Tab ›
+            </button>
+          </div>
+
+          {/* RWX Malfind Regions */}
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: '#f39c12', textTransform: 'uppercase', marginBottom: '8px' }}>
+              Unbacked RWX Executable Memory Regions (Malfind) ({malfindRegions.length})
+            </div>
+            <table className="report-table">
+              <thead>
+                <tr>
+                  <th>PROCESS</th>
+                  <th>PID</th>
+                  <th>VAD RANGE</th>
+                  <th>PROTECTION</th>
+                  <th>ENTROPY</th>
+                  <th>DISASSEMBLY / CARVED SHELLCODE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {malfindRegions.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: '16px', color: '#799ab8', fontFamily: 'var(--font-mono)' }}>
+                      No unbacked RWX memory allocations detected
+                    </td>
+                  </tr>
+                ) : (
+                  malfindRegions.map((m: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ color: '#fff', fontWeight: 700 }}>{m.process_name}</td>
+                      <td style={{ color: '#00b4d8', fontFamily: 'var(--font-mono)' }}>{m.pid}</td>
+                      <td style={{ color: '#2ecc71', fontFamily: 'var(--font-mono)' }}>{m.vad_start} - {m.vad_end}</td>
+                      <td><span style={{ background: '#e74c3c', color: '#000', padding: '2px 6px', borderRadius: '3px', fontWeight: 700, fontSize: '10px' }}>{m.protection}</span></td>
+                      <td style={{ color: '#f39c12', fontFamily: 'var(--font-mono)' }}>{typeof m.entropy === 'number' ? m.entropy.toFixed(2) : m.entropy} / 8.0</td>
+                      <td>
+                        <code style={{ fontSize: '11px', color: '#9bb7d4' }}>
+                          {m.disassembly && m.disassembly.length > 0 ? m.disassembly.slice(0, 3).join('; ') : '—'}
+                        </code>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Hidden DKOM Processes */}
+          {hiddenProcs.length > 0 && (
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#e74c3c', textTransform: 'uppercase', marginBottom: '8px' }}>
+                DKOM Hidden Processes (pslist vs psscan) ({hiddenProcs.length})
+              </div>
+              <table className="report-table">
+                <thead>
+                  <tr>
+                    <th>NAME</th>
+                    <th>PID</th>
+                    <th>PPID</th>
+                    <th>PHYSICAL OFFSET</th>
+                    <th>DETECTION METHOD</th>
+                    <th>FORENSIC DETAILS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hiddenProcs.map((h: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ color: '#e74c3c', fontWeight: 700 }}>{h.name}</td>
+                      <td style={{ color: '#00b4d8', fontFamily: 'var(--font-mono)' }}>{h.pid}</td>
+                      <td style={{ color: '#799ab8', fontFamily: 'var(--font-mono)' }}>{h.ppid}</td>
+                      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>{h.offset}</td>
+                      <td><span style={{ color: '#e74c3c', fontWeight: 700 }}>{h.detection_method}</span></td>
+                      <td style={{ color: '#9bb7d4', fontSize: '11px' }}>{h.details}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Network Sockets Netscan */}
+          {memorySockets.length > 0 && (
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#00d2ff', textTransform: 'uppercase', marginBottom: '8px' }}>
+                Carved In-Memory Network Sockets (Netscan) ({memorySockets.length})
+              </div>
+              <table className="report-table">
+                <thead>
+                  <tr>
+                    <th>PROTOCOL</th>
+                    <th>LOCAL ADDRESS:PORT</th>
+                    <th>FOREIGN ADDRESS:PORT</th>
+                    <th>STATE</th>
+                    <th>OWNER PROCESS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {memorySockets.map((s: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ color: '#00d2ff', fontWeight: 700 }}>{s.protocol}</td>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: '#fff' }}>{s.local_addr}:{s.local_port}</td>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: '#f39c12' }}>{s.foreign_addr}:{s.foreign_port}</td>
+                      <td><span style={{ color: '#2ecc71', fontWeight: 700 }}>{s.state}</span></td>
+                      <td style={{ color: '#9bb7d4' }}>{s.process_name} (PID {s.pid})</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Section 6: Dropped File Artifacts & Persistence Mechanisms */}
+        <div className="report-section-card">
+          <div className="report-card-header">
+            <div className="report-card-title">
+              <span style={{ color: '#e67e22' }}>📂</span>
+              <span>Dropped File Artifacts &amp; Persistence Mechanisms ({droppedFiles.length + registryModifications.length})</span>
+            </div>
+          </div>
+
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: '#f39c12', textTransform: 'uppercase', marginBottom: '8px' }}>
+              Filesystem Drops &amp; Extracted Payloads ({droppedFiles.length})
+            </div>
+            <table className="report-table">
+              <thead>
+                <tr>
+                  <th>ARTIFACT PATH</th>
+                  <th>SHA-256 DIGEST</th>
+                  <th>SIZE</th>
+                  <th>THREAT VERDICT</th>
+                  <th>YARA RULES</th>
+                </tr>
+              </thead>
+              <tbody>
+                {droppedFiles.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', padding: '16px', color: '#799ab8', fontFamily: 'var(--font-mono)' }}>
+                      No dropped file artifacts recorded
+                    </td>
+                  </tr>
+                ) : (
+                  droppedFiles.map((f: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>{f.path}</td>
+                      <td>
+                        <code
+                          style={{ fontSize: '11px', color: '#00d2ff', cursor: 'pointer' }}
+                          onClick={() => handleCopy(f.sha256, 'SHA-256')}
+                          title="Click to copy SHA-256"
+                        >
+                          {f.sha256?.substring(0, 24)}... 📋
+                        </code>
+                      </td>
+                      <td>{f.size_bytes} B</td>
+                      <td>
+                        <span
+                          style={{
+                            color: f.threat_verdict === 'malicious' ? '#e74c3c' : f.threat_verdict === 'suspicious' ? '#f39c12' : '#2ecc71',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {(f.threat_verdict || 'CLEAN').toUpperCase()}
+                        </span>
+                      </td>
+                      <td style={{ color: '#799ab8', fontSize: '11px' }}>
+                        {f.yara_rules && f.yara_rules.length > 0 ? f.yara_rules.join(', ') : '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {registryModifications.length > 0 && (
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#e74c3c', textTransform: 'uppercase', marginBottom: '8px' }}>
+                Registry Persistence &amp; System Modifications ({registryModifications.length})
+              </div>
+              <table className="report-table">
+                <thead>
+                  <tr>
+                    <th>TIME</th>
+                    <th>PROCESS</th>
+                    <th>ACTION</th>
+                    <th>TARGET REGISTRY KEY</th>
+                    <th>VALUE &amp; DATA</th>
+                    <th>THREAT TAG</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {registryModifications.map((r: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: '#799ab8' }}>+{r.relative_sec?.toFixed?.(2) ?? r.relative_sec}s</td>
+                      <td style={{ color: '#00d2ff', fontWeight: 700 }}>{r.exe} (PID {r.pid})</td>
+                      <td><span className="tag">{r.action}</span></td>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: '#fff', fontSize: '11px' }}>{r.key}</td>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: '#f39c12', fontSize: '11px' }}>{r.value}</td>
+                      <td>
+                        <span
+                          style={{
+                            background: r.is_persistence ? '#e74c3c' : '#143554',
+                            color: r.is_persistence ? '#000' : '#2ecc71',
+                            fontWeight: 700,
+                            padding: '2px 6px',
+                            borderRadius: '3px',
+                            fontSize: '10px',
+                          }}
+                        >
+                          {r.is_persistence ? 'PERSISTENCE' : 'INFO'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Section 7: Analyst Field Notes & Forensic Observations */}
+        <div className="report-section-card" id="section-analyst-notes">
+          <div className="report-card-header">
+            <div className="report-card-title">
+              <span style={{ color: '#00d2ff' }}>📝</span>
+              <span>Analyst Field Notes &amp; Forensic Observations ({notes.length})</span>
+            </div>
+            <button
+              id="btn-add-field-note"
+              className="hbtn"
+              style={{ background: 'rgba(0, 180, 216, 0.2)', color: '#00b4d8', border: '1px solid #00b4d8' }}
+              onClick={openAddNoteModal}
+            >
+              ➕ Add Field Note
+            </button>
+          </div>
+
+          {notes.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '32px', color: '#799ab8', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+              No analyst field notes recorded for this investigation yet. Click &quot;➕ Add Field Note&quot; to annotate keyframes, threat indicators, or remediation steps.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px' }}>
+              {notes.map((note) => {
+                const sev = (note.severity || 'info').toUpperCase();
+                const sevColor =
+                  sev === 'CRITICAL' ? '#e74c3c' : sev === 'HIGH' ? '#e67e22' : sev === 'MEDIUM' ? '#f39c12' : '#2ecc71';
+                return (
+                  <div
+                    key={note.id}
+                    className="analyst-note-card"
+                    style={{
+                      background: '#071524',
+                      border: '1px solid #143554',
+                      borderRadius: '6px',
+                      padding: '12px 16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            background: sevColor,
+                            color: '#000',
+                            fontWeight: 800,
+                            fontSize: '10px',
+                            padding: '2px 6px',
+                            borderRadius: '3px',
+                            fontFamily: 'var(--font-mono)',
+                          }}
+                        >
+                          {sev}
+                        </span>
+                        {note.timestamp_anchor && (
+                          <span
+                            style={{
+                              background: '#143554',
+                              color: '#00d2ff',
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: '11px',
+                              padding: '2px 6px',
+                              borderRadius: '3px',
+                            }}
+                          >
+                            ⏱️ {note.timestamp_anchor}
+                          </span>
+                        )}
+                        <strong style={{ color: '#fff', fontSize: '13px' }}>{note.title}</strong>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          className="hbtn"
+                          style={{ padding: '2px 8px', fontSize: '11px' }}
+                          onClick={() => openEditNoteModal(note)}
+                          title="Edit note"
+                        >
+                          ✏️ Edit
+                        </button>
+                        <button
+                          className="hbtn"
+                          style={{ padding: '2px 8px', fontSize: '11px', color: '#e74c3c' }}
+                          onClick={() => handleDeleteNote(note.id)}
+                          title="Delete note"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ color: '#cfddec', fontSize: '12px', whiteSpace: 'pre-wrap', lineHeight: '1.5' }}>
+                      {note.content}
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #0f2740', paddingTop: '6px', fontSize: '11px', color: '#799ab8' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <span>👤 {note.author}</span>
+                        <span>🕒 {note.created_at ? new Date(note.created_at).toLocaleString() : 'N/A'}</span>
+                      </div>
+                      {note.tags && note.tags.length > 0 && (
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          {note.tags.map((tag, tIdx) => (
+                            <span
+                              key={tIdx}
+                              style={{
+                                background: '#092138',
+                                color: '#00b4d8',
+                                fontSize: '10px',
+                                padding: '1px 5px',
+                                borderRadius: '3px',
+                                border: '1px solid #143554',
+                              }}
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Automated Detection Rule Synthesis Card */}
         <div className="report-card">
           <div className="report-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -883,6 +1477,125 @@ export const ReportView: React.FC = () => {
         onClose={() => setShowRuleModal(false)}
         sessionId={activeSessionId}
       />
+
+      {/* Analyst Field Note Add / Edit Modal */}
+      {showNoteModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-[#040c14]/85 backdrop-blur-sm flex items-center justify-center z-[1100] p-4 select-none animate-in fade-in duration-150"
+          onClick={() => setShowNoteModal(false)}
+        >
+          <div
+            className="w-full max-w-[560px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl p-5 flex flex-col gap-3 font-mono text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#143554] pb-2 text-sm font-bold text-white">
+              <span id="note-modal-title">{editingNoteId ? '✏️ Edit Analyst Field Note' : '➕ Add Analyst Field Note'}</span>
+              <button
+                onClick={() => setShowNoteModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer text-base px-1"
+                aria-label="Close"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-slate-400 mb-1">Title</label>
+              <input
+                id="note-input-title"
+                type="text"
+                value={noteForm.title}
+                onChange={(e) => setNoteForm((prev) => ({ ...prev, title: e.target.value }))}
+                placeholder="e.g. Reverse Shell C2 Beacon Observed"
+                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-slate-400 mb-1">Severity</label>
+                <select
+                  id="note-select-severity"
+                  value={noteForm.severity}
+                  onChange={(e) => setNoteForm((prev) => ({ ...prev, severity: e.target.value }))}
+                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2 py-1.5 text-white outline-none focus:border-cyan-500 cursor-pointer"
+                >
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">Timestamp Anchor</label>
+                <input
+                  id="note-input-anchor"
+                  type="text"
+                  value={noteForm.timestampAnchor}
+                  onChange={(e) => setNoteForm((prev) => ({ ...prev, timestampAnchor: e.target.value }))}
+                  placeholder="T+12.4s"
+                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">Author</label>
+                <input
+                  id="note-input-author"
+                  type="text"
+                  value={noteForm.author}
+                  onChange={(e) => setNoteForm((prev) => ({ ...prev, author: e.target.value }))}
+                  placeholder="SecOps Analyst"
+                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-400 mb-1">Tags (comma-separated)</label>
+              <input
+                id="note-input-tags"
+                type="text"
+                value={noteForm.tags}
+                onChange={(e) => setNoteForm((prev) => ({ ...prev, tags: e.target.value }))}
+                placeholder="c2, powershell, persistence"
+                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-400 mb-1">Observations &amp; Markdown Content</label>
+              <textarea
+                id="note-input-content"
+                rows={4}
+                value={noteForm.content}
+                onChange={(e) => setNoteForm((prev) => ({ ...prev, content: e.target.value }))}
+                placeholder="Observed base64 encoded stager payload communicating with remote endpoint..."
+                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#143554]">
+              <button
+                onClick={() => setShowNoteModal(false)}
+                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                id="btn-save-field-note"
+                onClick={handleSaveNote}
+                className="px-4 py-1.5 rounded bg-[#00b4d8] hover:bg-[#0096b4] text-black font-bold cursor-pointer text-xs"
+              >
+                Save Field Note
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

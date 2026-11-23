@@ -56,11 +56,17 @@ export function useBackendHealth(pollIntervalMs = 5000): BackendHealthState {
     }
   }, []);
 
+  // Initial check on mount
   useEffect(() => {
     checkHealth();
-    const interval = setInterval(checkHealth, pollIntervalMs);
+  }, [checkHealth]);
+
+  // Adaptive polling interval: 5s when healthy, 15s backoff when offline
+  useEffect(() => {
+    const currentInterval = isHealthy ? pollIntervalMs : Math.max(pollIntervalMs, 15000);
+    const interval = setInterval(checkHealth, currentInterval);
     return () => clearInterval(interval);
-  }, [checkHealth, pollIntervalMs]);
+  }, [checkHealth, isHealthy, pollIntervalMs]);
 
   return { isHealthy, isChecking, error, retry: checkHealth };
 }

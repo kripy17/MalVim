@@ -62,7 +62,7 @@ trap cleanup SIGINT SIGTERM EXIT
 
 # 1. Launch FastAPI Backend
 echo -e "\033[1;34m[+] Launching FastAPI Telemetry Gateway on http://127.0.0.1:8000\033[0m"
-"${VENV_PYTHON}" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload &
+PYTHONPATH="${ROOT_DIR}/backend:${ROOT_DIR}:${PYTHONPATH:-}" "${VENV_PYTHON}" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload &
 BACKEND_PID=$!
 
 # Give backend a moment to bind

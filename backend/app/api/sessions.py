@@ -1366,15 +1366,32 @@ async def download_session_report_json(session_id: str) -> FileResponse:
 @router.api_route("/{session_id}/report.html", methods=["GET", "HEAD"])
 async def get_session_html_report(session_id: str, download: bool = False) -> Response:
     """Serve standalone, self-contained HTML forensic report."""
+    from ..reporting.pdf_generator import _render_dossier_html
+    from ..telemetry.annotations import load_notes
+
     manager = get_manager()
     session = manager.get_session(session_id)
     session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
     html_file = session_dir / "report.html"
-    if html_file.exists():
+    report_json_path = session_dir / "report.json"
+
+    disk_notes = load_notes(session_dir, session_id=session_id)
+
+    html_content: str | None = None
+    if report_json_path.exists():
+        try:
+            rd = json.loads(report_json_path.read_text(encoding="utf-8"))
+            if disk_notes:
+                rd["notes"] = [n.to_dict() for n in disk_notes]
+            html_content = _render_dossier_html(rd)
+        except Exception as exc:
+            logger.debug("Failed rendering HTML from report.json: %s", exc)
+
+    if not html_content and html_file.exists():
         html_content = html_file.read_text(encoding="utf-8")
-    elif session:
+    elif not html_content and session:
         _, html_content = session.generate_report()
-    else:
+    elif not html_content:
         rebuilt = _rebuild_report_from_vault(session_id, manager)
         if not rebuilt:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
@@ -1637,6 +1654,8 @@ class CreateNoteRequest(BaseModel):
     author: str = Field(default="SecOps Analyst")
     tags: list[str] = Field(default_factory=list)
     severity: str = Field(default="info")
+    timestamp_anchor: str = Field(default="", description="Keyframe timestamp anchor (e.g. T+12s)")
+    keyframe_sec: float | None = Field(default=None, description="Optional keyframe timestamp in seconds")
 
 
 def _resolve_session_context(session_id: str, manager: SessionManager) -> tuple[Path, dict[str, Any]]:
@@ -1818,6 +1837,8 @@ async def export_session_ecs(session_id: str, format: str = "json") -> Response:
 
 
 @router.get("/{session_id}/export/stix")
+@router.get("/{session_id}/export/stix2")
+@router.get("/{session_id}/stix2")
 async def export_session_stix(session_id: str) -> Response:
     """Export complete OASIS STIX 2.1 Threat Intelligence JSON bundle."""
     manager = get_manager()
@@ -1908,6 +1929,7 @@ async def create_session_note(session_id: str, req: CreateNoteRequest) -> dict[s
 
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
+    anchor = req.timestamp_anchor or (f"T+{req.keyframe_sec}s" if req.keyframe_sec is not None else "")
     note = AnalystNote(
         id=f"note_{uuid.uuid4().hex[:8]}",
         session_id=session_id,
@@ -1917,6 +1939,7 @@ async def create_session_note(session_id: str, req: CreateNoteRequest) -> dict[s
         content=req.content,
         tags=req.tags,
         severity=req.severity,
+        timestamp_anchor=anchor,
     )
     saved = save_note(session_dir, note)
     return {

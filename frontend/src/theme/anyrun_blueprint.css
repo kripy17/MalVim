@@ -3444,3 +3444,40 @@
       color: #fff;
     }
 
+    /* Print-Optimized Styles for Forensic Dossier */
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+      }
+      .report-dossier-toolbar,
+      nav,
+      aside,
+      .sidebar,
+      button,
+      .hbtn,
+      .no-print {
+        display: none !important;
+      }
+      .report-executive-dossier {
+        padding: 0 !important;
+        margin: 0 !important;
+        max-width: 100% !important;
+      }
+      .report-section-card,
+      .report-card,
+      .report-exec-banner,
+      .report-hash-grid {
+        break-inside: avoid;
+        border: 1px solid #d1d5db !important;
+        background: #ffffff !important;
+        color: #111827 !important;
+        box-shadow: none !important;
+      }
+      .report-table th,
+      .report-table td {
+        border-color: #e5e7eb !important;
+        color: #111827 !important;
+      }
+    }
+

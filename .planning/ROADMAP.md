@@ -253,3 +253,27 @@
     - `slice3_retrohunt_ui.png`
     - `slice3_cyberchef_ui.png`
     - `slice3_memory_forensics_ui.png`
+
+### Slice 4 (Forensic Dossier, Exports, SOAR Forwarding & Dev Proxy Hardening) — Completed
+- **Track 0: Developer Proxy Hardening & ECONNREFUSED Noise Elimination**:
+  - `frontend/vite.config.ts`: Configured Vite custom logger suppressing redundant `ECONNREFUSED` spam and throttling single amber warning `[OpenWare Dev Proxy] Backend gateway offline at 127.0.0.1:8000. Start backend via ./scripts/dev.sh` to once every 10 seconds.
+  - Uniform HTTP 503 JSON proxy error handler for `/api`, `/health`, and `/ws` requests when backend is unreachable.
+  - `frontend/src/hooks/useBackendHealth.ts`: Adaptive health polling backoff (5s when online, 15s when disconnected).
+  - Hardened root launcher script `scripts/dev.sh` ensuring unified `PYTHONPATH` resolution.
+- **Track 1: Air-Gapped Forensic Dossier View (`ReportView.tsx`)**:
+  - 8 comprehensive analytical sections: Executive Verdict Banner with score gauge, MITRE ATT&CK Matrix mapping, Key Process Execution Hierarchy, Network & DNS Communication Dossier, Volatility 3 Memory Findings (malfind RWX regions, DKOM hidden processes, netscan sockets), Dropped File Artifacts & Persistence mechanisms, Adversary Protocol Sinks & C2 Emulation, and Analyst Field Notes & Forensic Observations.
+  - Print-optimized CSS rules in `anyrun_blueprint.css` hiding toolbars, rails, and action buttons during `window.print()`.
+  - Direct download action toolbar wired to `/api/v1/sessions/{id}/report.json`, `/pcap`, `/export/stix`, `ExportReportModal`, `RuleSynthesisModal`, and `/sample`.
+- **Track 2: Interactive Analyst Field Notes CRUD Lifecycle**:
+  - Full CRUD operations: interactive note card list, "➕ Add Field Note" button, accessible dialog modal (`#note-input-title`, `#note-select-severity`, `#note-input-anchor`, `#note-input-author`, `#note-input-tags`, `#note-input-content`, `#btn-save-field-note`), inline edit, and delete.
+  - Optimistic client updates backed by backend persistence via `GET`, `POST`, `PUT`, `DELETE /api/v1/sessions/{id}/notes` using `AnalystNote` model and disk storage (`notes.json`).
+  - Dynamic injection of field notes into generated HTML reports and executive PDF dossiers (Section 5: Analyst Field Notes & Forensic Annotations).
+- **Track 3: Multi-Standard Export Pipeline & SIEM/SOAR Dispatcher**:
+  - Multi-standard export modal (`ExportReportModal.tsx`) with 8 export options: Verifiable Signed Case Bundle (`.openware`), Executive PDF Dossier, Standalone HTML Report, Raw PCAP Capture (`/pcap`), OASIS STIX 2.1 (`/export/stix` and `/stix2`), MISP 2.4 JSON (`/export/misp`), OpenIOC 1.1 XML, OCSF (JSON/NDJSON), and Elastic Common Schema (ECS JSON/NDJSON).
+  - Outbound SIEM & SOAR Dispatch tab supporting target destinations: `elasticsearch`, `opensearch`, `splunk`, `wazuh`, `thehive`, and `webhook` with HMAC-SHA256 signature.
+  - Interactive "🧪 Test Connection (Dry Run)" validating dispatch payloads and rendering syntax-highlighted preview blocks (`#soar-preview-block`).
+- **Track 4: Verification**:
+  - Full backend test suite: `307/307` passing tests (100% pass rate) in 16.20s, including 6 new tests in `backend/tests/test_slice4_dossier_and_exports.py`.
+  - Clean frontend production build: `tsc -b && vite build` clean in 4.16s with all chunk bundles strictly under 400 kB (`ReportView` chunk 43.75 kB).
+  - Playwright visual audit (`scripts/verify_slice4_dossier_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, and 0 horizontal overflow. Visual artifact saved to:
+    - `slice4_dossier_ui.png`

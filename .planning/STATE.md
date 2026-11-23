@@ -1,12 +1,33 @@
 # Project State
 
-**Current Milestone**: Slice 3 Specialized Workbenches & Deep Forensics  
-**Current Phase**: Slice 3 (Differential Detonation Matrix, Threat Vault Retro-Hunter, Volatility 3 Memory Forensics & CyberChef Studio)  
-**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1, 2 & 3 Complete)  
+**Current Milestone**: Slice 4 Forensic Dossier, Exports, SOAR Forwarding & Dev Proxy Hardening  
+**Current Phase**: Slice 4 (Zero-Mock Forensic Dossier, Analyst Notes CRUD, Multi-Format Exports & SOAR Dispatcher)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1, 2, 3 & 4 Complete)  
 **Last Updated**: 2026-11-23  
 
 ## Summary
-- **Slice 3 (Specialized Workbenches & Deep Forensics)**:
+- **Slice 4 (Forensic Dossier, Exports, SOAR Forwarding & Dev Proxy Hardening)**:
+  - **Track 0: Developer Proxy Hardening & Backoff**:
+    - `frontend/vite.config.ts`: Configured Vite custom logger suppressing `ECONNREFUSED` spam and throttling amber warning `[OpenWare Dev Proxy] Backend gateway offline at 127.0.0.1:8000. Start backend via ./scripts/dev.sh` to once every 10s.
+    - Uniform HTTP 503 JSON proxy error handler across `/api`, `/health`, and `/ws`.
+    - `frontend/src/hooks/useBackendHealth.ts`: Adaptive polling backoff (5s when healthy, 15s when disconnected).
+    - `scripts/dev.sh`: Hardened launcher ensuring unified `PYTHONPATH` resolution.
+  - **Track 1: Air-Gapped Forensic Dossier View (`ReportView.tsx`)**:
+    - 8 analytical sections: Executive Verdict Banner & score gauge, MITRE ATT&CK Matrix, Key Process Execution Hierarchy, Network & DNS Dossier, Volatility 3 Memory Findings (malfind RWX, DKOM hidden procs, netscan sockets), Dropped File Artifacts & Persistence mechanisms, Adversary C2 / IoT Botnet Intelligence, and Analyst Field Notes CRUD.
+    - Print-optimized CSS rules in `anyrun_blueprint.css` hiding toolbars, rails, and action buttons during `window.print()`.
+    - Direct download action toolbar wired to JSON, PCAP (`/pcap`), STIX 2.1 (`/export/stix`), `ExportReportModal`, `RuleSynthesisModal`, and Sample ZIP.
+  - **Track 2: Interactive Analyst Field Notes CRUD Lifecycle**:
+    - Full CRUD operations: interactive note card list, "➕ Add Field Note" button, accessible dialog modal (`#note-input-title`, `#note-select-severity`, `#note-input-anchor`, `#note-input-author`, `#note-input-tags`, `#note-input-content`, `#btn-save-field-note`), inline edit, and delete.
+    - Optimistic client updates backed by backend persistence via `GET`, `POST`, `PUT`, `DELETE /api/v1/sessions/{id}/notes` using `AnalystNote` model and disk storage (`notes.json`).
+    - Dynamic injection of field notes into generated HTML reports and executive PDF dossiers (Section 5: Analyst Field Notes & Forensic Annotations).
+  - **Track 3: Multi-Standard Export Pipeline & SIEM/SOAR Dispatcher**:
+    - Multi-standard export modal (`ExportReportModal.tsx`) with 8 export options: Signed Case Bundle (`.openware`), PDF Dossier, HTML Dossier, Raw PCAP (`/pcap`), OASIS STIX 2.1, MISP 2.4, OpenIOC 1.1, OCSF (JSON/NDJSON), and Elastic Common Schema (ECS JSON/NDJSON).
+    - Outbound SIEM & SOAR Dispatch tab supporting destinations: `elasticsearch`, `opensearch`, `splunk`, `wazuh`, `thehive`, and `webhook` with HMAC-SHA256 signature.
+    - Interactive "🧪 Test Connection (Dry Run)" validating dispatch payloads and rendering syntax-highlighted preview blocks (`#soar-preview-block`).
+  - **Track 4: Verification**:
+    - Full backend test suite: `307/307` passing tests (100% pass rate) in 16.20s (`backend/tests/test_slice4_dossier_and_exports.py`).
+    - Clean frontend production build: `tsc -b && vite build` clean in 4.16s with all chunk bundles strictly under 400 kB (`ReportView` chunk 43.75 kB).
+    - Playwright visual audit (`scripts/verify_slice4_dossier_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, and 0 horizontal overflow. Visual artifact saved to `slice4_dossier_ui.png`.
   - **Differential Detonation Matrix (`/differential`)**:
     - Query parameter resolution: accepts both `session_a`/`session_b` and `a`/`b` query parameters with automatic population and live execution on mount.
     - Selectors populated with real completed sessions from `/api/v1/vault?limit=50` showing sample names, OS profile badges, and threat scores, alongside direct manual input.

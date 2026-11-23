@@ -549,6 +549,46 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
         </div>
         """
 
+    # Section 5: Analyst Field Notes & Observations section
+    notes_data = report_data.get("notes", []) or report_data.get("analyst_notes", [])
+    notes_section = ""
+    if notes_data:
+        notes_rows = []
+        for n in notes_data:
+            n_time = html.escape(str(n.get("created_at", "-")))
+            n_author = html.escape(str(n.get("author", "Analyst")))
+            n_title = html.escape(str(n.get("title", "Field Note")))
+            n_content = html.escape(str(n.get("content", "")))
+            n_sev = str(n.get("severity", "info")).upper()
+            sev_class = "badge-malicious" if n_sev in ("CRITICAL", "MALICIOUS") else ("badge-suspicious" if n_sev in ("HIGH", "MEDIUM") else "badge-clean")
+            notes_rows.append(f"""
+            <tr>
+              <td class="mono">{n_time}</td>
+              <td><strong>{n_author}</strong></td>
+              <td><span class="badge {sev_class}">{n_sev}</span></td>
+              <td><strong>{n_title}</strong><br/><span style="color: var(--text-muted); font-size: 11px;">{n_content}</span></td>
+            </tr>
+            """)
+        notes_table = "".join(notes_rows)
+        notes_section = f"""
+        <div class="card" style="border-left: 4px solid var(--color-info);">
+          <h2>📝 Section 5: Analyst Field Notes &amp; Forensic Annotations ({len(notes_data)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 140px;">Timestamp</th>
+                <th style="width: 120px;">Author</th>
+                <th style="width: 100px;">Severity</th>
+                <th>Note &amp; Observations</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notes_table}
+            </tbody>
+          </table>
+        </div>
+        """
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -650,6 +690,8 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     {reg_section}
 
     {carve_section}
+
+    {notes_section}
 
     <div class="card">
       <h2>Network Interceptions & Sinks</h2>

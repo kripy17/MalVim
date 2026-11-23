@@ -376,7 +376,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>OpenWare Forensic Dossier - {session_id}</title>
+  <title>OpenWare Forensic Dossier - MalVim Analysis Report - {session_id}</title>
   <style>
     @page {{
       size: A4 portrait;
@@ -574,7 +574,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
   <div class="header-banner">
     <div>
       <div class="brand-title">🛡️ OPENWARE MALWARE ANALYSIS DOSSIER</div>
-      <div class="brand-sub">AIR-GAPPED KVM/QEMU MICROVM HYPERVISOR · ZERO CLOUD LEAKS</div>
+      <div class="brand-sub">AIR-GAPPED KVM/QEMU MICROVM HYPERVISOR · ZERO CLOUD LEAKS · MalVim Analysis Report</div>
     </div>
     <div class="header-meta">
       <div>SESSION: <strong>{session_id}</strong></div>
@@ -1133,6 +1133,15 @@ def generate_session_pdf(
                 "sample": {"name": "sample.bin", "hashes": {}},
                 "verdict": {"verdict": "UNKNOWN", "score": 0},
             }
+
+    # Dynamically inject analyst notes from notes.json if present
+    try:
+        from ..telemetry.annotations import load_notes
+        notes = load_notes(session_dir, session_id=session_id)
+        if notes:
+            report_data["notes"] = [n.to_dict() for n in notes]
+    except Exception:
+        pass
 
     generate_pdf_report(report_data, output_path=pdf_path, force_regenerate=force_regenerate)
     return pdf_path
