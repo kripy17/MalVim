@@ -367,7 +367,11 @@ export const AnalystCockpit: React.FC = () => {
                 onPanic={panicSession}
                 onFastForward={() => {
                   if (session.id && session.id !== 'standby') {
-                    fetch(`/api/v1/sessions/${session.id}/fast_forward?seconds=60`, { method: 'POST' }).catch(() => {});
+                    fetch(`/api/v1/sessions/${session.id}/control`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'fast_forward', seconds: 60 }),
+                    }).catch(() => {});
                   }
                   extendTime();
                 }}
@@ -442,7 +446,15 @@ export const AnalystCockpit: React.FC = () => {
         >
           {/* Top Threat Banner */}
           <div
+            onClick={() => {
+              if (session.id !== 'standby') {
+                setShowScoreProvenance((prev) => !prev);
+              }
+            }}
+            title={session.id !== 'standby' ? 'Click to inspect threat score provenance and weighted heuristics' : undefined}
             className={`threat-banner-top h-7 flex items-center justify-center gap-2 font-black text-xs uppercase tracking-wider text-white flex-shrink-0 ${
+              session.id !== 'standby' ? 'cursor-pointer hover:brightness-110 transition-all' : ''
+            } ${
               session.id === 'standby'
                 ? 'bg-[#0f1f33]'
                 : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'

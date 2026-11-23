@@ -170,3 +170,29 @@
   - Clean frontend build (`tsc -b && vite build` clean in 3.46s, main bundle 287.05 kB).
   - Live detonation test verified on `linux_alpine` (`scripts/execute_live_detonation.py --headless --os linux_alpine --timeout 15`): COW overlay created in 692.49ms, QEMU PID 50351, 17 events streamed, DNS query `pool.supportxmr.com` intercepted, `score=100`, `verdict=MALICIOUS`, clean unlinking, and SQLite vault archival.
   - Playwright visual audit (`scripts/verify_phase28_polish_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, 0 overflow, and visual artifact saved to `phase28_polish_ui.png`.
+
+### Slice 1 (Live Detonation Loop & Interactive Dual-Deck Cockpit) — Completed
+- **Unified Hypervisor Control API (`POST /api/v1/sessions/{id}/control`)**:
+  - Implemented `SessionControlRequest` supporting actions: `exec` (VirtIO guest commands), `pause` (QMP `stop`), `resume` (QMP `cont`), `reboot`/`restart` (QMP `system_reset`), `checkpoint/save`/`snapshot` (QMP `savevm`), `checkpoint/revert`/`loadvm` (QMP `loadvm`), `fast_forward`, `panic`, and `terminate`.
+  - Added test suite `backend/tests/test_slice1_cockpit_control.py` (5 tests passing in 0.64s).
+- **Left Deck Viewport & Hardware Controls**:
+  - Viewport switcher: Toggle between `Screen (noVNC)` RFB display and `Terminal (Guest Shell)` with real-time VirtIO shell execution.
+  - VNC aspect ratio toggle: Switch between `📐 Fit` and `🔍 1:1` native pixel scaling.
+  - VM controls toolbar: Integrated Fast-Forward button (+60s via `/control`) and Panic Kill button (`panic` via `/control`).
+- **Transport & Playback Scrubber**:
+  - Dragging & seeking with 0.1s resolution (`Math.round(pct * duration * 10) / 10`) backed by window mouse listeners tracking cursor outside scrubber track.
+  - Multitrack event density heatmap with color-coded deduplicated markers: Blue (Process), Cyan (Network), Amber (File/Registry), and Purple (Keyframe screenshot).
+- **Lower Telemetry Deck Polish**:
+  - Added 1-click "Send to CyberChef" (`🍳 Chef`) triggers across HTTP Requests, TCP/UDP Connections, and DNS Queries tables.
+  - Added SHA-256 hash column in Files table with 1-click clipboard copy.
+- **Right Deck Causality Tabs & Cross-Filtering**:
+  - Completed all 12 Causality tabs in the header tab rail: `Processes`, `Events`, `Network`, `Registry`, `IOCs`, `ATT&CK`, `C2 Sinks`, `SQL Hunt`, `Memory`, `IoT / Botnet`, `Graph`, and `Trace`.
+  - SQL Hunt PID cross-filtering: Auto-injects `selectedPid` into DuckDB queries and surfaces high-contrast `[ 🔍 PID: {selectedPid} ]` filter tag in the controls bar.
+  - Threat score banner: Interactive toggle opening `ScoreProvenancePopover` on click with hover feedback.
+- **Zero-Crash Modal Ergonomics**:
+  - Standardized `Escape` keydown listeners, `aria-modal="true"`, and backdrop click dismissal across all dialogs (`RuleSynthesisModal`, `SampleUploadModal`, `DetonationFinishModal`, `HotkeyHelpModal`, `BackendDiagnosticsModal`).
+- **Verification**:
+  - 100% full backend test suite pass (`291/291` tests passing in 18.08s).
+  - Clean frontend build (`tsc -b && vite build` clean in 3.24s, main bundle 288.51 kB).
+  - Live detonation test verified on `linux_alpine` (`crypto_miner_sim.sh`): COW overlay created in 735.06ms, QEMU PID 188443, 17 events streamed, DNS sink intercepted, verdict `MALICIOUS`, score 100, clean unlinking and SQLite vault archival.
+  - Playwright visual audit (`scripts/verify_slice1_cockpit_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, 0 overflow across standby cockpit, live session replay, and all modals. Visual artifacts saved to `slice1_cockpit_ui.png` and `slice1_cockpit_with_session.png`.

@@ -150,13 +150,44 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   }, [showAddTime]);
 
   const progressPct = Math.min(100, Math.max(0, (currentTime / duration) * 100));
+  const [isScrubbing, setIsScrubbing] = useState(false);
 
-  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const pct = Math.max(0, Math.min(1, clickX / rect.width));
-    onSeek(pct * duration);
+  const seekFromClientX = useCallback(
+    (clientX: number) => {
+      if (!trackRef.current) return;
+      const rect = trackRef.current.getBoundingClientRect();
+      const clickX = clientX - rect.left;
+      const pct = Math.max(0, Math.min(1, clickX / rect.width));
+      const targetTime = Math.round(pct * duration * 10) / 10;
+      onSeek(targetTime);
+    },
+    [duration, onSeek]
+  );
+
+  const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsScrubbing(true);
+    seekFromClientX(e.clientX);
   };
+
+  useEffect(() => {
+    if (!isScrubbing) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      seekFromClientX(e.clientX);
+    };
+
+    const handleMouseUp = () => {
+      setIsScrubbing(false);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isScrubbing, seekFromClientX]);
 
   const handleAddTime = (sec: number) => {
     if (onExtendTime) {
@@ -175,57 +206,85 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   };
 
   const incidentDots = useMemo(() => {
-    const selected: Array<{ left: string; color: string; title: string; time: number }> = [];
+    const list: Array<{ left: string; color: string; title: string; time: number; zIndex?: number }> = [];
+    const seenBuckets = new Set<string>();
 
-    const severeEvents = (events || []).filter(
-      (e) =>
-        e.severity === 'malicious' ||
-        e.severity === 'suspicious' ||
-        e.action === 'write' ||
-        e.action === 'create' ||
-        e.category === 'process'
-    );
-    const sourceEvents = severeEvents.length > 0 ? severeEvents : (events || []);
+    // 1. Process activity (Blue markers: execve, fork)
+    for (const ev of events || []) {
+      if (ev.category === 'process' || ev.action === 'execve' || ev.action === 'fork') {
+        const t = Math.round((ev.relative_sec || 0) * 10) / 10;
+        const bucketKey = `proc_${Math.floor(t * 2)}`;
+        if (!seenBuckets.has(bucketKey)) {
+          seenBuckets.add(bucketKey);
+          const pct = Math.min(99, Math.max(1, (t / duration) * 100));
+          list.push({
+            left: `${pct.toFixed(1)}%`,
+            color: 'blue',
+            title: `[PROCESS] ${ev.action}: ${ev.actor?.exe || ev.target?.path || 'process'} (T+${t.toFixed(1)}s)`,
+            time: t,
+            zIndex: 12,
+          });
+        }
+      }
+    }
 
-    if (sourceEvents.length > 0) {
-      const step = sourceEvents.length > 5 ? Math.max(1, Math.floor(sourceEvents.length / 5)) : 1;
-      for (let i = 0; i < sourceEvents.length && selected.length < 5; i += step) {
-        const ev = sourceEvents[i];
-        const t = ev.relative_sec || 0;
-        const pct = Math.min(96, Math.max(4, (t / duration) * 100));
-        const color =
-          ev.severity === 'malicious' || ev.category === 'process'
-            ? 'red'
-            : ev.category === 'network'
-            ? 'blue'
-            : 'amber';
-        selected.push({
-          left: `${pct.toFixed(0)}%`,
-          color,
-          title: `${ev.category.toUpperCase()}: ${ev.action} (${ev.actor?.exe || ev.target?.path || 'system'})`,
+    // 2. Network activity (Cyan markers: DNS, HTTP, TCP)
+    for (const sink of networkSinks || []) {
+      const t = Math.round((sink.relative_sec || 0) * 10) / 10;
+      const bucketKey = `net_${Math.floor(t * 2)}`;
+      if (!seenBuckets.has(bucketKey)) {
+        seenBuckets.add(bucketKey);
+        const pct = Math.min(99, Math.max(1, (t / duration) * 100));
+        list.push({
+          left: `${pct.toFixed(1)}%`,
+          color: 'cyan',
+          title: `[NETWORK] ${(sink.type || 'tcp').toUpperCase()}: ${sink.request} (T+${t.toFixed(1)}s)`,
           time: t,
+          zIndex: 11,
         });
       }
     }
 
-    if (selected.length < 5 && networkSinks && networkSinks.length > 0) {
-      const remaining = 5 - selected.length;
-      const netStep = networkSinks.length > remaining ? Math.max(1, Math.floor(networkSinks.length / remaining)) : 1;
-      for (let i = 0; i < networkSinks.length && selected.length < 5; i += netStep) {
-        const sink = networkSinks[i];
-        const t = sink.relative_sec ?? 0;
-        const pct = Math.min(96, Math.max(4, (t / duration) * 100));
-        selected.push({
-          left: `${pct.toFixed(0)}%`,
-          color: 'blue',
-          title: `NETWORK: ${(sink.type || 'tcp').toUpperCase()} ${sink.request || ''}`.trim(),
-          time: t,
-        });
+    // 3. File writes and registry modifications (Amber markers)
+    for (const ev of events || []) {
+      if (
+        ev.category === 'file' ||
+        ev.category === 'registry' ||
+        ev.action === 'write' ||
+        ev.action === 'create' ||
+        ev.action === 'setvalue'
+      ) {
+        const t = Math.round((ev.relative_sec || 0) * 10) / 10;
+        const bucketKey = `file_${Math.floor(t * 2)}`;
+        if (!seenBuckets.has(bucketKey)) {
+          seenBuckets.add(bucketKey);
+          const pct = Math.min(99, Math.max(1, (t / duration) * 100));
+          list.push({
+            left: `${pct.toFixed(1)}%`,
+            color: 'amber',
+            title: `[${ev.category.toUpperCase()}] ${ev.action}: ${ev.target?.path || 'target'} (T+${t.toFixed(1)}s)`,
+            time: t,
+            zIndex: 10,
+          });
+        }
       }
     }
 
-    return selected;
-  }, [events, networkSinks, duration]);
+    // 4. Keyframe desktop screenshots (Purple markers)
+    for (const kf of keyframes || []) {
+      const t = Math.round((kf.relative_sec || 0) * 10) / 10;
+      const pct = Math.min(99, Math.max(1, (t / duration) * 100));
+      list.push({
+        left: `${pct.toFixed(1)}%`,
+        color: 'purple',
+        title: `[KEYFRAME] Screenshot: ${kf.label || 'Desktop'} (T+${t.toFixed(1)}s)`,
+        time: t,
+        zIndex: 14,
+      });
+    }
+
+    return list;
+  }, [events, networkSinks, keyframes, duration]);
 
   const indicatorClass =
     sessionMode === 'standby'
@@ -266,13 +325,13 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
 
       {/* Center: Interactive Scrubber Track */}
       <div
-        className="vm-scrubber-track relative flex-1"
-        onClick={handleTrackClick}
+        className="vm-scrubber-track relative flex-1 cursor-pointer select-none"
+        onMouseDown={handleTrackMouseDown}
         ref={trackRef}
-        title="Click to seek timeline"
+        title="Click or drag to seek timeline (0.1s resolution)"
       >
         <div
-          className="vm-scrubber-progress"
+          className="vm-scrubber-progress pointer-events-none"
           id="vm-scrub-bar"
           style={{ width: `${progressPct}%` }}
         >
@@ -284,7 +343,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
           <div
             key={idx}
             className={`vm-event-dot ${dot.color}`}
-            style={{ left: dot.left }}
+            style={{ left: dot.left, zIndex: dot.zIndex }}
             title={dot.title}
             onClick={(e) => {
               e.stopPropagation();

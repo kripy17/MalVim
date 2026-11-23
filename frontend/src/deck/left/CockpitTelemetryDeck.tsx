@@ -69,6 +69,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         url: s.request.startsWith('http') ? s.request : `http://${s.request}`,
         content: `${s.bytes} b`,
         contentColor: s.status === 'sinked' ? '#00d68f' : '#ff7d86',
+        payload: s.response || s.request,
       }));
   }, [networkSinks, session]);
 
@@ -139,6 +140,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         name: string;
         path: string;
         size: string;
+        sha256: string;
         threat: string;
         threatColor: string;
       }
@@ -155,6 +157,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         name,
         path,
         size: formatBytes(rawSize),
+        sha256: art.sha256 || 'N/A',
         threat: rawThreat.toUpperCase(),
         threatColor: rawThreat === 'malicious' ? '#ff7d86' : rawThreat === 'suspicious' ? '#f39c12' : '#2ecc71',
       });
@@ -176,6 +179,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
           name,
           path,
           size: formatBytes(rawSize),
+          sha256: String(e.target?.details?.sha256 || e.target?.details?.hash || 'N/A'),
           threat: e.severity === 'malicious' ? 'MALICIOUS' : e.severity === 'suspicious' ? 'SUSPICIOUS' : 'INFO',
           threatColor: e.severity === 'malicious' ? '#ff7d86' : e.severity === 'suspicious' ? '#f39c12' : '#00b4d8',
         });
@@ -332,12 +336,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       <th className="p-2">CN</th>
                       <th className="p-2">URL</th>
                       <th className="p-2">Content</th>
+                      <th className="p-2 text-center w-14">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {httpRows.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={10} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -374,6 +379,19 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                           <td className="p-2" style={{ color: row.contentColor }}>
                             {row.content}
                           </td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onOpenCyberChef) onOpenCyberChef(row.payload || row.url);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[10px] cursor-pointer transition-colors"
+                              title="Send raw payload / URL to CyberChef"
+                            >
+                              🍳 Chef
+                            </button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -393,12 +411,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       <th className="p-2">Process name</th>
                       <th className="p-2">PID</th>
                       <th className="p-2">Bytes Sent / Recv</th>
+                      <th className="p-2 text-center w-12">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {connRows.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={9} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -413,6 +432,19 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                           <td className="p-2 text-white font-medium">{row.process}</td>
                           <td className="p-2 text-cyan-400">{row.pid}</td>
                           <td className="p-2 text-slate-300">{row.bytes}</td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onOpenCyberChef) onOpenCyberChef(`${row.ip}:${row.port}`);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[10px] cursor-pointer transition-colors"
+                              title="Send socket target to CyberChef"
+                            >
+                              🍳
+                            </button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -430,12 +462,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       <th className="p-2">Resolved IP / Answer</th>
                       <th className="p-2">Status</th>
                       <th className="p-2">Process name</th>
+                      <th className="p-2 text-center w-12">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {dnsRows.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={7} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -448,6 +481,19 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                           <td className="p-2 select-all text-white">{row.answer}</td>
                           <td className="p-2 text-[#00d68f] font-bold">{row.status}</td>
                           <td className="p-2 text-white">{row.process}</td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onOpenCyberChef) onOpenCyberChef(row.query);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[10px] cursor-pointer transition-colors"
+                              title="Send domain query to CyberChef"
+                            >
+                              🍳
+                            </button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -545,6 +591,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                     <th className="p-2.5 w-44">FILE NAME</th>
                     <th className="p-2.5">TARGET PATH</th>
                     <th className="p-2.5 w-20">SIZE</th>
+                    <th className="p-2.5 w-28">SHA-256</th>
                     <th className="p-2.5 w-36">THREAT VERDICT</th>
                     <th className="p-2.5 w-28 text-right">ACTIONS</th>
                   </tr>
@@ -552,7 +599,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <tbody className="divide-y divide-[#143554] text-slate-300">
                   {droppedFiles.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-8 text-center text-xs text-slate-400 font-mono">
+                      <td colSpan={7} className="p-8 text-center text-xs text-slate-400 font-mono">
                         No dropped files or artifacts recorded
                       </td>
                     </tr>
@@ -564,7 +611,23 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                         <td className="p-2.5 text-[#79a6cb] truncate max-w-xs" title={file.path}>
                           {file.path}
                         </td>
-                        <td className="p-2.5 text-slate-400">{file.size}</td>
+                        <td className="p-2.5 text-slate-400 tabular-nums">{file.size}</td>
+                        <td className="p-2.5 font-mono text-[10px] text-slate-400">
+                          {file.sha256 && file.sha256 !== 'N/A' ? (
+                            <span
+                              onClick={() => {
+                                navigator.clipboard.writeText(file.sha256);
+                                showToast(`Copied SHA-256: ${file.sha256.slice(0, 12)}...`);
+                              }}
+                              className="hover:text-cyan-300 text-cyan-400/80 cursor-pointer underline tabular-nums"
+                              title={`Click to copy SHA-256: ${file.sha256}`}
+                            >
+                              {file.sha256.slice(0, 8)}...
+                            </span>
+                          ) : (
+                            <span className="text-slate-600">N/A</span>
+                          )}
+                        </td>
                         <td className="p-2.5">
                           <span
                             className="px-2 py-0.5 rounded text-[10px] font-bold"

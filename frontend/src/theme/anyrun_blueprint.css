@@ -2090,8 +2090,10 @@
       cursor: pointer;
     }
     .vm-event-dot.red { background: #e74c3c; box-shadow: 0 0 5px #e74c3c; }
-    .vm-event-dot.amber { background: #f39c12; }
-    .vm-event-dot.blue { background: #00b4d8; }
+    .vm-event-dot.amber { background: #f59e0b; }
+    .vm-event-dot.blue { background: #3b82f6; }
+    .vm-event-dot.cyan { background: #00b4d8; box-shadow: 0 0 4px #00b4d8; }
+    .vm-event-dot.purple { background: #a855f7; box-shadow: 0 0 4px #a855f7; }
 
     .vm-player-right {
       display: flex;

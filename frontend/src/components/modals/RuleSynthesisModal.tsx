@@ -77,6 +77,16 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
     fetchRules();
   }, [isOpen, sessionId]);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const currentRules = (report?.rules || []).filter((r) => r.rule_type === selectedFormat);
@@ -112,8 +122,16 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-4xl bg-[#08121f] border border-[#143554] rounded-xl shadow-2xl flex flex-col max-h-[88vh] overflow-hidden">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-4xl bg-[#08121f] border border-[#143554] rounded-xl shadow-2xl flex flex-col max-h-[88vh] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="p-4 bg-[#0a1829] border-b border-[#143554] flex items-center justify-between">
           <div className="flex items-center gap-2.5">

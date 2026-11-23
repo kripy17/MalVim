@@ -95,6 +95,22 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
     return count;
   }, [tree]);
 
+  const registryCount = useMemo(() => {
+    return (events || []).filter((e) => e.category === 'registry').length;
+  }, [events]);
+
+  const iocCount = useMemo(() => {
+    const netCount = networkSinks?.length || 0;
+    const fileCount = (events || []).filter(
+      (e) => e.category === 'file' && (e.action === 'write' || e.action === 'create')
+    ).length;
+    return netCount + fileCount;
+  }, [networkSinks, events]);
+
+  const attackCount = useMemo(() => {
+    return verdict?.mitreTechniques?.length || 0;
+  }, [verdict]);
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#080C14]">
       {/* Process Tab Bar - Authentic ANY.RUN L4530 */}
@@ -103,6 +119,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             onClick={() => handleSelectTab('dag')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'dag' ? 'active' : ''}`}
+            title="Interactive Process Hierarchy Tree & Causality DAG"
           >
             <span className="whitespace-nowrap">Processes</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>{totalDagNodes}</span>
@@ -111,8 +128,9 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             onClick={() => handleSelectTab('events')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'events' ? 'active' : ''}`}
+            title="Real-Time Guest Telemetry Event Timeline"
           >
-            <span className="whitespace-nowrap">Browser Data</span>
+            <span className="whitespace-nowrap">Events</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {events.length}
             </span>
@@ -121,16 +139,51 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             onClick={() => handleSelectTab('network')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'network' ? 'active' : ''}`}
+            title="Network Sinks & Intercepted Connections"
           >
-            <span className="whitespace-nowrap">Actions</span>
+            <span className="whitespace-nowrap">Network</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {networkSinks.length}
             </span>
           </div>
 
           <div
+            onClick={() => handleSelectTab('registry')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'registry' ? 'active' : ''}`}
+            title="Windows Registry Keys, Persistence & Modifications"
+          >
+            <span className="whitespace-nowrap">Registry</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              {registryCount}
+            </span>
+          </div>
+
+          <div
+            onClick={() => handleSelectTab('iocs')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'iocs' ? 'active' : ''}`}
+            title="Extracted Indicators of Compromise"
+          >
+            <span className="whitespace-nowrap">IOCs</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              {iocCount}
+            </span>
+          </div>
+
+          <div
+            onClick={() => handleSelectTab('attack')}
+            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'attack' ? 'active' : ''}`}
+            title="Observed MITRE ATT&CK Matrix Tactics & Techniques"
+          >
+            <span className="whitespace-nowrap">ATT&CK</span>
+            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+              {attackCount}
+            </span>
+          </div>
+
+          <div
             onClick={() => handleSelectTab('c2')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'c2' ? 'active' : ''}`}
+            title="Interactive C2 Protocol Emulators & Sinks"
           >
             <span className="whitespace-nowrap">C2 Sinks</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
@@ -141,6 +194,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             onClick={() => handleSelectTab('sql')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'sql' ? 'active' : ''}`}
+            title="In-Process Columnar DuckDB Telemetry Hunting"
           >
             <span className="whitespace-nowrap">SQL Hunt</span>
             <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>

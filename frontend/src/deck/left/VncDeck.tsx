@@ -417,14 +417,15 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     window.setTimeout(() => setToastMessage(null), ms);
   }, []);
 
-  const postSessionControl = async (endpoint: string, body?: Record<string, unknown>) => {
+  const postSessionControl = async (action: string, payload?: Record<string, unknown>) => {
     if (!sessionId || sessionId === 'standby') {
       throw new Error('Controls require an active live microVM session.');
     }
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/${endpoint}`, {
+    const body = { action, ...payload };
+    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/control`, {
       method: 'POST',
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -1006,7 +1007,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               if (onFastForward) {
                 onFastForward();
               } else if (sessionId && sessionId !== 'standby') {
-                fetch(`/api/v1/sessions/${sessionId}/fast_forward?seconds=60`, { method: 'POST' }).catch(() => {});
+                postSessionControl('fast_forward', { seconds: 60 }).catch(() => {});
                 onExtendTime();
               }
               showToast('Fast-forwarded 60 seconds (anti-evasion skip sleep)');
@@ -1107,7 +1108,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 if (onPanic) {
                   onPanic();
                 } else if (sessionId && sessionId !== 'standby') {
-                  fetch(`/api/v1/sessions/${sessionId}/panic`, { method: 'POST' }).catch(() => {});
+                  postSessionControl('panic').catch(() => {});
                 }
                 showToast('MicroVM terminated via SIGKILL (<10ms)');
               }

@@ -533,6 +533,124 @@ async def exec_guest_command_endpoint(
         raise HTTPException(status_code=code, detail=str(err)) from err
 
 
+class SessionControlRequest(BaseModel):
+    action: str = Field(..., description="Action to perform: exec, pause, resume, reboot, restart, checkpoint/save, snapshot, checkpoint/revert, loadvm, fast_forward, panic, terminate")
+    command: str | None = Field(default=None, max_length=4096)
+    timeout_sec: float | None = Field(default=10.0, ge=0.5, le=60.0)
+    tag: str | None = Field(default=None, max_length=64)
+    seconds: int | None = Field(default=60, ge=1, le=3600)
+
+
+@router.post("/{session_id}/control")
+async def session_control_endpoint(
+    session_id: str,
+    body: SessionControlRequest,
+) -> dict[str, Any]:
+    """Unified hypervisor control endpoint for live VM actions."""
+    action = (body.action or "").lower().strip()
+    manager = get_manager()
+
+    if action in ("panic", "kill"):
+        try:
+            status_info = await manager.panic_session(session_id)
+            return {"status": "panicked", "session_id": session_id, "session": status_info}
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if action in ("terminate", "stop_session"):
+        try:
+            status_info = await manager.terminate_session(session_id)
+            return {"status": "terminated", "session_id": session_id, "session": status_info}
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    session = _require_live_session(session_id)
+
+    if action in ("pause", "stop"):
+        try:
+            st = await session.pause()
+            return {"status": "paused", "session_id": session_id, "is_paused": st.is_paused}
+        except HypervisorError as err:
+            code = 503 if "unavailable" in str(err).lower() else 409
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    elif action in ("resume", "cont"):
+        try:
+            st = await session.resume()
+            return {"status": "running", "session_id": session_id, "is_paused": st.is_paused}
+        except HypervisorError as err:
+            code = 503 if "unavailable" in str(err).lower() else 409
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    elif action in ("restart", "reboot", "system_reset"):
+        try:
+            result = await session.reboot()
+            return {"status": "restarted", "session_id": session_id, **result}
+        except HypervisorError as err:
+            code = 503 if "unavailable" in str(err).lower() else 409
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    elif action in ("checkpoint/save", "snapshot", "savevm"):
+        tag = body.tag or f"ckpt_{len(session.checkpoints) + 1}"
+        try:
+            checkpoints = await session.save_checkpoint(tag=tag)
+            return {
+                "status": "saved",
+                "session_id": session_id,
+                "tag": checkpoints[-1]["tag"] if checkpoints else tag,
+                "checkpoints": checkpoints,
+            }
+        except HypervisorError as err:
+            code = 503 if "unavailable" in str(err).lower() else 409
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    elif action in ("checkpoint/revert", "loadvm", "revert"):
+        tag = body.tag or (session.checkpoints[-1]["tag"] if session.checkpoints else "ckpt_1")
+        try:
+            result = await session.revert_checkpoint(tag=tag)
+            return {"status": "reverted", "session_id": session_id, **result}
+        except HypervisorError as err:
+            code = 503 if "unavailable" in str(err).lower() else 409
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    elif action in ("fast_forward", "forward"):
+        secs = body.seconds or 60
+        success = await session.fast_forward(seconds=secs)
+        return {
+            "status": "ok" if success else "failed",
+            "session_id": session_id,
+            "seconds": secs,
+            "delivered": success,
+        }
+
+    elif action in ("exec", "execute", "shell"):
+        if not body.command:
+            raise HTTPException(status_code=400, detail="Field 'command' is required for action 'exec'")
+        try:
+            result = await session.execute_guest_command(
+                body.command,
+                timeout=body.timeout_sec or 10.0,
+            )
+            return {
+                "status": "ok",
+                "session_id": session_id,
+                "command": result.get("command", body.command),
+                "exit_code": result.get("exit_code", 0),
+                "stdout": result.get("stdout", ""),
+                "stderr": result.get("stderr", ""),
+            }
+        except HypervisorError as err:
+            msg = str(err).lower()
+            code = 504 if "timed out" in msg else (503 if "unavailable" in msg or "not connected" in msg else 409)
+            raise HTTPException(status_code=code, detail=str(err)) from err
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown control action '{body.action}'. Supported actions: exec, pause, resume, reboot, restart, checkpoint/save, checkpoint/revert, fast_forward, panic, terminate",
+        )
+
+
 @router.delete("/{session_id}")
 async def delete_session(session_id: str) -> dict[str, Any]:
     """Alias to terminate session hypervisor execution and generate report."""

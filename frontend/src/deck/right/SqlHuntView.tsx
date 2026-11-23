@@ -92,12 +92,18 @@ export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId, selectedPid
     }
   }, [sessionId, query]);
 
-  // Run default query once on mount
+  // Run query on mount or when selectedPid changes
   useEffect(() => {
     if (sessionId) {
-      runQuery(DEFAULT_SQL);
+      if (selectedPid) {
+        const pidSql = `SELECT timestamp, category, action, process_name, target FROM events WHERE pid = ${selectedPid} ORDER BY timestamp ASC LIMIT 50;`;
+        setQuery(pidSql);
+        runQuery(pidSql);
+      } else {
+        runQuery(DEFAULT_SQL);
+      }
     }
-  }, [sessionId]);
+  }, [sessionId, selectedPid]);
 
   const handlePresetChange = (presetId: string) => {
     setSelectedPresetId(presetId);
@@ -171,6 +177,21 @@ export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId, selectedPid
             <Database className="w-3.5 h-3.5 text-cyan-400" />
             <span>DuckDB Columnar Hunt</span>
           </div>
+
+          {selectedPid !== undefined && selectedPid !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                const pidSql = `SELECT timestamp, category, action, process_name, target FROM events WHERE pid = ${selectedPid} ORDER BY timestamp ASC LIMIT 50;`;
+                setQuery(pidSql);
+                runQuery(pidSql);
+              }}
+              className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/60 text-emerald-300 font-mono text-[10.5px] flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
+              title="Filter SQL query to events matching active PID"
+            >
+              <span>🔍 PID: {selectedPid}</span>
+            </button>
+          )}
 
           <div className="h-3.5 w-px bg-slate-700 mx-1 hidden sm:block" />
 

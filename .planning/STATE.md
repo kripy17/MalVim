@@ -1,9 +1,36 @@
 # Project State
 
-**Current Milestone**: v2.5 Production Hardening, Visual Polish & Zero-Crash Architecture (Phase 28)  
-**Current Phase**: Phase 28 (Zero-crash error boundaries, backend health monitoring, absolute image paths, code-splitting & Cyber Obsidian polish)  
-**Status**: Completed ✓ (Master Roadmap Phases 1–28 Complete)  
-**Last Updated**: 2026-11-21  
+**Current Milestone**: Slice 1 Live Detonation Loop & Interactive Dual-Deck Cockpit  
+**Current Phase**: Slice 1 (Hypervisor Control API, Dual-Deck Cockpit, 12 Causality Tabs, Scrubber Heatmap & Zero-Crash Dialogs)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slice 1 Complete)  
+**Last Updated**: 2026-11-23  
+
+## Summary
+- **Slice 1 (Live Detonation Loop & Interactive Dual-Deck Cockpit)**:
+  - **Unified Hypervisor Control API (`POST /api/v1/sessions/{id}/control`)**:
+    - Implemented `SessionControlRequest` model supporting standard actions: `exec` (VirtIO guest commands), `pause` (QMP `stop`), `resume` (QMP `cont`), `reboot`/`restart` (QMP `system_reset`), `checkpoint/save`/`snapshot` (QMP `savevm`), `checkpoint/revert`/`loadvm` (QMP `loadvm`), `fast_forward`, `panic`, and `terminate`.
+    - Added test suite `backend/tests/test_slice1_cockpit_control.py` (5 tests passing in 0.64s).
+  - **Left Deck Viewport & Hardware Controls**:
+    - Viewport switcher: Toggle between `Screen (noVNC)` RFB display and `Terminal (Guest Shell)` with real-time VirtIO shell execution.
+    - VNC aspect ratio toggle: Switch between `📐 Fit` and `🔍 1:1` native pixel scaling.
+    - VM controls toolbar: Integrated Fast-Forward button (+60s via `/control`) and Panic Kill button (`panic` via `/control`).
+  - **Transport & Playback Scrubber**:
+    - Dragging & seeking with 0.1s resolution (`Math.round(pct * duration * 10) / 10`) backed by window mouse listeners tracking cursor outside scrubber track.
+    - Multitrack event density heatmap with color-coded deduplicated markers: Blue (Process), Cyan (Network), Amber (File/Registry), and Purple (Keyframe screenshot).
+  - **Lower Telemetry Deck Polish**:
+    - Added 1-click "Send to CyberChef" (`🍳 Chef`) triggers across HTTP Requests, TCP/UDP Connections, and DNS Queries tables.
+    - Added SHA-256 hash column in Files table with 1-click clipboard copy.
+  - **Right Deck Causality Tabs & Cross-Filtering**:
+    - Completed all 12 Causality tabs in the header tab rail: `Processes`, `Events`, `Network`, `Registry`, `IOCs`, `ATT&CK`, `C2 Sinks`, `SQL Hunt`, `Memory`, `IoT / Botnet`, `Graph`, and `Trace`.
+    - SQL Hunt PID cross-filtering: Auto-injects `selectedPid` into DuckDB queries and surfaces high-contrast `[ 🔍 PID: {selectedPid} ]` filter tag in the controls bar.
+    - Threat score banner: Interactive toggle opening `ScoreProvenancePopover` on click with hover feedback.
+  - **Zero-Crash Modal Ergonomics**:
+    - Standardized `Escape` keydown listeners, `aria-modal="true"`, and backdrop click dismissal across all dialogs (`RuleSynthesisModal`, `SampleUploadModal`, `DetonationFinishModal`, `HotkeyHelpModal`, `BackendDiagnosticsModal`).
+  - **Verification**:
+    - Backend test suite: `PYTHONPATH=backend /home/kripy/.venv_py312/bin/pytest backend/tests/ -q` -> **291/291 passing tests (100%) in 18.08s**.
+    - Clean frontend build: `tsc -b && vite build` -> **0 errors** in 3.24s (`dist/assets/index-Dz5qBdLl.js 288.51 kB`).
+    - Live detonation test: Verified on `linux_alpine` (`crypto_miner_sim.sh`): COW overlay created in 735.06ms, QEMU PID 188443, 17 events streamed, DNS sink intercepted, verdict `MALICIOUS`, score 100, clean unlinking and SQLite vault archival.
+    - Playwright visual audit: Verified at 1440×900 with 0 console errors, 0 page errors, 0 overflow across standby cockpit, live session replay, and all modals (`scripts/verify_slice1_cockpit_ui.cjs`). Visual artifacts saved to `slice1_cockpit_ui.png` and `slice1_cockpit_with_session.png`.
 
 ## Summary
 - **Milestone v2.5 (Production Hardening, Visual Polish & Zero-Crash Architecture — Phase 28)**:
