@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Globe,
   Download,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { NetworkSinkEntry } from '../../types/telemetry';
 import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 interface NetworkSinksViewProps {
   sinks: NetworkSinkEntry[];
@@ -30,6 +32,9 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({
   selectedPid,
   onClearPidFilter,
 }) => {
+  const navigate = useNavigate();
+  const { sendPayloadToCyberChef } = useTelemetryContext();
+
   const [filterQuery, setFilterQuery] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [selectedSink, setSelectedSink] = useState<NetworkSinkEntry | null>(null);
@@ -346,6 +351,17 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({
                             <Copy className="h-2.5 w-2.5" />
                           )}
                         </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sendPayloadToCyberChef(s.request || host);
+                            navigate('/tools/cyberchef');
+                          }}
+                          className="opacity-0 group-hover:opacity-100 hover:opacity-100 px-1 py-0.2 rounded bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35 text-[9px] font-bold cursor-pointer transition-opacity"
+                          title="Send to CyberChef Studio"
+                        >
+                          🍳 Chef
+                        </button>
                       </div>
 
                       {/* Bytes */}
@@ -432,6 +448,18 @@ export const NetworkSinksView: React.FC<NetworkSinksViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* CyberChef Quick Action */}
+              <button
+                onClick={() => {
+                  sendPayloadToCyberChef(selectedSink.request || selectedSink.response || '');
+                  navigate('/tools/cyberchef');
+                }}
+                className="w-full py-1.5 px-3 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-mono text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                title="Forward network request/payload into CyberChef Studio"
+              >
+                <span>🍳 Decode Payload in CyberChef</span>
+              </button>
 
               {/* Suricata IDS Alerts (if any) */}
               {selectedSink.ids_alerts && selectedSink.ids_alerts.length > 0 && (

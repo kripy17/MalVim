@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Fingerprint,
   Download,
@@ -22,6 +23,7 @@ import {
   FileIoc,
 } from '../../types/telemetry';
 import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export interface SecondaryPayload {
   payload_id: string;
@@ -48,6 +50,9 @@ export const IocView: React.FC<IocViewProps> = ({
   networkSinks = [],
   onDetonateChild,
 }) => {
+  const navigate = useNavigate();
+  const { sendPayloadToCyberChef } = useTelemetryContext();
+
   const [iocBundle, setIocBundle] = useState<IocBundle | null>(null);
   const [secondaryPayloads, setSecondaryPayloads] = useState<SecondaryPayload[]>([]);
   const [detonatingPayloadId, setDetonatingPayloadId] = useState<string | null>(null);
@@ -519,8 +524,18 @@ export const IocView: React.FC<IocViewProps> = ({
                       </span>
                     </div>
 
-                    {/* OSINT Links */}
-                    <div className="w-24 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                    {/* OSINT Links & CyberChef */}
+                    <div className="w-32 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                      <button
+                        onClick={() => {
+                          sendPayloadToCyberChef(f.sha256);
+                          navigate('/tools/cyberchef');
+                        }}
+                        className="px-1 py-0.2 rounded bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[9px] font-bold cursor-pointer"
+                        title="Send hash to CyberChef Studio"
+                      >
+                        🍳 Chef
+                      </button>
                       <IntelPivotDropdown value={f.sha256} type="hash" compact />
                       <a
                         href={`https://www.virustotal.com/gui/file/${f.sha256}`}
@@ -567,7 +582,7 @@ export const IocView: React.FC<IocViewProps> = ({
               <div className="flex-1 min-w-0 pr-2">Indicator Value</div>
               <div className="w-16 shrink-0 text-center">Proto</div>
               <div className="w-16 shrink-0 text-right pr-2">First Seen</div>
-              <div className="w-32 shrink-0 text-right pr-1">OSINT Lookup</div>
+              <div className="w-44 shrink-0 text-right pr-1">OSINT &amp; Actions</div>
             </div>
 
             {/* Rows */}
@@ -584,7 +599,7 @@ export const IocView: React.FC<IocViewProps> = ({
                     <div className="w-16 shrink-0">
                       {n.type === 'ipv4' ? (
                         <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                          IPv4
+                           IPv4
                         </span>
                       ) : n.type === 'domain' ? (
                         <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
@@ -625,8 +640,18 @@ export const IocView: React.FC<IocViewProps> = ({
                       +{n.first_seen.toFixed(2)}s
                     </div>
 
-                    {/* OSINT Links */}
-                    <div className="w-32 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                    {/* OSINT Links & Chef */}
+                    <div className="w-44 shrink-0 flex items-center justify-end gap-1.5 text-[10px]">
+                      <button
+                        onClick={() => {
+                          sendPayloadToCyberChef(n.value);
+                          navigate('/tools/cyberchef');
+                        }}
+                        className="px-1 py-0.2 rounded bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[9px] font-bold cursor-pointer"
+                        title="Send network indicator to CyberChef Studio"
+                      >
+                        🍳 Chef
+                      </button>
                       <IntelPivotDropdown
                         value={n.value}
                         type={n.type === 'ipv4' ? 'ip' : n.type === 'domain' ? 'domain' : 'url'}

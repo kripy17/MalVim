@@ -377,6 +377,55 @@ class RetroHunter:
                         except Exception:
                             pass
 
+            # 2. Also scan in-vault telemetry event blobs & dropped files if present
+            if not snippets:
+                bundle = entry.full_bundle if hasattr(entry, "full_bundle") and entry.full_bundle else {}
+                if not bundle and vault:
+                    full_entry = vault.get_entry(entry.session_id, include_bundle=True)
+                    if full_entry and full_entry.full_bundle:
+                        bundle = full_entry.full_bundle
+
+                if isinstance(bundle, dict):
+                    text_parts = []
+                    for ev in bundle.get("events") or []:
+                        if isinstance(ev, dict):
+                            cmd = (ev.get("actor") or {}).get("cmdline") or ""
+                            if cmd:
+                                text_parts.append(cmd)
+                    for df in bundle.get("dropped_files") or []:
+                        if isinstance(df, dict):
+                            p = df.get("path") or ""
+                            if p:
+                                text_parts.append(p)
+                    if text_parts:
+                        blob = "\n".join(text_parts).encode("utf-8")
+                        try:
+                            str_matches = compiled_rule.match(data=blob)
+                            for ym in str_matches:
+                                for s in getattr(ym, "strings", []):
+                                    ident = getattr(s, "identifier", str(s))
+                                    instances = getattr(s, "instances", [])
+                                    if instances:
+                                        for inst in instances:
+                                            data_bytes = getattr(inst, "matched_data", b"")
+                                            str_data = data_bytes.decode("utf-8", errors="replace") if isinstance(data_bytes, bytes) else str(data_bytes)
+                                            snippets.append({
+                                                "file": "vault_bundle_events",
+                                                "offset": getattr(inst, "offset", 0),
+                                                "identifier": ident,
+                                                "matched_string": str_data[:100],
+                                            })
+                                    elif isinstance(s, (tuple, list)) and len(s) >= 3:
+                                        str_data = s[2].decode("utf-8", errors="replace") if isinstance(s[2], bytes) else str(s[2])
+                                        snippets.append({
+                                            "file": "vault_bundle_events",
+                                            "offset": s[0],
+                                            "identifier": s[1],
+                                            "matched_string": str_data[:100],
+                                        })
+                        except Exception:
+                            pass
+
             if snippets:
                 return RetroHuntMatch(
                     session_id=entry.session_id,

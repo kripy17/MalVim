@@ -1,11 +1,48 @@
 # Project State
 
-**Current Milestone**: Slice 2 Cold Replay, Threat Vault & Case Portability  
-**Current Phase**: Slice 2 (Zero-Mock Vault Management, HMAC Signed Case Bundles, Defanged Carving, Differential Matrix Routing & Cold Replay Fidelity)  
-**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1 & 2 Complete)  
+**Current Milestone**: Slice 3 Specialized Workbenches & Deep Forensics  
+**Current Phase**: Slice 3 (Differential Detonation Matrix, Threat Vault Retro-Hunter, Volatility 3 Memory Forensics & CyberChef Studio)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1, 2 & 3 Complete)  
 **Last Updated**: 2026-11-23  
 
 ## Summary
+- **Slice 3 (Specialized Workbenches & Deep Forensics)**:
+  - **Differential Detonation Matrix (`/differential`)**:
+    - Query parameter resolution: accepts both `session_a`/`session_b` and `a`/`b` query parameters with automatic population and live execution on mount.
+    - Selectors populated with real completed sessions from `/api/v1/vault?limit=50` showing sample names, OS profile badges, and threat scores, alongside direct manual input.
+    - Tabbed comparative analysis:
+      - `Process Execution DAG Diff`: unique A in emerald/cyan, unique B in amber, shared in cyan/slate with command-line diffs.
+      - `Network Sinks Diff`: comparative DNS queries, HTTP URLs, and remote IPs unique to A vs B.
+      - `Dropped Files & Persistence`: comparative file drops, hashes, and size deltas.
+      - Dynamic Evasion Heuristics Banner highlighting Geofencing, Anti-CIS, Privilege Gating, and Network Gating.
+  - **Threat Vault Retroactive Hunter (`/tools/retro-hunt`)**:
+    - Multi-engine detection syntax supporting both Sigma (YAML) and YARA rules.
+    - Added production templates: `Suspicious PowerShell Download & Execute` (Sigma), `Volume Shadow Copy Deletion via VSSAdmin` (Sigma), `Mimikatz Sekurlsa In-Memory Carving` (YARA), and `Cobalt Strike Beacon Stager Header` (YARA).
+    - Sub-2.0s historical search across vault entries via `POST /api/v1/vault/retro_hunt` with offline scanning across in-memory telemetry bundles.
+    - Expandable matched session cards with event match snippets and `⚡ Rehydrate in Cockpit` routing (`/sandbox?session={id}`).
+    - Slide-Over Past Hunts History Drawer (`GET /api/v1/vault/retro_hunt/history`) with 1-click `Load into Editor ➔` action and `Escape` dismissal.
+  - **Volatility 3 Memory Forensics (Cockpit `[ Memory ]` Tab)**:
+    - Live physical RAM dump capture via `POST /api/v1/sessions/{id}/memory/dump` with catalog listing (`GET /api/v1/sessions/{id}/memory/dumps`).
+    - Volatility 3 pure-Python introspection scanning (`POST /api/v1/sessions/{id}/memory/scan`) detecting DKOM unlinked processes (`pslist` vs `psscan`), unbacked executable memory (`malfind` RWX regions with entropy and disassembly), sockets (`netscan`), and SSDT syscall hooks (`ssdt`).
+    - Slide-Over Deep Hex & Disassembly Inspector Drawer for `malfind` regions:
+      - 16 Bytes/line Hex Dump with ASCII gutter and relative offsets.
+      - Pure-Python x86/x64 instruction disassembly list with mnemonic alignment.
+      - Carved strings preview, "Copy Hex", "Copy Disassembly", and "🍳 Send to CyberChef" deep link action.
+    - Temporal Memory Diffing ($T_1 \leftrightarrow T_2$) via `POST /api/v1/sessions/{id}/memory/diff` flagging `UNPACKING_DETECTED` on Shannon entropy surges.
+  - **CyberChef Deobfuscation Studio (`/tools/cyberchef`)**:
+    - Embedded 4-column layout: Operations Palette (Favorites, Data Format, Extraction) | Recipe Pipeline | Input Data (with char/byte counter & sample payloads) | Output Result.
+    - Real-time client-side transforms with Auto-Bake and manual Bake Recipe actions.
+    - Deep-linked payload forwarding from `activeCyberChefInput` in `TelemetryContext`, with 1-click `🍳 Chef` triggers across Cockpit Telemetry deck, Network Sinks view, IOC view, and Memory malfind inspector.
+    - 1-click "Save IOCs to Vault" and "Use as Input" forwarding.
+  - **Verification**:
+    - Full backend test suite: `301/301` passing tests (100%) in 18.41s (`backend/tests/test_slice3_specialized_workbenches.py`).
+    - Clean frontend production build: `tsc -b && vite build` clean in 3.42s with all chunk bundles strictly under 400 kB.
+    - Playwright visual audit (`scripts/verify_slice3_workbenches_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, and 0 horizontal overflow. Visual artifacts generated:
+      - `slice3_differential_ui.png`
+      - `slice3_retrohunt_ui.png`
+      - `slice3_cyberchef_ui.png`
+      - `slice3_memory_forensics_ui.png`
+
 - **Slice 2 (Cold Replay, Threat Vault & Case Portability)**:
   - **Zero-Mock Vault Management & Batch Deletion**:
     - Replaced mock toasts with production endpoints: `DELETE /api/v1/vault/{session_id}` (atomic DB record deletion and on-disk directory purge), `POST /api/v1/vault/batch/delete` (bulk session ID deletion), and `POST /api/v1/vault/prune` (configurable pruning with `clean_only`, `orphans_only`, and `older_than_days` cutoff).

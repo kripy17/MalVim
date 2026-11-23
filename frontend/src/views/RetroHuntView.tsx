@@ -42,7 +42,7 @@ tags:
   },
   sigma_ransomware: {
     type: 'sigma',
-    title: 'Ransomware Shadow Copy Deletion (vssadmin)',
+    title: 'Volume Shadow Copy Deletion via VSSAdmin',
     content: `title: Volume Shadow Copy Deletion via VSSAdmin
 id: retro_vssadmin_shadow_delete
 status: production
@@ -61,31 +61,26 @@ tags:
     - attack.impact
     - attack.t1490`,
   },
-  sigma_dns_tunneling: {
-    type: 'sigma',
-    title: 'High-Entropy DNS Tunneling Activity',
-    content: `title: Potential DNS Tunneling or Exfiltration Query
-id: retro_dns_tunneling_flow
-status: experimental
-level: medium
-description: Detects anomalous DNS lookups associated with data exfiltration tunnels
-logsource:
-    category: network_connection
-detection:
-    selection:
-        Protocol: 'dns'
-        QueryName|contains:
-            - '.tunnel.'
-            - '.ns1.'
-            - 'c2.'
-    condition: selection
-tags:
-    - attack.exfiltration
-    - attack.t1071.004`,
+  yara_mimikatz: {
+    type: 'yara',
+    title: 'Mimikatz Sekurlsa In-Memory Carving',
+    content: `rule Mimikatz_Sekurlsa_Signatures {
+    meta:
+        description = "Detects in-memory Mimikatz password harvesting artifacts and sekurlsa APIs"
+        author = "OpenWare Detection Engineering"
+        level = "critical"
+    strings:
+        $s1 = "sekurlsa::logonpasswords" ascii wide nocase
+        $s2 = "lsadump::sam" ascii wide nocase
+        $s3 = "gentilkiwi" ascii wide nocase
+        $s4 = "privilege::debug" ascii wide nocase
+    condition:
+        any of them
+}`,
   },
   yara_cobalt_strike: {
     type: 'yara',
-    title: 'Cobalt Strike Malleable C2 Beacon',
+    title: 'Cobalt Strike Beacon Stager Header',
     content: `rule CobaltStrike_Beacon_Signatures {
     meta:
         description = "Detects Cobalt Strike stage beacon strings and shellcode artifacts"
@@ -309,7 +304,7 @@ export const RetroHuntView: React.FC = () => {
                 type="button"
                 onClick={() => handleSelectTemplate('sigma_powershell')}
                 className="p-1.5 rounded bg-[#040c14] border border-[#143554] hover:border-[#00b4d8] text-slate-300 text-left truncate cursor-pointer transition-colors"
-                title="Suspicious PowerShell Download & Execute"
+                title="Suspicious PowerShell Download & Execute (Sigma)"
               >
                 1. PowerShell Download
               </button>
@@ -317,23 +312,23 @@ export const RetroHuntView: React.FC = () => {
                 type="button"
                 onClick={() => handleSelectTemplate('sigma_ransomware')}
                 className="p-1.5 rounded bg-[#040c14] border border-[#143554] hover:border-[#00b4d8] text-slate-300 text-left truncate cursor-pointer transition-colors"
-                title="Ransomware Shadow Copy Deletion (vssadmin)"
+                title="Volume Shadow Copy Deletion via VSSAdmin (Sigma)"
               >
                 2. VSSAdmin Shadow Delete
               </button>
               <button
                 type="button"
-                onClick={() => handleSelectTemplate('sigma_dns_tunneling')}
+                onClick={() => handleSelectTemplate('yara_mimikatz')}
                 className="p-1.5 rounded bg-[#040c14] border border-[#143554] hover:border-[#00b4d8] text-slate-300 text-left truncate cursor-pointer transition-colors"
-                title="High-Entropy DNS Tunneling Activity"
+                title="Mimikatz Sekurlsa In-Memory Carving (YARA)"
               >
-                3. DNS Tunneling
+                3. Mimikatz Sekurlsa
               </button>
               <button
                 type="button"
                 onClick={() => handleSelectTemplate('yara_cobalt_strike')}
                 className="p-1.5 rounded bg-[#040c14] border border-[#143554] hover:border-[#00b4d8] text-slate-300 text-left truncate cursor-pointer transition-colors"
-                title="Cobalt Strike Malleable C2 Beacon"
+                title="Cobalt Strike Beacon Stager Header (YARA)"
               >
                 4. Cobalt Strike Beacon
               </button>
@@ -402,7 +397,7 @@ export const RetroHuntView: React.FC = () => {
                       <th className="py-2.5 px-3 w-28 text-center">Score</th>
                       <th className="py-2.5 px-3 w-36">Detonation Date</th>
                       <th className="py-2.5 px-3 w-28 text-center">Hits</th>
-                      <th className="py-2.5 px-3 w-28 text-right">Action</th>
+                      <th className="py-2.5 px-3 w-44 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#143554]/50">
@@ -447,16 +442,30 @@ export const RetroHuntView: React.FC = () => {
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-right">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigate(`/report?session=${match.session_id}`);
-                                }}
-                                className="px-2 py-1 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/25 text-[#00b4d8] border border-[#00b4d8]/30 text-[10.5px] font-bold flex items-center gap-1 ml-auto cursor-pointer"
-                              >
-                                <span>Report</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </button>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/sandbox?session=${match.session_id}`);
+                                  }}
+                                  className="px-2 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/35 text-[#00b4d8] border border-[#00b4d8]/40 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                                  title="Rehydrate session telemetry directly in Analyst Cockpit"
+                                >
+                                  <Zap className="w-3 h-3 fill-current" />
+                                  <span>Rehydrate</span>
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/report?session=${match.session_id}`);
+                                  }}
+                                  className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1a446c] text-slate-300 border border-slate-700 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                                  title="View full forensic dossier"
+                                >
+                                  <span>Report</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
 
@@ -527,6 +536,93 @@ export const RetroHuntView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Past Hunts History Drawer */}
+      {showHistory && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setShowHistory(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-full bg-[#081422] border-l border-[#143554] shadow-2xl flex flex-col font-mono text-xs select-none"
+          >
+            <div className="h-12 bg-[#050e18] border-b border-[#143554] px-4 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-white font-bold">
+                <History className="w-4 h-4 text-[#00b4d8]" />
+                <span>Past Vault Hunts History</span>
+                <span className="text-[10px] text-cyan-400 bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-500/30">
+                  {huntHistory.length}
+                </span>
+              </div>
+              <button
+                onClick={() => setShowHistory(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {huntHistory.length === 0 ? (
+                <div className="p-8 text-center text-slate-500 font-mono">
+                  No historical threat hunts recorded yet. Run a hunt to record execution metrics.
+                </div>
+              ) : (
+                huntHistory.map((hunt: any, idx: number) => (
+                  <div
+                    key={hunt.hunt_id || idx}
+                    className="p-3 bg-[#040c14] border border-[#143554] rounded hover:border-[#00b4d8]/60 transition-colors flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white truncate max-w-[200px]">
+                        {hunt.rule_title || 'Ad-hoc Detection Rule'}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[9.5px] uppercase font-bold ${
+                          hunt.rule_type === 'yara'
+                            ? 'bg-purple-950/80 text-purple-300 border border-purple-500/30'
+                            : 'bg-cyan-950/80 text-cyan-300 border border-cyan-500/30'
+                        }`}
+                      >
+                        {hunt.rule_type || 'sigma'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10.5px] text-[#799ab8]">
+                      <span>
+                        Hits: <strong className="text-white">{hunt.matched_sessions_count ?? 0}</strong> / {hunt.scanned_sessions_count ?? 0}
+                      </span>
+                      <span>{hunt.execution_time_ms ? `${Math.round(hunt.execution_time_ms)}ms` : '<2s'}</span>
+                    </div>
+
+                    {hunt.created_at_iso && (
+                      <div className="text-[10px] text-slate-500">
+                        {hunt.created_at_iso.substring(0, 19).replace('T', ' ')} UTC
+                      </div>
+                    )}
+
+                    <div className="pt-1 flex items-center justify-end">
+                      <button
+                        onClick={() => {
+                          if (hunt.rule_type) setRuleType(hunt.rule_type as 'sigma' | 'yara');
+                          if (hunt.rule_content) setRuleContent(hunt.rule_content);
+                          setShowHistory(false);
+                        }}
+                        className="px-2.5 py-1 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/30 text-[#00b4d8] border border-[#00b4d8]/40 text-[10.5px] font-bold cursor-pointer transition-colors"
+                      >
+                        Load into Editor ➔
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

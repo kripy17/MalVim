@@ -65,31 +65,37 @@ export const DifferentialView: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const [sessionA, setSessionA] = useState<string>(searchParams.get('a') || '');
-  const [sessionB, setSessionB] = useState<string>(searchParams.get('b') || '');
+  // Resolve query params: accept session_a/session_b or a/b
+  const initialA = searchParams.get('session_a') || searchParams.get('a') || '';
+  const initialB = searchParams.get('session_b') || searchParams.get('b') || '';
+
+  const [sessionA, setSessionA] = useState<string>(initialA);
+  const [sessionB, setSessionB] = useState<string>(initialB);
   const [activeTab, setActiveTab] = useState<'processes' | 'network' | 'files'>('processes');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DifferentialReportData | null>(null);
-  const [recentSessions, setRecentSessions] = useState<Array<{ id: string; label: string }>>([]);
+  const [recentSessions, setRecentSessions] = useState<
+    Array<{ id: string; sample: string; profile: string; score: number; label: string }>
+  >([]);
 
-  // Load available sessions from Threat Vault for easy dropdown selection
+  // Load available sessions from Threat Vault (up to 50 real entries)
   useEffect(() => {
-    fetch('/api/v1/vault?limit=25')
+    fetch('/api/v1/vault?limit=50')
       .then((res) => res.json())
       .then((data) => {
         if (data.entries && Array.isArray(data.entries)) {
           const mapped = data.entries.map((e: any) => ({
             id: e.session_id,
-            label: `${e.session_id.substring(0, 14)}... — ${e.sample_name || 'sample.bin'} (${e.os_profile})`,
+            sample: e.sample_name || 'sample.bin',
+            profile: e.os_profile || 'linux_alpine',
+            score: e.verdict_score ?? 0,
+            label: `${e.session_id.substring(0, 14)}... — ${e.sample_name || 'sample.bin'} (${e.os_profile}) [${e.verdict_score ?? 0}pts]`,
           }));
           setRecentSessions(mapped);
-          if (!sessionA && mapped.length > 0) {
-            setSessionA(mapped[0].id);
-          }
-          if (!sessionB && mapped.length > 1) {
-            setSessionB(mapped[1].id);
-          }
+          // Only auto-populate if neither URL params nor selection state exists
+          setSessionA((prev) => prev || (mapped.length > 0 ? mapped[0].id : ''));
+          setSessionB((prev) => prev || (mapped.length > 1 ? mapped[1].id : ''));
         }
       })
       .catch(() => {});
@@ -114,7 +120,7 @@ export const DifferentialView: React.FC = () => {
       }
       const data: DifferentialReportData = await res.json();
       setReport(data);
-      setSearchParams({ a: idA, b: idB });
+      setSearchParams({ session_a: idA, session_b: idB, a: idA, b: idB });
     } catch (err: any) {
       setError(err.message || 'Failed running differential analysis');
     } finally {
@@ -123,8 +129,8 @@ export const DifferentialView: React.FC = () => {
   };
 
   useEffect(() => {
-    const a = searchParams.get('a');
-    const b = searchParams.get('b');
+    const a = searchParams.get('session_a') || searchParams.get('a');
+    const b = searchParams.get('session_b') || searchParams.get('b');
     if (a && b) {
       setSessionA(a);
       setSessionB(b);
@@ -156,43 +162,57 @@ export const DifferentialView: React.FC = () => {
         {/* Environment Selector Strip */}
         <div className="flex items-center gap-2 text-xs font-mono">
           <div className="flex items-center gap-1.5 bg-[#040c14] border border-[#143554] rounded px-2.5 py-1">
-            <span className="text-emerald-400 font-bold text-[11px]">Env A:</span>
+            <span className="text-emerald-400 font-bold text-[11px] shrink-0">Env A:</span>
+            <select
+              value={sessionA}
+              onChange={(e) => setSessionA(e.target.value)}
+              className="bg-transparent text-emerald-300 font-mono text-[11px] focus:outline-none max-w-[200px] truncate cursor-pointer"
+            >
+              <option value="" disabled className="bg-[#0b1726] text-slate-400">Select Session A...</option>
+              {sessionA && !recentSessions.some((s) => s.id === sessionA) && (
+                <option value={sessionA} className="bg-[#0b1726] text-emerald-300">{sessionA}</option>
+              )}
+              {recentSessions.map((s) => (
+                <option key={s.id} value={s.id} className="bg-[#0b1726] text-slate-200">
+                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 10)}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={sessionA}
               onChange={(e) => setSessionA(e.target.value)}
-              placeholder="Session A ID"
-              className="bg-transparent text-white font-mono text-[11px] focus:outline-none w-36"
-              list="sessions-datalist-a"
+              placeholder="or custom ID"
+              className="bg-transparent text-slate-400 focus:text-white font-mono text-[10.5px] focus:outline-none w-24 border-l border-slate-800 pl-1.5"
             />
-            <datalist id="sessions-datalist-a">
-              {recentSessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </datalist>
           </div>
 
-          <ArrowRightLeft className="w-3.5 h-3.5 text-[#799ab8]" />
+          <ArrowRightLeft className="w-3.5 h-3.5 text-[#799ab8] shrink-0" />
 
           <div className="flex items-center gap-1.5 bg-[#040c14] border border-[#143554] rounded px-2.5 py-1">
-            <span className="text-amber-400 font-bold text-[11px]">Env B:</span>
+            <span className="text-amber-400 font-bold text-[11px] shrink-0">Env B:</span>
+            <select
+              value={sessionB}
+              onChange={(e) => setSessionB(e.target.value)}
+              className="bg-transparent text-amber-300 font-mono text-[11px] focus:outline-none max-w-[200px] truncate cursor-pointer"
+            >
+              <option value="" disabled className="bg-[#0b1726] text-slate-400">Select Session B...</option>
+              {sessionB && !recentSessions.some((s) => s.id === sessionB) && (
+                <option value={sessionB} className="bg-[#0b1726] text-amber-300">{sessionB}</option>
+              )}
+              {recentSessions.map((s) => (
+                <option key={s.id} value={s.id} className="bg-[#0b1726] text-slate-200">
+                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 10)}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={sessionB}
               onChange={(e) => setSessionB(e.target.value)}
-              placeholder="Session B ID"
-              className="bg-transparent text-white font-mono text-[11px] focus:outline-none w-36"
-              list="sessions-datalist-b"
+              placeholder="or custom ID"
+              className="bg-transparent text-slate-400 focus:text-white font-mono text-[10.5px] focus:outline-none w-24 border-l border-slate-800 pl-1.5"
             />
-            <datalist id="sessions-datalist-b">
-              {recentSessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </datalist>
           </div>
 
           <button

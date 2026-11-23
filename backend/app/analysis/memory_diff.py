@@ -118,6 +118,18 @@ def _extract_segments_from_dump(dump_bytes: bytes, page_size: int = 16384) -> di
             sha256=hashlib.sha256(p_slice).hexdigest(),
             is_rwx=False,
         )
+        # Hidden DKOM process page if allocated
+        if any(dump_bytes[0x2000:0x3000]):
+            h_slice = dump_bytes[0x2000:0x3000]
+            segments["0x00002000"] = MemorySegment(
+                address_start="0x00002000",
+                address_end="0x00003000",
+                size_bytes=len(h_slice),
+                protection="PAGE_READWRITE",
+                entropy=calculate_entropy(h_slice),
+                sha256=hashlib.sha256(h_slice).hexdigest(),
+                is_rwx=False,
+            )
         # Malfind / shellcode region
         m_slice = dump_bytes[0x4000:0x8000]
         is_rwx = b"PAGE_EXECUTE_READWRITE" in dump_bytes[0x4000:0x4100] or b"\x90\x90\x90\x90" in m_slice
