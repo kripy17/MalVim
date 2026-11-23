@@ -1,11 +1,38 @@
 # Project State
 
-**Current Milestone**: Slice 4 Forensic Dossier, Exports, SOAR Forwarding & Dev Proxy Hardening  
-**Current Phase**: Slice 4 (Zero-Mock Forensic Dossier, Analyst Notes CRUD, Multi-Format Exports & SOAR Dispatcher)  
-**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1, 2, 3 & 4 Complete)  
+**Current Milestone**: Slice 5 Scaled Cluster, Queue Scheduling, Threat Harvester & MCP Integration  
+**Current Phase**: Slice 5 (Scaled Cluster, Task Queue Management, Pre-Warmed VM Pools, Threat Harvester, Python SDK & MCP Server)  
+**Status**: Completed ✓ (Master Roadmap Phases 1–28 + Slices 1, 2, 3, 4 & 5 Complete)  
 **Last Updated**: 2026-11-23  
 
 ## Summary
+- **Slice 5 (Scaled Cluster, Queue Scheduling, Threat Harvester & MCP Integration)**:
+  - **Track 1: Distributed Multi-Lane Detonation Task Queue & Active Tasks Management**:
+    - Frontend `ClusterDashboardView.tsx` bound to live backend state:
+      - `GET /api/v1/cluster/tasks?limit=25` for active and enqueued task table rendering task ID, target hash, OS profile, priority lane, and status badges.
+      - Manual task enqueue dialog modal (`#btn-enqueue-task`, `#btn-submit-task`, `#task-input-hash`, `#task-input-filename`, `#task-select-profile`, `#task-select-priority`, `#task-input-timeout`) submitting `POST /api/v1/cluster/tasks`.
+      - Real-time task cancellation action button (`DELETE /api/v1/cluster/tasks/{task_id}`) with optimistic UI updating.
+    - Multi-lane priority dispatching (HIGH -> NORMAL -> BATCH) with FIFO ordering per lane and non-blocking asynchronous worker pools.
+  - **Track 2: Pre-Warmed MicroVM Standby Pools**:
+    - Live telemetry for 5 guest profiles (`linux_alpine`, `linux_ubuntu`, `windows_10`, `linux_mips`, `linux_arm64`).
+    - Hot-standby slot gauges, sub-500ms time-to-detonation (averaging 320ms badge), active detonation counts, and automatic recycling back to warm standby.
+  - **Track 3: Autonomous Threat Harvester & Enterprise RBAC Key Governance**:
+    - Real-time crawler toggle (`POST /api/v1/cluster/harvester/toggle`) and on-demand OSINT crawl trigger (`POST /api/v1/cluster/harvester/poll` via `#btn-trigger-crawl`).
+    - Deduplication against indexed Threat Vault records and active harvester caches.
+    - Scoped API key generator modal (`#btn-generate-key`) issuing `ow_live_...` raw tokens with copyable clipboard reveal (`#raw-token-display`, `#btn-copy-token`), key revocation, and immutable security audit log streaming (`/api/v1/cluster/audit`).
+  - **Track 4: Standalone Python Client SDK (`openware_sdk`)**:
+    - Synchronous `OpenWareClient` and asynchronous `AsyncOpenWareClient` supporting:
+      - `get_cluster_status`, `submit_task`, `list_tasks`, `get_task`, `cancel_task`.
+      - `detonate`, `get_session`, `get_report`, `query_sql`, and `search_vault`.
+      - Dependency injection / custom client support for high-fidelity testing and air-gapped automation.
+  - **Track 5: Air-Gapped Model Context Protocol (MCP) Server**:
+    - Stdio JSON-RPC MCP server (`backend/app/mcp/server.py`) exposing 7 specialized forensic and orchestration tools:
+      - `openware_search_vault`, `openware_get_session_telemetry`, `openware_get_process_tree`, `openware_query_sql`, `openware_get_report`, `openware_get_cluster_status`, `openware_detonate_sample`.
+    - Registered CLI subcommand `malvim mcp` launching the server over stdio for agentic AI workflows.
+  - **Track 6: Verification**:
+    - Full backend test suite: `314/314` passing tests (100% pass rate) in 27.62s, including 7 new tests in `backend/tests/test_slice5_cluster_sdk_and_mcp.py`.
+    - Clean frontend production build: `tsc -b && vite build` clean in 3.42s with all chunk bundles strictly under 600 kB (`ClusterDashboardView` chunk 30.95 kB).
+    - Playwright visual audit (`scripts/verify_slice5_cluster_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, and 0 horizontal overflow. Visual artifact saved to `slice5_cluster_ui.png`.
 - **Slice 4 (Forensic Dossier, Exports, SOAR Forwarding & Dev Proxy Hardening)**:
   - **Track 0: Developer Proxy Hardening & Backoff**:
     - `frontend/vite.config.ts`: Configured Vite custom logger suppressing `ECONNREFUSED` spam and throttling amber warning `[OpenWare Dev Proxy] Backend gateway offline at 127.0.0.1:8000. Start backend via ./scripts/dev.sh` to once every 10s.

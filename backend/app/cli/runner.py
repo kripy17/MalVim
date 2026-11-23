@@ -437,6 +437,10 @@ def build_parser() -> argparse.ArgumentParser:
     # doctor command
     subparsers.add_parser("doctor", help="Run self-diagnostic system health checks (KVM, QEMU, storage, dependencies)")
 
+    # mcp command
+    mcp_parser = subparsers.add_parser("mcp", help="Launch Model Context Protocol (MCP) server over stdio")
+    mcp_parser.add_argument("--transport", default="stdio", choices=["stdio"], help="Transport layer (default: stdio)")
+
     return parser
 
 
@@ -453,6 +457,10 @@ def main() -> int:
         rep = run_doctor_checks()
         print_doctor_report(rep)
         return 0 if rep.errors_count == 0 else 1
+    elif args.command == "mcp":
+        from ..mcp.server import main as mcp_main
+        mcp_main()
+        return 0
     return 0
 
 

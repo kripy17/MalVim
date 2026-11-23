@@ -151,6 +151,77 @@ def create_mcp_server() -> Any:
             logger.error("openware_get_report error: %s", exc)
             return json.dumps({"error": str(exc), "session_id": session_id})
 
+    @server.tool(name="openware_get_cluster_status")
+    async def openware_get_cluster_status() -> str:
+        """Fetch worker allocations, queue depths across HIGH/NORMAL/BATCH lanes, and pre-warmed pool health."""
+        try:
+            from ..cluster.task_queue import global_task_queue
+            from ..cluster.vm_pool import global_pool_manager
+            from ..harvester.threat_harvester import global_threat_harvester
+
+            q_stats = global_task_queue.get_queue_stats()
+            p_status = global_pool_manager.get_pool_status()
+            total_stats = global_pool_manager.get_total_stats()
+            h_status = global_threat_harvester.get_status()
+
+            return json.dumps({
+                "cluster_id": "cluster_main_01",
+                "status": "healthy",
+                "active_workers": q_stats["running"],
+                "max_workers": q_stats["max_workers"],
+                "queue_depths": q_stats,
+                "prewarmed_pools": p_status,
+                "pool_telemetry": total_stats,
+                "harvester": {
+                    "is_active": h_status["is_active"],
+                    "samples_harvested_today": h_status["samples_harvested_today"],
+                    "duplicates_skipped": h_status["duplicates_skipped"],
+                },
+            }, indent=2)
+        except Exception as exc:
+            logger.error("openware_get_cluster_status error: %s", exc)
+            return json.dumps({"error": str(exc)})
+
+    @server.tool(name="openware_detonate_sample")
+    async def openware_detonate_sample(
+        sample_hash: str,
+        filename: str = "sample.bin",
+        profile: str = "linux_alpine",
+        priority: str = "normal",
+        timeout_sec: int = 120,
+    ) -> str:
+        """Enqueue or detonate a sample by SHA-256 hash or filename into the cluster task queue."""
+        try:
+            from ..cluster.task_queue import DetonationTask, TaskPriority, global_task_queue
+
+            p_val = TaskPriority.NORMAL
+            if priority.lower() in ("high", "normal", "batch"):
+                p_val = TaskPriority(priority.lower())
+
+            task = DetonationTask(
+                task_id="",
+                tenant_id="mcp_agent",
+                sample_hash=sample_hash,
+                filename=filename,
+                profile=profile,
+                priority=p_val,
+                timeout_sec=timeout_sec,
+            )
+            task_id = global_task_queue.submit_task(task)
+            return json.dumps({
+                "task_id": task_id,
+                "status": "queued",
+                "sample_hash": sample_hash,
+                "filename": filename,
+                "profile": profile,
+                "priority": p_val.value,
+                "timeout_sec": timeout_sec,
+                "message": f"Detonation task {task_id} successfully scheduled into {p_val.value} lane",
+            }, indent=2)
+        except Exception as exc:
+            logger.error("openware_detonate_sample error: %s", exc)
+            return json.dumps({"error": str(exc), "sample_hash": sample_hash})
+
     return server
 
 

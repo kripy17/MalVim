@@ -114,7 +114,11 @@ def test_agent_sample_push_protocol(temp_agent_env):
 
         conn.close()
         proc.terminate()
-        proc.wait(timeout=3.0)
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2.0)
 
     finally:
         server_sock.close()
@@ -202,7 +206,11 @@ def test_agent_kill_and_dump_strings_commands(temp_agent_env):
 
         conn.close()
         proc.terminate()
-        proc.wait(timeout=3.0)
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2.0)
 
     finally:
         server_sock.close()

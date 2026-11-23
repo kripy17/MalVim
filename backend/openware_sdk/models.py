@@ -77,3 +77,22 @@ class ClusterStatus:
     queue_depths: dict[str, int]
     prewarmed_pools: list[dict[str, Any]]
     harvester: dict[str, Any]
+
+
+@dataclass
+class TaskRecord:
+    task_id: str
+    tenant_id: str
+    sample_hash: str
+    filename: str
+    profile: str
+    priority: str
+    status: str
+    created_at: float = 0.0
+    timeout_sec: int = 120
+    session_id: str | None = None
+    assigned_worker_id: str | None = None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
