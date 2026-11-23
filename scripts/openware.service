@@ -1,0 +1,33 @@
+[Unit]
+Description=OpenWare Dynamic Malware Analysis Workbench Service
+After=network.target
+Documentation=https://github.com/openware/openware
+
+[Service]
+Type=simple
+User=openware
+Group=openware
+WorkingDirectory=/app
+Environment="PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PYTHONPATH=/app"
+Environment="PORT=8000"
+Environment="HOST=127.0.0.1"
+Environment="MALVIM_IMAGE_DIR=/app/guest/images"
+Environment="MALVIM_VAULT_DB_PATH=/var/lib/openware/vault/vault.db"
+Environment="MALVIM_SESSIONS_DIR=/tmp/malvim/sessions"
+
+ExecStart=/app/.venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5s
+
+# Hardware Acceleration & Security Limits
+DeviceAllow=/dev/kvm rw
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_PTRACE CAP_SETUID CAP_SETGID
+LimitNOFILE=65536
+LimitNPROC=4096
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

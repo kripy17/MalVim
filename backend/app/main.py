@@ -88,9 +88,9 @@ async def health_check():
 
 
 DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
-
-if (DIST_DIR / "assets").is_dir():
-    app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
+assets_dir = DIST_DIR / "assets"
+assets_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/assets", StaticFiles(directory=str(assets_dir), check_dir=False), name="assets")
 
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)

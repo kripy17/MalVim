@@ -225,6 +225,13 @@ def create_mcp_server() -> Any:
     return server
 
 
+# Default server instance for module import
+try:
+    server = create_mcp_server()
+except Exception:
+    server = None
+
+
 def main() -> None:
     """Run OpenWare MCP Server over stdio."""
     try:

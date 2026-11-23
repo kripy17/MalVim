@@ -1,0 +1,43 @@
+# ==============================================================================
+# OpenWare Production Docker Compose Specification
+# ==============================================================================
+# Full hardware virtualization (/dev/kvm) & isolated network sandbox.
+# ==============================================================================
+
+services:
+  openware:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openware:latest
+    container_name: openware-workbench
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - PYTHONPATH=/app
+      - MALVIM_IMAGE_DIR=/app/guest/images
+      - MALVIM_VAULT_DB_PATH=/var/lib/openware/vault/vault.db
+      - MALVIM_SESSIONS_DIR=/tmp/malvim/sessions
+    devices:
+      - "/dev/kvm:/dev/kvm"
+    cap_add:
+      - NET_ADMIN
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - openware_vault:/var/lib/openware/vault
+      - ./guest/images:/app/guest/images
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  openware_vault:
+    name: openware_vault

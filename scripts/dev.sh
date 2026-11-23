@@ -33,12 +33,15 @@ if [[ "${MODE}" == "--prod" || "${MODE}" == "prod" ]]; then
     echo -e "    - Press Ctrl+C to stop.\n"
 
     URL="http://127.0.0.1:8000"
-    if command -v xdg-open &>/dev/null; then
-        (sleep 1 && xdg-open "${URL}") &>/dev/null &
-    elif command -v open &>/dev/null; then
-        (sleep 1 && open "${URL}") &>/dev/null &
+    if [[ "${HEADLESS:-0}" != "1" && -n "${DISPLAY:-}" ]]; then
+        if command -v xdg-open &>/dev/null; then
+            (sleep 1 && xdg-open "${URL}") &>/dev/null &
+        elif command -v open &>/dev/null; then
+            (sleep 1 && open "${URL}") &>/dev/null &
+        fi
     fi
 
+    export PYTHONPATH="${ROOT_DIR}:${ROOT_DIR}/backend:${PYTHONPATH:-}"
     exec "${VENV_PYTHON}" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 fi
 
