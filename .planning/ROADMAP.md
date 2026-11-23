@@ -196,3 +196,23 @@
   - Clean frontend build (`tsc -b && vite build` clean in 3.24s, main bundle 288.51 kB).
   - Live detonation test verified on `linux_alpine` (`crypto_miner_sim.sh`): COW overlay created in 735.06ms, QEMU PID 188443, 17 events streamed, DNS sink intercepted, verdict `MALICIOUS`, score 100, clean unlinking and SQLite vault archival.
   - Playwright visual audit (`scripts/verify_slice1_cockpit_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, 0 overflow across standby cockpit, live session replay, and all modals. Visual artifacts saved to `slice1_cockpit_ui.png` and `slice1_cockpit_with_session.png`.
+
+### Slice 2 (Cold Replay, Threat Vault & Case Portability) — Completed
+- **Zero-Mock Vault Management & Batch Deletion**:
+  - Replaced mock toasts with production endpoints: `DELETE /api/v1/vault/{session_id}` (atomic DB record deletion and on-disk directory purge), `POST /api/v1/vault/batch/delete` (bulk session ID deletion), and `POST /api/v1/vault/prune` (configurable pruning with `clean_only`, `orphans_only`, and `older_than_days` cutoff).
+  - Multi-select session management with master header checkbox, per-row checkboxes with `e.stopPropagation()`, and persistent selection state.
+  - Sticky Cyber Obsidian Batch Action Bar: selection counter, `Clear Selection`, bulk `.openware` export, bulk deletion confirmation modal with session preview, and differential matrix routing.
+  - Interactive Prune Modal (`Threat Vault Maintenance`) with granular cleanup toggles and keyboard `Escape` dismissal.
+- **Cryptographically Signed Case Bundles (`.openware`)**:
+  - Per-row 1-click export via `GET /api/v1/sessions/{id}/export/bundle` generating compressed tarballs containing manifest, session metadata, event streams, network PCAP/sinks, process trees, and HMAC-SHA256 signature (`manifest.sig`).
+  - Secure verification and import round-trip (`POST /api/v1/vault/import/bundle`) validating HMAC-SHA256 signatures and SHA-256 file digests, returning strict `HTTP 400 Bad Request` upon payload tampering.
+- **Defanged Sample Carving**:
+  - 1-click download of original sample binaries via `GET /api/v1/sessions/{id}/sample` defanged with `0644` permissions, `.malware` extension, and `Content-Disposition: attachment`. Added fallback resolution to active sessions, vault DB records, and the local `samples/` repository.
+- **Cross-Workflow Routing**:
+  - Multi-select integration: Selecting exactly 2 sessions enables `⚖️ Compare in Differential` on the sticky action bar, routing directly to `/differential?session_a={id1}&session_b={id2}` for side-by-side behavioral comparison.
+- **Cold Replay Telemetry Reconstruction**:
+  - 1-click rehydration from SQLite into the Analyst Cockpit (`/sandbox?session={id}`) without data loss, reconstructing process DAGs, timeline telemetry, network sinks, scrubber heatmaps, VNC watermark overlays, and threat provenance scores.
+- **Verification**:
+  - Full backend test suite pass (`297/297` tests passing in 22.02s), including 6 new tests in `backend/tests/test_slice2_vault_and_bundles.py`.
+  - Clean frontend production build (`tsc -b && vite build` clean in 3.51s, `VaultView` chunk 36.10 kB, main bundle 288.51 kB, well under 600 kB limit).
+  - Playwright visual audit (`scripts/verify_slice2_vault_ui.cjs`) verified at 1440×900 with 0 console errors, 0 page errors, 0 horizontal overflow, column sorting, search filtering, sticky action bar, prune modal, and cold replay rehydration into Cockpit. Visual artifacts saved to `slice2_vault_ui.png` and `slice2_vault_selected.png`.

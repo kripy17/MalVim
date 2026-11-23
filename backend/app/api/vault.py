@@ -140,7 +140,8 @@ async def get_vault_session(session_id: str) -> dict[str, Any]:
 
 @router.delete("/{session_id}")
 async def delete_vault_session(session_id: str) -> dict[str, Any]:
-    """Remove a detonation session record from the Threat Vault."""
+    """Remove a detonation session record from the Threat Vault and clean up on-disk telemetry."""
+    import shutil
     vault = ThreatVault.get_instance()
     success = vault.delete_entry(session_id)
     if not success:
@@ -148,7 +149,112 @@ async def delete_vault_session(session_id: str) -> dict[str, Any]:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Detonation record {session_id} not found",
         )
+    # Also clean up on-disk session directory if present
+    session_dir = settings.SESSIONS_DIR / session_id
+    if session_dir.exists() and session_dir.is_dir():
+        try:
+            shutil.rmtree(session_dir)
+        except Exception as exc:
+            logger.warning("Could not delete session directory %s: %s", session_dir, exc)
+
     return {"status": "deleted", "session_id": session_id}
+
+
+class BatchDeleteRequest(BaseModel):
+    session_ids: list[str] = Field(..., min_length=1, max_length=500, description="List of session IDs to delete")
+
+
+@router.post("/batch/delete")
+async def batch_delete_vault_sessions(req: BatchDeleteRequest) -> dict[str, Any]:
+    """Delete multiple detonation records and their on-disk telemetry concurrently."""
+    import shutil
+    vault = ThreatVault.get_instance()
+    deleted: list[str] = []
+    failed: list[str] = []
+
+    for sid in req.session_ids:
+        if vault.delete_entry(sid):
+            deleted.append(sid)
+            s_dir = settings.SESSIONS_DIR / sid
+            if s_dir.exists() and s_dir.is_dir():
+                try:
+                    shutil.rmtree(s_dir)
+                except Exception as exc:
+                    logger.warning("Failed deleting session dir %s: %s", s_dir, exc)
+        else:
+            failed.append(sid)
+
+    return {
+        "status": "completed",
+        "deleted_count": len(deleted),
+        "deleted_sessions": deleted,
+        "failed_sessions": failed,
+    }
+
+
+class PruneVaultRequest(BaseModel):
+    clean_only: bool = Field(default=False, description="Prune only CLEAN / 0-threat sessions")
+    orphans_only: bool = Field(default=False, description="Prune orphaned on-disk session directories")
+    older_than_days: int | None = Field(default=None, ge=1, description="Prune sessions older than N days")
+
+
+@router.post("/prune")
+async def prune_vault_endpoint(req: PruneVaultRequest = PruneVaultRequest()) -> dict[str, Any]:
+    """Execute real Threat Vault maintenance: prune clean sessions, old sessions, or orphaned files."""
+    import shutil
+    import time
+    vault = ThreatVault.get_instance()
+    pruned_sessions: list[str] = []
+    pruned_orphans: list[str] = []
+
+    if req.orphans_only or not req.clean_only:
+        # Check orphaned session dirs on disk that aren't in vault.db
+        with vault._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT session_id FROM sessions")
+            known_ids = {row["session_id"] for row in cursor.fetchall()}
+
+        if settings.SESSIONS_DIR.exists():
+            for p in settings.SESSIONS_DIR.iterdir():
+                if p.is_dir() and p.name not in known_ids and p.name.startswith("sess_"):
+                    try:
+                        shutil.rmtree(p)
+                        pruned_orphans.append(p.name)
+                    except Exception as e:
+                        logger.warning("Failed removing orphaned session dir %s: %s", p, e)
+
+    # Prune clean or old sessions from vault if requested
+    if req.clean_only or req.older_than_days:
+        with vault._connect() as conn:
+            cursor = conn.cursor()
+            query = "SELECT session_id, created_at, verdict_severity FROM sessions WHERE 1=1"
+            params: list[Any] = []
+            if req.clean_only:
+                query += " AND UPPER(verdict_severity) = 'CLEAN'"
+            if req.older_than_days:
+                cutoff_ts = time.time() - (req.older_than_days * 86400)
+                query += " AND created_at < ?"
+                params.append(cutoff_ts)
+            cursor.execute(query, params)
+            to_delete = [row["session_id"] for row in cursor.fetchall()]
+
+        for sid in to_delete:
+            if vault.delete_entry(sid):
+                pruned_sessions.append(sid)
+                s_dir = settings.SESSIONS_DIR / sid
+                if s_dir.exists() and s_dir.is_dir():
+                    try:
+                        shutil.rmtree(s_dir)
+                    except Exception:
+                        pass
+
+    return {
+        "status": "pruned",
+        "pruned_sessions_count": len(pruned_sessions),
+        "pruned_sessions": pruned_sessions,
+        "pruned_orphans_count": len(pruned_orphans),
+        "pruned_orphans": pruned_orphans,
+    }
 
 
 @router.post("/{session_id}/webhook")
@@ -210,7 +316,7 @@ async def import_openware_bundle(
         )
         return result
     except ValueError as val_err:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(val_err))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
     except Exception as exc:
         logger.exception("Failed to import .openware case bundle: %s", exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bundle import error: {exc}")

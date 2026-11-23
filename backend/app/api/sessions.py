@@ -1442,9 +1442,13 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
     """Download session artifact defanged with .malware extension and execute bits stripped."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
-    if not session_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    report_data: dict[str, Any] = {}
+    try:
+        session_dir, report_data = _resolve_session_context(session_id, manager)
+    except HTTPException:
+        session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+        if not session_dir.exists():
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     clean_rel = artifact_path.strip().lstrip("/")
     if ".." in clean_rel or clean_rel.startswith("/") or clean_rel.startswith("\\"):
@@ -1468,7 +1472,17 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
             elif session and session.config.sample_path and session.config.sample_path.exists():
                 target_file = session.config.sample_path
             else:
-                raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
+                s_name = report_data.get("sample", {}).get("name") if report_data else None
+                if not s_name:
+                    vault_entry = ThreatVault.get_instance().get_entry(session_id)
+                    if vault_entry and vault_entry.sample_name:
+                        s_name = vault_entry.sample_name
+                if s_name and (settings.PROJECT_ROOT / "samples" / s_name).exists():
+                    target_file = settings.PROJECT_ROOT / "samples" / s_name
+                elif s_name and (Path("samples") / s_name).exists():
+                    target_file = Path("samples") / s_name
+                else:
+                    raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
         else:
             raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
 

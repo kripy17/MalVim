@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Database, Search } from 'lucide-react';
+import { Database, Search, Trash2, Download, Package, GitCompare, RefreshCw, X, AlertTriangle, Check, Layers } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
 
@@ -51,86 +51,117 @@ export const VaultView: React.FC = () => {
   const [sortBy, setSortBy] = useState<'env' | 'verdict' | 'name' | 'duration' | null>(null);
   const [sortAsc, setSortAsc] = useState(false);
 
-  // Fetch real sessions directly from vault.db
-  useEffect(() => {
-    let isMounted = true;
-    fetch('/api/v1/vault?limit=50')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!isMounted || !data || !Array.isArray(data.entries)) return;
-        const loaded: VaultSessionEntry[] = data.entries.map((item: any) => {
-          const rawEnv = (item.os_profile || '').toLowerCase();
-          const formattedEnv = rawEnv.includes('ubuntu')
-            ? 'Ubuntu 24.04 LTS'
-            : rawEnv.includes('windows_7')
-            ? 'Windows 7 Pro 32-bit'
-            : rawEnv.includes('windows_11')
-            ? 'Windows 11 Pro 64-bit'
-            : rawEnv.includes('windows')
-            ? 'Windows 10 Pro 64-bit'
-            : 'Alpine Linux 3.19';
+  // Selection & Batch Action State
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
+  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
+  const [sessionToDelete, setSessionToDelete] = useState<string | null>(null);
+  const [isDeletingBatch, setIsDeletingBatch] = useState<boolean>(false);
+  const [isExportingBatch, setIsExportingBatch] = useState<boolean>(false);
+  const [showPruneModal, setShowPruneModal] = useState<boolean>(false);
+  const [isPruning, setIsPruning] = useState<boolean>(false);
+  const [pruneOptions, setPruneOptions] = useState<{
+    cleanOnly: boolean;
+    orphansOnly: boolean;
+    olderThanDays: number | null;
+  }>({
+    cleanOnly: false,
+    orphansOnly: true,
+    olderThanDays: null,
+  });
 
-          const sName = item.sample_name || 'sample.bin';
-          let sType = 'Binary Executable';
-          let icon = '📄';
-          if (sName.endsWith('.sh')) {
-            sType = 'POSIX Shell Script';
-            icon = '🐚';
-          } else if (sName.endsWith('.exe')) {
-            sType = 'PE32+ Executable x86-64';
-            icon = '⚙️';
-          } else if (sName.startsWith('http://') || sName.startsWith('https://')) {
-            sType = 'URL Detonation';
-            icon = '🌐';
-          } else if (sName.endsWith('.com')) {
-            sType = 'MS-DOS COM Executable';
-            icon = '🧪';
-          }
+  // Reusable session fetching from vault.db
+  const fetchSessions = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/vault?limit=100');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.entries)) return;
+      const loaded: VaultSessionEntry[] = data.entries.map((item: any) => {
+        const rawEnv = (item.os_profile || '').toLowerCase();
+        const formattedEnv = rawEnv.includes('ubuntu')
+          ? 'Ubuntu 24.04 LTS'
+          : rawEnv.includes('windows_7')
+          ? 'Windows 7 Pro 32-bit'
+          : rawEnv.includes('windows_11')
+          ? 'Windows 11 Pro 64-bit'
+          : rawEnv.includes('windows')
+          ? 'Windows 10 Pro 64-bit'
+          : 'Alpine Linux 3.19';
 
-          const rawTs = typeof item.created_at === 'number'
-            ? (item.created_at < 1e12 ? item.created_at * 1000 : item.created_at)
-            : Date.now();
-          const parsedDate = item.created_at_iso ? new Date(item.created_at_iso) : new Date(rawTs);
-          const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+        const sName = item.sample_name || 'sample.bin';
+        let sType = 'Binary Executable';
+        let icon = '📄';
+        if (sName.endsWith('.sh')) {
+          sType = 'POSIX Shell Script';
+          icon = '🐚';
+        } else if (sName.endsWith('.exe')) {
+          sType = 'PE32+ Executable x86-64';
+          icon = '⚙️';
+        } else if (sName.startsWith('http://') || sName.startsWith('https://')) {
+          sType = 'URL Detonation';
+          icon = '🌐';
+        } else if (sName.endsWith('.com')) {
+          sType = 'MS-DOS COM Executable';
+          icon = '🧪';
+        }
 
-          return {
-            session_id: item.session_id,
-            created_at: safeDate.getTime(),
-            created_at_iso: item.created_at_iso || safeDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-            sample_name: sName,
-            sample_sha256: item.sample_sha256 || '0'.repeat(64),
-            sample_md5: item.sample_md5 || '0'.repeat(32),
-            sample_size: item.sample_size || 1024,
-            os_profile: formattedEnv,
-            verdict_score: item.verdict_score ?? 100,
-            verdict_severity: item.verdict_severity || 'MALICIOUS',
-            verdict_confidence: item.verdict_confidence || 1.0,
-            detected_rat: item.detected_rat,
-            detected_signatures: item.detected_signatures || [],
-            mitre_techniques: item.mitre_techniques || [],
-            ioc_summary: item.ioc_summary || {},
-            events_count: item.events_count || 0,
-            network_sinks_count: item.network_sinks_count || 0,
-            keyframes_count: item.keyframes_count || 0,
-            tags: item.detected_signatures?.length
-              ? item.detected_signatures
-              : item.mitre_techniques?.length
-              ? item.mitre_techniques.map((m: any) => (typeof m === 'string' ? m : m.id))
-              : ['telemetry-captured'],
-            duration: '01:42',
-            sample_type: sType,
-            status_icon: icon,
-          };
-        });
-        setEntries(loaded);
-      })
-      .catch((err) => {
-        console.warn('Failed to fetch sessions from vault:', err);
+        const rawTs = typeof item.created_at === 'number'
+          ? (item.created_at < 1e12 ? item.created_at * 1000 : item.created_at)
+          : Date.now();
+        const parsedDate = item.created_at_iso ? new Date(item.created_at_iso) : new Date(rawTs);
+        const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+
+        return {
+          session_id: item.session_id,
+          created_at: safeDate.getTime(),
+          created_at_iso: item.created_at_iso || safeDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+          sample_name: sName,
+          sample_sha256: item.sample_sha256 || '0'.repeat(64),
+          sample_md5: item.sample_md5 || '0'.repeat(32),
+          sample_size: item.sample_size || 1024,
+          os_profile: formattedEnv,
+          verdict_score: item.verdict_score ?? 100,
+          verdict_severity: item.verdict_severity || 'MALICIOUS',
+          verdict_confidence: item.verdict_confidence || 1.0,
+          detected_rat: item.detected_rat,
+          detected_signatures: item.detected_signatures || [],
+          mitre_techniques: item.mitre_techniques || [],
+          ioc_summary: item.ioc_summary || {},
+          events_count: item.events_count || 0,
+          network_sinks_count: item.network_sinks_count || 0,
+          keyframes_count: item.keyframes_count || 0,
+          tags: item.detected_signatures?.length
+            ? item.detected_signatures
+            : item.mitre_techniques?.length
+            ? item.mitre_techniques.map((m: any) => (typeof m === 'string' ? m : m.id))
+            : ['telemetry-captured'],
+          duration: '01:42',
+          sample_type: sType,
+          status_icon: icon,
+        };
       });
+      setEntries(loaded);
+    } catch (err) {
+      console.warn('Failed to fetch sessions from vault:', err);
+    }
+  }, []);
 
-    return () => {
-      isMounted = false;
+  useEffect(() => {
+    fetchSessions();
+  }, [fetchSessions]);
+
+  // Modal Escape Key Listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowDeleteConfirmModal(false);
+        setSessionToDelete(null);
+        setShowPruneModal(false);
+        setShowFilterFlyout(false);
+      }
     };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   const handleRehydrate = async (entry: VaultSessionEntry) => {
@@ -202,12 +233,169 @@ export const VaultView: React.FC = () => {
       const data = await res.json();
       if (res.ok && data.success) {
         showToast(`✓ Case bundle verified (${data.files_extracted?.length || 0} files): ${data.session_id}`);
-        setTimeout(() => window.location.reload(), 1200);
+        await fetchSessions();
+        if (data.session_id) {
+          setSelectedSessionIds(new Set([data.session_id]));
+        }
       } else {
         showToast(`✗ Import failed: ${data.detail || 'Integrity verification failed'}`);
       }
     } catch (err: any) {
       showToast(`✗ Upload error: ${err.message}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  // Selection handlers
+  const handleToggleSelect = (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sessionId)) {
+        next.delete(sessionId);
+      } else {
+        next.add(sessionId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedSessionIds.size === filteredEntries.length && filteredEntries.length > 0) {
+      setSelectedSessionIds(new Set());
+    } else {
+      setSelectedSessionIds(new Set(filteredEntries.map((e) => e.session_id)));
+    }
+  };
+
+  const handleLaunchDifferential = () => {
+    if (selectedSessionIds.size !== 2) return;
+    const [idA, idB] = Array.from(selectedSessionIds);
+    navigate(`/differential?session_a=${encodeURIComponent(idA)}&session_b=${encodeURIComponent(idB)}`);
+  };
+
+  const handleExportSingleBundle = (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    showToast(`Exporting case bundle for ${sessionId}...`);
+    const link = document.createElement('a');
+    link.href = `/api/v1/sessions/${sessionId}/export/bundle`;
+    link.download = `${sessionId}.openware`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportSelectedBundles = async () => {
+    if (selectedSessionIds.size === 0) return;
+    setIsExportingBatch(true);
+    showToast(`Exporting ${selectedSessionIds.size} case bundle(s)...`);
+    const ids = Array.from(selectedSessionIds);
+    for (let i = 0; i < ids.length; i++) {
+      const sid = ids[i];
+      const link = document.createElement('a');
+      link.href = `/api/v1/sessions/${sid}/export/bundle`;
+      link.download = `${sid}.openware`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (i < ids.length - 1) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    setIsExportingBatch(false);
+    showToast(`✓ Exported ${ids.length} bundle(s) successfully`);
+  };
+
+  const handleDownloadSample = async (e: React.MouseEvent, sessionId: string, sampleName: string) => {
+    e.stopPropagation();
+    showToast(`Carving defanged sample for ${sessionId}...`);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/sample`);
+      if (!resp.ok) {
+        showToast(`✗ Sample not found on disk (HTTP ${resp.status})`);
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const cleanName = sampleName.endsWith('.malware') ? sampleName : `${sampleName}.malware`;
+      a.download = cleanName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`✓ Downloaded defanged sample: ${cleanName}`);
+    } catch (err: any) {
+      showToast(`✗ Download failed: ${err.message}`);
+    }
+  };
+
+  const handleDeleteSingleSession = (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    setSessionToDelete(sessionId);
+    setShowDeleteConfirmModal(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    setIsDeletingBatch(true);
+    const idsToDelete = sessionToDelete ? [sessionToDelete] : Array.from(selectedSessionIds);
+    try {
+      const batchRes = await fetch('/api/v1/vault/batch/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_ids: idsToDelete }),
+      });
+      if (batchRes.ok) {
+        const data = await batchRes.json();
+        showToast(`✓ Successfully deleted ${data.deleted_count} session(s) from vault`);
+      } else {
+        const results = await Promise.allSettled(
+          idsToDelete.map((id) => fetch(`/api/v1/vault/${id}`, { method: 'DELETE' }))
+        );
+        const successCount = results.filter((r) => r.status === 'fulfilled' && (r.value as Response).ok).length;
+        showToast(`✓ Successfully deleted ${successCount} session(s) from vault`);
+      }
+      setSelectedSessionIds((prev) => {
+        const next = new Set(prev);
+        idsToDelete.forEach((id) => next.delete(id));
+        return next;
+      });
+      setSessionToDelete(null);
+      setShowDeleteConfirmModal(false);
+      await fetchSessions();
+    } catch (err: any) {
+      showToast(`✗ Failed deleting session(s): ${err.message}`);
+    } finally {
+      setIsDeletingBatch(false);
+    }
+  };
+
+  const handleExecutePrune = async () => {
+    setIsPruning(true);
+    try {
+      const res = await fetch('/api/v1/vault/prune', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clean_only: pruneOptions.cleanOnly,
+          orphans_only: pruneOptions.orphansOnly,
+          older_than_days: pruneOptions.olderThanDays,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        showToast(`✓ Prune complete: removed ${data.pruned_sessions_count} session(s), ${data.pruned_orphans_count} orphan dir(s)`);
+        setShowPruneModal(false);
+        await fetchSessions();
+      } else {
+        showToast('✗ Prune operation failed on backend');
+      }
+    } catch (err: any) {
+      showToast(`✗ Prune failed: ${err.message}`);
+    } finally {
+      setIsPruning(false);
     }
   };
 
@@ -451,7 +639,8 @@ export const VaultView: React.FC = () => {
           <button
             className="hbtn"
             style={{ color: '#e67e22' }}
-            onClick={() => showToast('Pruned temporary cache. Primary sessions preserved.')}
+            onClick={() => setShowPruneModal(true)}
+            title="Clean benign sessions or orphaned data"
           >
             🧹 Prune Vault
           </button>
@@ -623,8 +812,76 @@ export const VaultView: React.FC = () => {
         </div>
       </div>
 
+      {/* Sticky Selection Action Bar */}
+      {selectedSessionIds.size > 0 && (
+        <div className="sub-batch-action-bar sticky top-0 z-20 flex items-center justify-between p-2.5 mb-3 bg-[#081524] border border-[#00b4d8]/40 rounded-lg shadow-lg text-xs font-mono">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#00b4d8]/20 border border-[#00b4d8]/40 text-[#00b4d8] font-bold">
+              <span>✓</span>
+              <span>Selected: {selectedSessionIds.size} session{selectedSessionIds.size === 1 ? '' : 's'}</span>
+            </div>
+            <button
+              onClick={() => setSelectedSessionIds(new Set())}
+              className="text-slate-400 hover:text-white transition-colors cursor-pointer text-[11px] underline"
+            >
+              Clear Selection
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {selectedSessionIds.size === 2 ? (
+              <button
+                onClick={handleLaunchDifferential}
+                className="px-3 py-1.5 rounded bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-300 font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
+                title="Compare the 2 selected sessions side-by-side in Differential Matrix"
+              >
+                <span>⚖️ Compare in Differential</span>
+              </button>
+            ) : (
+              <span
+                className="px-2.5 py-1.5 rounded bg-slate-900/60 border border-slate-800 text-slate-500 font-mono text-[11px] flex items-center gap-1.5"
+                title="Select exactly 2 sessions to compare in Differential Matrix"
+              >
+                <span>⚖️ Compare in Differential ({selectedSessionIds.size}/2)</span>
+              </span>
+            )}
+
+            <button
+              onClick={handleExportSelectedBundles}
+              disabled={isExportingBatch}
+              className="px-3 py-1.5 rounded bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-300 font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
+              title="Download .openware case bundle archive for each selected session"
+            >
+              <span>📦 Export Bundles ({selectedSessionIds.size})</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setSessionToDelete(null);
+                setShowDeleteConfirmModal(true);
+              }}
+              disabled={isDeletingBatch}
+              className="px-3 py-1.5 rounded bg-rose-950/60 hover:bg-rose-900 border border-rose-500/60 text-rose-300 font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
+              title="Permanently delete selected sessions from vault and disk"
+            >
+              <span>🗑️ Delete Selected ({selectedSessionIds.size})</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Clickable Sticky Sort Header Strip */}
       <div className="sub-table-header-strip">
+        <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            id="master-vault-checkbox"
+            checked={filteredEntries.length > 0 && selectedSessionIds.size === filteredEntries.length}
+            onChange={handleToggleSelectAll}
+            className="cursor-pointer rounded border-[#143554] bg-[#06121f] text-[#00b4d8] focus:ring-0"
+            title="Select / Unselect All Filtered Sessions"
+          />
+        </div>
         <div className="sub-th-sortable" style={{ color: '#799ab8' }}>
           PREVIEW
         </div>
@@ -640,6 +897,9 @@ export const VaultView: React.FC = () => {
         </div>
         <div className="sub-th-sortable" onClick={() => handleSort('duration')}>
           DURATION / HASHES <span className="th-sort-arrow">{sortBy === 'duration' ? (sortAsc ? '▴' : '▾') : '▾'}</span>
+        </div>
+        <div className="sub-th-sortable text-right" style={{ justifyContent: 'flex-end', color: '#799ab8' }}>
+          ACTIONS
         </div>
       </div>
 
@@ -707,10 +967,21 @@ export const VaultView: React.FC = () => {
           return (
             <div
               key={entry.session_id}
-              className="sub-feed-row"
+              className={`sub-feed-row ${selectedSessionIds.has(entry.session_id) ? 'selected' : ''}`}
               onClick={() => handleRehydrate(entry)}
             >
-              {/* Column 1: Thumbnail Cell with Hover Tooltip */}
+              {/* Column 1: Checkbox */}
+              <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={selectedSessionIds.has(entry.session_id)}
+                  onChange={(e) => handleToggleSelect(e as any, entry.session_id)}
+                  className="row-vault-checkbox cursor-pointer rounded border-[#143554] bg-[#06121f] text-[#00b4d8] focus:ring-0"
+                  title={`Select ${entry.session_id}`}
+                />
+              </div>
+
+              {/* Column 2: Thumbnail Cell with Hover Tooltip */}
               <div className="sub-thumb-cell" onClick={(e) => e.stopPropagation()}>
                 <div className={`sub-thumb-preview ${thumb.type}`}>
                   <span
@@ -880,6 +1151,31 @@ export const VaultView: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {/* Column 8: Actions */}
+              <div className="sub-actions-cell flex items-center gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
+                <button
+                  onClick={(e) => handleExportSingleBundle(e, entry.session_id)}
+                  className="px-1.5 py-0.5 text-[10px] bg-cyan-950/40 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 rounded font-mono cursor-pointer transition-colors"
+                  title="Export signed .openware case bundle archive"
+                >
+                  📦 .openware
+                </button>
+                <button
+                  onClick={(e) => handleDownloadSample(e, entry.session_id, entry.sample_name)}
+                  className="px-1.5 py-0.5 text-[10px] bg-emerald-950/40 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 rounded font-mono cursor-pointer transition-colors"
+                  title="Download defanged sample (.malware with 0644 permissions)"
+                >
+                  🧪 .malware
+                </button>
+                <button
+                  onClick={(e) => handleDeleteSingleSession(e, entry.session_id)}
+                  className="px-1.5 py-0.5 text-[10px] bg-rose-950/40 hover:bg-rose-900 border border-rose-500/40 text-rose-300 rounded font-mono cursor-pointer transition-colors"
+                  title="Delete session from vault"
+                >
+                  🗑️
+                </button>
+              </div>
             </div>
           );
         })
@@ -894,6 +1190,155 @@ export const VaultView: React.FC = () => {
           <button className="sub-pag-btn">›</button>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirmModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onClick={() => setShowDeleteConfirmModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0b1726] border border-[#1a3654] rounded-xl w-full max-w-md shadow-2xl overflow-hidden font-mono text-xs select-none"
+          >
+            <div className="h-11 bg-[#071320] border-b border-[#143554] px-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-rose-400 font-bold text-sm">🗑️</span>
+                <span className="font-bold text-white text-sm">Confirm Session Deletion</span>
+              </div>
+              <button
+                onClick={() => setShowDeleteConfirmModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-slate-300 leading-relaxed font-sans text-xs">
+                Permanently delete <strong className="text-rose-400">{sessionToDelete ? 1 : selectedSessionIds.size} session(s)</strong> and all associated on-disk telemetry, Parquet columnar data, and PCAPs from <code className="text-cyan-300 bg-slate-900 px-1 py-0.5 rounded">vault.db</code>?
+              </p>
+              <div className="bg-rose-950/30 border border-rose-800/40 rounded p-3 text-[11px] text-rose-200">
+                ⚠️ <strong>Irreversible Operation:</strong> This action cannot be undone. Any unsaved forensic notes or keyframe captures will be permanently removed.
+              </div>
+              <div className="max-h-32 overflow-y-auto bg-slate-950/80 border border-slate-800 rounded p-2 space-y-1">
+                {sessionToDelete ? (
+                  <div className="text-slate-300 font-mono text-[11px]">• {sessionToDelete}</div>
+                ) : (
+                  Array.from(selectedSessionIds).map((sid) => (
+                    <div key={sid} className="text-slate-300 font-mono text-[11px]">• {sid}</div>
+                  ))
+                )}
+              </div>
+            </div>
+            <div className="h-12 bg-[#071320] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
+              <button
+                onClick={() => {
+                  setShowDeleteConfirmModal(false);
+                  setSessionToDelete(null);
+                }}
+                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                disabled={isDeletingBatch}
+                className="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white font-bold cursor-pointer"
+              >
+                {isDeletingBatch ? 'Deleting...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Prune Vault Modal */}
+      {showPruneModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onClick={() => setShowPruneModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0b1726] border border-[#1a3654] rounded-xl w-full max-w-lg shadow-2xl overflow-hidden font-mono text-xs select-none"
+          >
+            <div className="h-11 bg-[#071320] border-b border-[#143554] px-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-amber-400 font-bold text-sm">🧹</span>
+                <span className="font-bold text-white text-sm">Threat Vault Maintenance &amp; Pruning</span>
+              </div>
+              <button
+                onClick={() => setShowPruneModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-slate-300 font-sans text-xs leading-relaxed">
+                Select maintenance operations to perform on <code className="text-cyan-300 bg-slate-900 px-1 py-0.5 rounded">vault.db</code> and on-disk sessions directory:
+              </p>
+              <div className="space-y-3 font-sans text-xs">
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={pruneOptions.cleanOnly}
+                    onChange={(e) => setPruneOptions({ ...pruneOptions, cleanOnly: e.target.checked })}
+                    className="mt-0.5 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-white">Prune Benign / Clean Sessions</div>
+                    <div className="text-slate-400 text-[11px]">Remove sessions with 0 detected threats and CLEAN verdict to reduce vault size.</div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={pruneOptions.orphansOnly}
+                    onChange={(e) => setPruneOptions({ ...pruneOptions, orphansOnly: e.target.checked })}
+                    className="mt-0.5 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-white">Prune Orphaned Session Directories</div>
+                    <div className="text-slate-400 text-[11px]">Scan <code className="text-cyan-400">/tmp/malvim/sessions</code> and remove unindexed temporary residue.</div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={pruneOptions.olderThanDays !== null}
+                    onChange={(e) => setPruneOptions({ ...pruneOptions, olderThanDays: e.target.checked ? 30 : null })}
+                    className="mt-0.5 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-white">Prune Historical Sessions Older Than 30 Days</div>
+                    <div className="text-slate-400 text-[11px]">Archive-clean old detonations from vault while preserving recent data.</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+            <div className="h-12 bg-[#071320] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setShowPruneModal(false)}
+                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleExecutePrune}
+                disabled={isPruning}
+                className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 active:bg-amber-700 text-white font-bold cursor-pointer"
+              >
+                {isPruning ? 'Pruning...' : 'Run Maintenance'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

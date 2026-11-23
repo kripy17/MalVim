@@ -2727,9 +2727,9 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 74px 170px 48px 130px 1fr 220px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       font-size: 10.5px;
       font-weight: 700;
       color: #799ab8;
@@ -2752,12 +2752,16 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 74px 170px 48px 130px 1fr 220px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       cursor: pointer;
       transition: all 0.15s ease;
       position: relative;
+    }
+    .sub-feed-row.selected {
+      background: rgba(0, 180, 216, 0.08);
+      border-color: rgba(0, 180, 216, 0.45);
     }
 
     .sub-thumb-cell {
@@ -3181,9 +3185,9 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 74px 170px 48px 130px 1fr 220px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       font-size: 10.5px;
       font-weight: 700;
       color: #799ab8;
@@ -3206,12 +3210,16 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 74px 170px 48px 130px 1fr 220px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       cursor: pointer;
       transition: all 0.15s ease;
       position: relative;
+    }
+    .sub-feed-row.selected {
+      background: rgba(0, 180, 216, 0.08);
+      border-color: rgba(0, 180, 216, 0.45);
     }
 
     .sub-thumb-cell {
