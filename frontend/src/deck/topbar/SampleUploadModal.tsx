@@ -184,6 +184,49 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const [elfTriage, setElfTriage] = useState<ElfTriageResult | null>(null);
   const [isTriagingElf, setIsTriagingElf] = useState<boolean>(false);
 
+  // Host Resource Governor & Waitlist Queue State
+  const [hostResources, setHostResources] = useState<any>(null);
+  const [isQueued, setIsQueued] = useState<boolean>(false);
+  const [queueInfo, setQueueInfo] = useState<{
+    sessionId: string;
+    position: number;
+    reason: string;
+    availableMb?: number;
+    requiredMb?: number;
+  } | null>(null);
+
+  // Poll waitlist queue position if session is queued
+  useEffect(() => {
+    if (!isQueued || !queueInfo?.sessionId) return;
+    let active = true;
+    const interval = setInterval(async () => {
+      try {
+        const resp = await fetch(`/api/v1/sessions/${queueInfo.sessionId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const sess = data.session || data;
+          if (sess.state && sess.state !== 'queued') {
+            if (active) {
+              onDetonateSuccess(data);
+              onClose();
+            }
+          } else if (sess.queue_position !== undefined) {
+            if (active) {
+              setQueueInfo((prev) => (prev ? { ...prev, position: sess.queue_position } : null));
+            }
+          }
+        }
+      } catch {
+        // ignore polling err
+      }
+    }, 1500);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [isQueued, queueInfo?.sessionId, onDetonateSuccess, onClose]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const triageFile = async (file: File) => {
@@ -231,6 +274,13 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       .finally(() => {
         if (isMounted) setIsLoadingProfiles(false);
       });
+
+    fetch('/api/v1/system/resources')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setHostResources(data);
+      })
+      .catch(() => {});
 
     return () => {
       isMounted = false;
@@ -453,6 +503,18 @@ echo "[+] Exfiltration payload executed."
       }
 
       const data = await resp.json();
+      if (data.status === 'queued') {
+        setIsQueued(true);
+        setQueueInfo({
+          sessionId: data.session_id,
+          position: data.queue_position || 1,
+          reason: data.reason || 'insufficient_host_memory',
+          availableMb: data.available_mb,
+          requiredMb: data.required_mb,
+        });
+        return;
+      }
+
       onDetonateSuccess(data);
       onClose();
     } catch (err: any) {
@@ -506,8 +568,123 @@ echo "[+] Exfiltration payload executed."
           </button>
         </div>
 
+        {/* Host Resource & Concurrency Indicator */}
+        {hostResources && (
+          <div className="flex items-center justify-between px-6 py-2.5 bg-slate-950 border-b border-slate-800/80 text-[11px] font-mono">
+            <div className="flex items-center gap-2">
+              <span className="text-cyan-400">💻</span>
+              <span className="text-slate-300">
+                Host RAM:{' '}
+                <strong
+                  className={
+                    hostResources.ram_percent_available < 15
+                      ? 'text-rose-400 font-bold'
+                      : hostResources.ram_percent_available < 25
+                      ? 'text-amber-400 font-bold'
+                      : 'text-emerald-400 font-bold'
+                  }
+                >
+                  {hostResources.ram_percent_available}% Available ({Math.round(hostResources.ram_available_mb)} MB Free)
+                </strong>
+              </span>
+              <span className="text-slate-600">|</span>
+              <span className="text-slate-300">
+                Active VMs:{' '}
+                <strong className="text-cyan-400 font-bold">
+                  {hostResources.active_sessions}/{hostResources.max_concurrent_sessions}
+                </strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {hostResources.queued_sessions > 0 ? (
+                <span className="text-amber-400 font-bold animate-pulse px-2 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-[10px]">
+                  ⏳ Waitlist: {hostResources.queued_sessions} queued
+                </span>
+              ) : (
+                <span className="text-emerald-400 font-semibold px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-500/30 text-[10px]">
+                  ● Optimal Capacity
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Modal Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
+          {isQueued && queueInfo ? (
+            <div className="p-6 rounded-2xl bg-[#08121f] border border-cyan-500/30 text-slate-200 font-mono space-y-5 animate-in fade-in duration-200">
+              <div className="flex items-start gap-4">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
+                  <Layers className="h-6 w-6 animate-pulse" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-100">
+                      Detonation Queued (Position #{queueInfo.position})
+                    </h3>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold animate-pulse">
+                      WAITLIST ACTIVE
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 font-sans leading-relaxed">
+                    To prevent host kernel freezes and out-of-memory crashes, your detonation has been placed into the ordered concurrency queue.
+                    MalVim hypervisor supervisor will automatically boot this micro-VM as soon as resources are available.
+                  </p>
+                </div>
+              </div>
+
+              {/* Status details grid */}
+              <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
+                <div>
+                  <span className="text-slate-500 text-[10px] uppercase block">Queue Position</span>
+                  <span className="text-cyan-400 font-bold text-sm">#{queueInfo.position} in line</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-[10px] uppercase block">Queue Reason</span>
+                  <span className="text-slate-200 font-medium">
+                    {queueInfo.reason === 'insufficient_host_memory'
+                      ? 'RAM Buffer Safety Cap'
+                      : 'Max Active Micro-VMs Cap'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-[10px] uppercase block">Session ID</span>
+                  <span className="text-slate-300 font-mono text-[11px] truncate block">{queueInfo.sessionId}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-[10px] uppercase block">Supervisor Status</span>
+                  <span className="text-emerald-400 font-semibold flex items-center gap-1.5 text-[11px]">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
+                    Auto-Launch Ready
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    fetch(`/api/v1/sessions/${queueInfo.sessionId}/terminate`, { method: 'POST' }).catch(() => {});
+                    setIsQueued(false);
+                    setQueueInfo(null);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-rose-800/60 bg-rose-950/30 hover:bg-rose-900/50 text-rose-300 text-xs font-mono transition-colors"
+                >
+                  Cancel Submission
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs font-mono shadow-md transition-colors"
+                >
+                  Run in Background →
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Backend Offline Warning Banner */}
           {!isHealthy && (
             <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3 font-mono">
@@ -1045,55 +1222,59 @@ echo "[+] Exfiltration payload executed."
               <span>{errorMessage}</span>
             </div>
           )}
+            </>
+          )}
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-800/80 bg-slate-950/70">
-          <div className="text-[11px] font-mono text-slate-500">
-            {!isProfileInstalled ? (
-              <span className="text-amber-400 flex items-center gap-1.5">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Selected OS base image not found on host
-              </span>
-            ) : (
-              <span>Ready to launch on {currentProfile.name.split('(')[0].trim()}</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={isSubmitting || !isFormValid}
-              title={!isProfileInstalled ? 'Selected OS base image not found on host. Run setup script.' : undefined}
-              className={`flex items-center gap-2 px-4 py-1.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
-                isSubmitting || !isFormValid
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
-                  : 'bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 shadow-cyan-500/25 cursor-pointer'
-              }`}
-            >
-              {isSubmitting ? (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  <span>Staging &amp; Spawning...</span>
-                </>
+        {!isQueued && (
+          <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-800/80 bg-slate-950/70">
+            <div className="text-[11px] font-mono text-slate-500">
+              {!isProfileInstalled ? (
+                <span className="text-amber-400 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Selected OS base image not found on host
+                </span>
               ) : (
-                <>
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
-                </>
+                <span>Ready to launch on {currentProfile.name.split('(')[0].trim()}</span>
               )}
-            </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={isSubmitting || !isFormValid}
+                title={!isProfileInstalled ? 'Selected OS base image not found on host. Run setup script.' : undefined}
+                className={`flex items-center gap-2 px-4 py-1.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
+                  isSubmitting || !isFormValid
+                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
+                    : 'bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 shadow-cyan-500/25 cursor-pointer'
+                }`}
+              >
+                {isSubmitting ? (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <span>Staging &amp; Spawning...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>,
     document.body

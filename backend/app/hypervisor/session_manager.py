@@ -27,6 +27,8 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from ..analysis.correlator import ProcessNodeData, build_process_tree
 from ..analysis.ioc import DroppedArtifact, IocBundle, extract_iocs_from_session, scan_dropped_artifact
 from ..analysis.reporter import generate_forensic_report
@@ -55,6 +57,108 @@ OS_BASE_IMAGES: dict[OSProfile, Path] = {
     OSProfile.WINDOWS_10: settings.GUEST_IMAGE_DIR / "base_win10.qcow2",
     OSProfile.WINDOWS_11: settings.GUEST_IMAGE_DIR / "base_win11.qcow2",
 }
+
+
+OS_PROFILE_RAM_MB: dict[OSProfile, int] = {
+    OSProfile.LINUX_ALPINE: 512,
+    OSProfile.LINUX_UBUNTU: 2048,
+    OSProfile.WINDOWS_10: 4096,
+    OSProfile.WINDOWS_11: 4096,
+    OSProfile.LINUX_ARM64: 1024,
+    OSProfile.LINUX_ARM: 1024,
+    OSProfile.LINUX_MIPS: 1024,
+    OSProfile.LINUX_MIPSEL: 1024,
+    OSProfile.LINUX_X86: 1024,
+}
+
+
+def get_required_profile_ram_mb(profile: OSProfile, requested_ram_mb: int | None = None) -> int:
+    """Determine minimum RAM requirements for OS profile."""
+    if profile == OSProfile.LINUX_ALPINE:
+        return 512 if (requested_ram_mb is None or requested_ram_mb == 2048) else requested_ram_mb
+    if profile == OSProfile.LINUX_UBUNTU:
+        return 2048 if requested_ram_mb is None else requested_ram_mb
+    if profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+        return max(requested_ram_mb or 4096, 4096)
+    return requested_ram_mb if (requested_ram_mb and requested_ram_mb != 2048) else OS_PROFILE_RAM_MB.get(profile, 1024)
+
+
+class DetonationQueue:
+    """Ordered concurrency queue managing waitlisted sessions when host RAM or VM slots are constrained."""
+
+    def __init__(self) -> None:
+        self._queue: list[HypervisorSession] = []
+        self._lock: asyncio.Lock | None = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if self._lock is None or (hasattr(self._lock, "_loop") and getattr(self._lock, "_loop") != loop):
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    def __len__(self) -> int:
+        return len(self._queue)
+
+    async def enqueue(self, session: HypervisorSession, reason: str = "concurrency_limit") -> int:
+        async with self._get_lock():
+            if session not in self._queue:
+                self._queue.append(session)
+            session.status.state = SessionState.QUEUED
+            session.status.queue_reason = reason
+            pos = self._queue.index(session) + 1
+            session.status.queue_position = pos
+            return pos
+
+    async def remove(self, session_id: str) -> bool:
+        async with self._get_lock():
+            for s in self._queue:
+                if s.session_id == session_id:
+                    self._queue.remove(s)
+                    self._update_positions_locked()
+                    return True
+            return False
+
+    async def pop_next(self) -> HypervisorSession | None:
+        async with self._get_lock():
+            if not self._queue:
+                return None
+            session = self._queue.pop(0)
+            session.status.queue_position = 0
+            session.status.queue_reason = None
+            self._update_positions_locked()
+            return session
+
+    def peek(self) -> HypervisorSession | None:
+        return self._queue[0] if self._queue else None
+
+    def get_position(self, session_id: str) -> int:
+        for idx, s in enumerate(self._queue):
+            if s.session_id == session_id:
+                return idx + 1
+        return 0
+
+    def list_queued(self) -> list[dict[str, Any]]:
+        now = time.time()
+        res = []
+        for idx, s in enumerate(self._queue):
+            res.append({
+                "session_id": s.session_id,
+                "position": idx + 1,
+                "os_profile": getattr(s.config.os_profile, "value", str(s.config.os_profile)),
+                "requested_ram_mb": s.config.ram_mb,
+                "sample_name": s.sample_name or (s.config.sample_path.name if s.config.sample_path else None),
+                "created_at_epoch": s.status.created_at_epoch,
+                "wait_time_sec": round(now - s.status.created_at_epoch, 1),
+                "queue_reason": s.status.queue_reason or "capacity_limit",
+            })
+        return res
+
+    def _update_positions_locked(self) -> None:
+        for idx, s in enumerate(self._queue):
+            s.status.queue_position = idx + 1
 
 
 class HypervisorError(Exception):
@@ -192,6 +296,28 @@ class HypervisorSession:
         self._stop_event = asyncio.Event()
         self._is_human_sim_active: bool = False
         self._human_sim_task: asyncio.Task[None] | None = None
+        self.last_activity_epoch: float = time.time()
+
+    def bind_ports(self, vnc_display: int, ws_port: int) -> None:
+        """Bind dynamic network, display, and forwarding ports when activated from queue."""
+        self.vnc_display = vnc_display
+        self.vnc_port = 5900 + vnc_display
+        self.ws_port = ws_port
+        self.ssh_port = 2200 + vnc_display
+        self.rdp_port = 33890 + vnc_display
+        self.http_sink_port = 18000 + (vnc_display % 200)
+        self.https_mitm_port = 19000 + (vnc_display % 200)
+        self.smtp_sink_port = 20000 + (vnc_display % 200) * 10 + 1
+        self.irc_sink_port = 20000 + (vnc_display % 200) * 10 + 2
+        self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
+        self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
+        self.agent_tcp_port = 25000 + (vnc_display % 200)
+
+        self.status.vnc_display = vnc_display
+        self.status.vnc_port = self.vnc_port
+        self.status.ws_port = ws_port
+        self.status.ssh_port = self.ssh_port
+        self.status.rdp_port = self.rdp_port
 
     @property
     def is_kvm_available(self) -> bool:
@@ -430,9 +556,14 @@ class HypervisorSession:
 
     async def spawn(self) -> None:
         """Execute QEMU process asynchronously and start VirtIO reader + timer guardian."""
+        if self.status.state == SessionState.QUEUED and self.vnc_display <= 0:
+            logger.info("Session %s is queued awaiting resources. Skipping immediate QEMU spawn.", self.session_id)
+            return
+
         if self.status.state != SessionState.INITIALIZING:
             await self.initialize()
 
+        self.last_activity_epoch = time.time()
         self.status.state = SessionState.SPAWNING
         cmd = self.build_qemu_args()
         logger.info("Spawning QEMU instance for session %s", self.session_id)
@@ -1496,6 +1627,7 @@ class HypervisorSession:
 
     def record_network_sink(self, sink: NetworkSinkEntry) -> None:
         """Inspect network transaction with Suricata IDS engine and record to session sinks."""
+        self.last_activity_epoch = time.time()
         from ..network.ids_engine import get_ids_engine
 
         if not sink.ids_alerts:
@@ -1932,20 +2064,279 @@ class HypervisorSession:
 
 
 class SessionManager:
-    """Thread-safe orchestrator managing active hypervisor sessions and port bindings."""
+    """Thread-safe orchestrator managing active hypervisor sessions, concurrency queues, and resource governance."""
 
     def __init__(self, sessions_dir: Path | None = None) -> None:
         self._sessions: dict[str, HypervisorSession] = {}
         self._allocated_displays: set[int] = set()
         self._sessions_dir = sessions_dir or settings.SESSIONS_DIR
-        self._lock = asyncio.Lock()
+        self._lock: asyncio.Lock | None = None
+        self._queue = DetonationQueue()
+        self._queue_trigger: asyncio.Event | None = None
+        self._queue_worker_task: asyncio.Task[None] | None = None
+        self._zombie_reaper_task: asyncio.Task[None] | None = None
+        self._stopped = False
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if self._lock is None or (hasattr(self._lock, "_loop") and getattr(self._lock, "_loop") != loop):
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    def _get_queue_trigger(self) -> asyncio.Event:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if self._queue_trigger is None or (hasattr(self._queue_trigger, "_loop") and getattr(self._queue_trigger, "_loop") != loop):
+            self._queue_trigger = asyncio.Event()
+        return self._queue_trigger
 
     @property
     def sessions_dir(self) -> Path:
         """Base directory for all session data and overlays."""
         return self._sessions_dir
 
+    @property
+    def active_sessions_count(self) -> int:
+        """Count of active hypervisor sessions running or spawning in QEMU."""
+        return sum(1 for s in self._sessions.values() if s.status.state.is_active)
+
+    def get_queued_sessions(self) -> list[dict[str, Any]]:
+        """Return list of waitlisted sessions currently pending resource allocation."""
+        return self._queue.list_queued()
+
+    def get_queue_position(self, session_id: str) -> int:
+        """Return 1-based queue position for a session, or 0 if not queued."""
+        return self._queue.get_position(session_id)
+
+    def check_host_resources(
+        self, profile: OSProfile, requested_ram_mb: int | None = None
+    ) -> tuple[bool, dict[str, Any]]:
+        """Dynamically inspect host free RAM before booting any QEMU micro-VM."""
+        required_vm_ram = get_required_profile_ram_mb(profile, requested_ram_mb)
+        required_total_mb = required_vm_ram + settings.MIN_HOST_FREE_RAM_BUFFER_MB
+
+        vm = psutil.virtual_memory()
+        available_mb = round(vm.available / (1024 * 1024), 1)
+        total_mb = round(vm.total / (1024 * 1024), 1)
+        used_mb = round(vm.used / (1024 * 1024), 1)
+
+        has_enough_ram = available_mb >= required_total_mb
+        return has_enough_ram, {
+            "has_enough_ram": has_enough_ram,
+            "available_mb": available_mb,
+            "required_mb": required_total_mb,
+            "profile_ram_mb": required_vm_ram,
+            "min_buffer_mb": settings.MIN_HOST_FREE_RAM_BUFFER_MB,
+            "total_mb": total_mb,
+            "used_mb": used_mb,
+        }
+
+    def _ensure_workers_running(self) -> None:
+        """Lazily spawn queue worker and zombie reaper watchdog loops inside running event loop."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        if not self._stopped:
+            if self._queue_worker_task is None or self._queue_worker_task.done():
+                self._queue_worker_task = loop.create_task(self._queue_worker())
+            if self._zombie_reaper_task is None or self._zombie_reaper_task.done():
+                self._zombie_reaper_task = loop.create_task(self._zombie_reaper_loop())
+
+    async def _queue_worker(self) -> None:
+        """Background worker that continuously promotes queued detonations when capacity is freed."""
+        while not self._stopped:
+            session_to_launch: HypervisorSession | None = None
+            async with self._get_lock():
+                if len(self._queue) > 0:
+                    head = self._queue.peek()
+                    if head:
+                        has_ram, _ = self.check_host_resources(
+                            head.config.os_profile, head.config.ram_mb
+                        )
+                        has_slot = (
+                            self.active_sessions_count < settings.MAX_CONCURRENT_SESSIONS
+                            and len(self._allocated_displays) < settings.MAX_CONCURRENT_SESSIONS
+                        )
+                        if has_ram and has_slot:
+                            try:
+                                display, ws_port = self._allocate_ports()
+                                session_to_launch = await self._queue.pop_next()
+                                if session_to_launch:
+                                    session_to_launch.bind_ports(display, ws_port)
+                            except HypervisorError:
+                                session_to_launch = None
+
+            if session_to_launch:
+                logger.info(
+                    "Auto-promoting queued session %s (OS: %s, Ports: VNC %d, WS %d)",
+                    session_to_launch.session_id,
+                    session_to_launch.config.os_profile.value,
+                    session_to_launch.vnc_display,
+                    session_to_launch.ws_port,
+                )
+                try:
+                    await session_to_launch.initialize()
+                    await session_to_launch.spawn()
+                except Exception as exc:
+                    logger.error(
+                        "Failed to auto-spawn queued session %s: %s",
+                        session_to_launch.session_id,
+                        exc,
+                    )
+                    session_to_launch.status.state = SessionState.FAILED
+                    session_to_launch.status.error_message = str(exc)
+                    self._release_ports(session_to_launch.vnc_display)
+                continue
+
+            try:
+                trigger = self._get_queue_trigger()
+                await asyncio.wait_for(trigger.wait(), timeout=2.0)
+                trigger.clear()
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                break
+
+    async def _zombie_reaper_loop(self) -> None:
+        """Background watchdog loop periodically invoking reap_zombies()."""
+        while not self._stopped:
+            try:
+                await asyncio.sleep(settings.ZOMBIE_REAPER_INTERVAL_SEC)
+                await self.reap_zombies()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.debug("Zombie reaper tick exception: %s", exc)
+
+    async def reap_zombies(self) -> dict[str, Any]:
+        """Audit and reclaim orphaned QEMU processes, dead sockets, inactive overlays, and idle sessions."""
+        reaped_idle_sessions: list[str] = []
+        reaped_dead_processes: list[str] = []
+        reaped_orphan_pids: list[int] = []
+        cleaned_sockets = 0
+        cleaned_overlays = 0
+
+        now = time.time()
+
+        # 1. Audit active sessions for dead QEMU processes or idle watchdog timeout
+        for sid, sess in list(self._sessions.items()):
+            if sess.status.state.is_active:
+                # Check for dead process
+                if sess._process is not None and sess._process.returncode is not None:
+                    logger.warning(
+                        "Session %s QEMU process died with returncode %s, reaping...",
+                        sid,
+                        sess._process.returncode,
+                    )
+                    sess.status.state = SessionState.TERMINATED
+                    sess.status.terminated_at_epoch = now
+                    self._release_ports(sess.vnc_display)
+                    reaped_dead_processes.append(sid)
+                    self._get_queue_trigger().set()
+                    continue
+
+                # Check for idle watchdog timeout (> SESSION_IDLE_TIMEOUT_SEC)
+                last_active = getattr(
+                    sess,
+                    "last_activity_epoch",
+                    sess.status.started_at_epoch or sess.status.created_at_epoch or now,
+                )
+                if not sess.status.is_manual_stop and (now - last_active > settings.SESSION_IDLE_TIMEOUT_SEC):
+                    logger.info(
+                        "Session %s idle for %ds (exceeded %ds), reaping idle session...",
+                        sid,
+                        int(now - last_active),
+                        settings.SESSION_IDLE_TIMEOUT_SEC,
+                    )
+                    try:
+                        await sess.terminate("idle_watchdog_timeout")
+                    except Exception as e:
+                        logger.warning("Error terminating idle session %s: %s", sid, e)
+                    finally:
+                        self._release_ports(sess.vnc_display)
+                    reaped_idle_sessions.append(sid)
+                    self._get_queue_trigger().set()
+
+        # 2. Reap host orphaned QEMU processes that are not registered in any active session
+        active_qemu_pids = {
+            sess.status.qemu_pid
+            for sess in self._sessions.values()
+            if sess.status.state.is_active and sess.status.qemu_pid
+        }
+        try:
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    cmdline = proc.info.get("cmdline") or []
+                    cmd_str = " ".join(cmdline)
+                    if "malvim-sess_" in cmd_str and proc.info["pid"] not in active_qemu_pids:
+                        logger.warning(
+                            "Reaping orphaned QEMU process PID %d (%s)",
+                            proc.info["pid"],
+                            cmd_str[:60],
+                        )
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1.0)
+                        except (psutil.TimeoutExpired, psutil.NoSuchProcess):
+                            proc.kill()
+                        reaped_orphan_pids.append(proc.info["pid"])
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+        except Exception as e:
+            logger.debug("Process iteration during zombie reap skipped: %s", e)
+
+        # 3. Clean dead sockets & orphaned overlays
+        active_sids = set(self._sessions.keys())
+        if self._sessions_dir.exists():
+            for sock in list(self._sessions_dir.rglob("*.sock")):
+                try:
+                    parent_sid = sock.parent.name
+                    if (
+                        parent_sid not in active_sids
+                        or not self._sessions[parent_sid].status.state.is_active
+                    ):
+                        sock.unlink(missing_ok=True)
+                        cleaned_sockets += 1
+                except Exception:
+                    pass
+
+            for overlay in list(self._sessions_dir.rglob("overlay*.qcow2")):
+                try:
+                    parent_sid = overlay.parent.name
+                    if (
+                        parent_sid not in active_sids
+                        or not self._sessions[parent_sid].status.state.is_active
+                    ):
+                        if now - overlay.stat().st_mtime > 300:
+                            overlay.unlink(missing_ok=True)
+                            cleaned_overlays += 1
+                except Exception:
+                    pass
+
+        return {
+            "reaped_idle_sessions": reaped_idle_sessions,
+            "reaped_dead_processes": reaped_dead_processes,
+            "reaped_orphan_pids": reaped_orphan_pids,
+            "cleaned_sockets": cleaned_sockets,
+            "cleaned_overlays": cleaned_overlays,
+        }
+
     def _allocate_ports(self) -> tuple[int, int]:
+        # Sync allocated displays with non-terminal sessions to reclaim orphaned allocations
+        active_displays = {
+            s.vnc_display
+            for s in self._sessions.values()
+            if not s.status.state.is_terminal and s.vnc_display > 0
+        }
+        self._allocated_displays = self._allocated_displays.intersection(active_displays)
+
         for offset in range(settings.MAX_CONCURRENT_SESSIONS):
             display = settings.VNC_DISPLAY_START + offset
             if display not in self._allocated_displays:
@@ -1971,14 +2362,45 @@ class SessionManager:
     async def create_session(
         self,
         config: SessionConfig | None = None,
+        enqueue_if_busy: bool = True,
     ) -> HypervisorSession:
-        async with self._lock:
+        self._ensure_workers_running()
+        async with self._get_lock():
             session_id = config.session_id if config else f"sess_{uuid.uuid4().hex[:8]}"
             if not config:
                 config = SessionConfig(session_id=session_id)
 
             if not config.custom_sessions_dir:
                 config.custom_sessions_dir = self._sessions_dir
+
+            # Pre-flight host memory & CPU governor check
+            has_ram, ram_info = self.check_host_resources(config.os_profile, config.ram_mb)
+            is_at_concurrency_limit = self.active_sessions_count >= settings.MAX_CONCURRENT_SESSIONS
+
+            if not has_ram or is_at_concurrency_limit:
+                reason = "insufficient_host_memory" if not has_ram else "max_concurrent_sessions_reached"
+                if not enqueue_if_busy:
+                    raise HypervisorError(
+                        f"Detonation rejected: {reason}. Available RAM: {ram_info['available_mb']}MB, "
+                        f"Required: {ram_info['required_mb']}MB. Active VMs: {self.active_sessions_count}/{settings.MAX_CONCURRENT_SESSIONS}"
+                    )
+
+                logger.info(
+                    "Host resource limit reached (%s). Enqueuing session %s into DetonationQueue.",
+                    reason,
+                    session_id,
+                )
+                session = HypervisorSession(
+                    config=config,
+                    vnc_display=0,
+                    ws_port=0,
+                    base_sessions_dir=self._sessions_dir,
+                )
+                session.status.state = SessionState.QUEUED
+                session.status.queue_reason = reason
+                self._sessions[session_id] = session
+                await self._queue.enqueue(session, reason=reason)
+                return session
 
             display, ws_port = self._allocate_ports()
             session = HypervisorSession(
@@ -2040,6 +2462,7 @@ class SessionManager:
             await session.terminate()
         finally:
             self._release_ports(session.vnc_display)
+            self._get_queue_trigger().set()
         return session.status
 
     async def panic_session(self, session_id: str) -> SessionStatus:
@@ -2052,9 +2475,15 @@ class SessionManager:
             await session.panic()
         finally:
             self._release_ports(session.vnc_display)
+            self._get_queue_trigger().set()
         return session.status
 
     async def shutdown_all(self) -> None:
+        self._stopped = True
+        if self._queue_worker_task and not self._queue_worker_task.done():
+            self._queue_worker_task.cancel()
+        if self._zombie_reaper_task and not self._zombie_reaper_task.done():
+            self._zombie_reaper_task.cancel()
         active = [s for s in self._sessions.values() if s.status.state.is_active]
         if active:
             logger.info("Shutting down %d active hypervisor sessions...", len(active))
@@ -2105,7 +2534,7 @@ class SessionManager:
             os_profile=parent.config.os_profile,
         )
 
-        async with self._lock:
+        async with self._get_lock():
             display, ws_port = self._allocate_ports()
             child_session = HypervisorSession(
                 config=child_config,

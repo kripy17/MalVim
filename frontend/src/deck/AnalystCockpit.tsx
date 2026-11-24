@@ -92,6 +92,22 @@ interface EvasionRadarSummary {
   }>;
 }
 
+interface HostResourcesTelemetry {
+  cpu_percent: number;
+  cpu_count: number;
+  ram_total_mb: number;
+  ram_used_mb: number;
+  ram_free_mb: number;
+  ram_available_mb: number;
+  ram_percent_used: number;
+  ram_percent_available: number;
+  active_sessions: number;
+  max_concurrent_sessions: number;
+  queued_sessions: number;
+  min_free_buffer_mb: number;
+  status: 'healthy' | 'warning' | 'critical';
+}
+
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -153,7 +169,30 @@ export const AnalystCockpit: React.FC = () => {
   const [honeyVault, setHoneyVault] = useState<HoneyVaultSummary | null>(null);
   const [evasionRadar, setEvasionRadar] = useState<EvasionRadarSummary | null>(null);
   const [showEvasionModal, setShowEvasionModal] = useState(false);
+  const [hostResources, setHostResources] = useState<HostResourcesTelemetry | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  // Poll Host Resources & Telemetry Governor
+  useEffect(() => {
+    let mounted = true;
+    const fetchResources = async () => {
+      try {
+        const res = await fetch('/api/v1/system/resources');
+        if (res.ok) {
+          const data = await res.json();
+          if (mounted) setHostResources(data);
+        }
+      } catch {
+        // Silently ignore background polling failure
+      }
+    };
+    fetchResources();
+    const interval = setInterval(fetchResources, 4000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Poll Phase P4 Honey-Vault breaches & Anti-Analysis Evasion Radar findings
   useEffect(() => {
@@ -1276,6 +1315,50 @@ export const AnalystCockpit: React.FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {hostResources && (
+            <div
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+                hostResources.status === 'critical'
+                  ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
+                  : hostResources.status === 'warning'
+                  ? 'bg-amber-950/60 border-amber-500/50 text-amber-300'
+                  : 'bg-[#091522] border-[#183a5e] text-slate-300'
+              }`}
+              title={`CPU: ${hostResources.cpu_percent}% (${hostResources.cpu_count} Cores) · Free RAM: ${hostResources.ram_available_mb}MB / ${hostResources.ram_total_mb}MB · Min Buffer: ${hostResources.min_free_buffer_mb}MB`}
+            >
+              <span className="text-cyan-400">💻</span>
+              <span>
+                Host RAM:{' '}
+                <strong
+                  className={
+                    hostResources.ram_percent_available < 15
+                      ? 'text-rose-400 font-bold'
+                      : hostResources.ram_percent_available < 25
+                      ? 'text-amber-400 font-bold'
+                      : 'text-emerald-400 font-bold'
+                  }
+                >
+                  {hostResources.ram_percent_available}% Available
+                </strong>
+              </span>
+              <span className="text-slate-600">|</span>
+              <span>
+                Active VMs:{' '}
+                <strong className="text-cyan-400 font-bold">
+                  {hostResources.active_sessions}/{hostResources.max_concurrent_sessions}
+                </strong>
+              </span>
+              {hostResources.queued_sessions > 0 && (
+                <>
+                  <span className="text-slate-600">|</span>
+                  <span className="text-amber-400 font-bold animate-pulse">
+                    Queue: {hostResources.queued_sessions}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+          <span className="text-[#557899]">|</span>
           <span
             className={
               isVmPaused && isLiveStreaming

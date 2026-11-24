@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..analysis.static_pipeline import analyze_sample
 from ..core.config import settings
-from ..hypervisor.models import OSProfile, SessionConfig, SessionStatus
+from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
@@ -87,11 +87,13 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
     )
     try:
         session = await manager.create_session(config)
-        await session.spawn()
+        if session.status.state != SessionState.QUEUED:
+            await session.spawn()
         return {
-            "status": "created",
+            "status": "queued" if session.status.state == SessionState.QUEUED else "created",
             "session": session.status,
-            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "queue_position": session.status.queue_position,
+            "vnc_url": f"ws://127.0.0.1:{session.ws_port}" if session.ws_port > 0 else "",
         }
     except HypervisorError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
@@ -202,6 +204,35 @@ async def detonate_sample(
                             session.secondary_payloads[pid] = art
             except Exception as payload_err:
                 logger.debug("Failed registering preflight secondary payloads: %s", payload_err)
+
+        if session.status.state == SessionState.QUEUED:
+            return {
+                "status": "queued",
+                "session_id": session_id,
+                "queue_position": session.status.queue_position,
+                "reason": session.status.queue_reason,
+                "session": session.status,
+                "timeout_sec": effective_timeout,
+                "manual_stop": bool(manual_stop or effective_timeout <= 0),
+                "os_profile": profile_enum.value,
+                "preflight_report": preflight_report,
+                "sample_metadata": {
+                    "name": static_result.name if static_result else filename,
+                    "size_bytes": static_result.size_bytes if static_result else len(content),
+                    "hashes": static_result.hashes if static_result else {},
+                    "architecture": static_result.architecture if static_result else "Unknown",
+                    "mime_type": static_result.mime_type if static_result else "application/octet-stream",
+                },
+                "static_findings": {
+                    "initial_risk": static_result.initial_risk if static_result else "clean",
+                    "matched_rules": static_result.matched_rules if static_result else [],
+                    "extracted_configs": static_result.extracted_configs if static_result else [],
+                    "tags": static_result.tags if static_result else [],
+                },
+                "vnc_url": "",
+                "events_url": f"/api/v1/sessions/{session.session_id}/events",
+            }
+
         await session.spawn()
         return {
             "status": "detonating",
@@ -322,6 +353,35 @@ async def detonate_url_endpoint(
         session.static_result = static_result
         session.sample_name = "url_launcher.sh"
         session.sample_bytes = launcher_content
+
+        if session.status.state == SessionState.QUEUED:
+            return {
+                "status": "queued",
+                "session_id": session_id,
+                "queue_position": session.status.queue_position,
+                "reason": session.status.queue_reason,
+                "session": session.status,
+                "timeout_sec": effective_timeout,
+                "manual_stop": bool(manual_stop or effective_timeout <= 0),
+                "os_profile": profile_enum.value,
+                "target_url": clean_url,
+                "client_mode": client_mode,
+                "sample_metadata": {
+                    "name": clean_url,
+                    "size_bytes": len(launcher_content),
+                    "hashes": url_hashes,
+                    "architecture": "Web URL",
+                    "mime_type": "text/uri-list",
+                },
+                "static_findings": {
+                    "initial_risk": "suspicious",
+                    "matched_rules": [],
+                    "tags": static_result.tags,
+                },
+                "vnc_url": "",
+                "events_url": f"/api/v1/sessions/{session.session_id}/events",
+            }
+
         await session.spawn()
         return {
             "status": "detonating",
@@ -362,6 +422,19 @@ async def list_sessions() -> list[SessionStatus]:
     """List all registered and active analysis sessions."""
     manager = get_manager()
     return manager.list_sessions()
+
+
+@router.get("/queue")
+async def get_detonation_queue() -> dict[str, Any]:
+    """Retrieve live waitlist queue of pending detonations."""
+    manager = get_manager()
+    queued = manager.get_queued_sessions()
+    return {
+        "total_queued": len(queued),
+        "queue": queued,
+        "max_concurrent_sessions": settings.MAX_CONCURRENT_SESSIONS,
+        "active_sessions": manager.active_sessions_count,
+    }
 
 
 @router.get("/{session_id}")

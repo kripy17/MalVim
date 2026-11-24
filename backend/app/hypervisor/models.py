@@ -139,3 +139,5 @@ class SessionStatus:
     parent_session_id: str | None = None
     fork_metadata: dict[str, Any] | None = None
     sample_name: str | None = None
+    queue_position: int = 0
+    queue_reason: str | None = None

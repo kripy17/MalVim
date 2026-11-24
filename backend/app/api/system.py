@@ -31,6 +31,22 @@ class OSProfileInfo(BaseModel):
     features: list[str] = Field(default_factory=list, description="Supported instrumentation features")
 
 
+class SystemResourcesResponse(BaseModel):
+    cpu_percent: float = Field(..., description="Current host CPU utilization percentage")
+    cpu_count: int = Field(..., description="Number of logical CPU cores on host")
+    ram_total_mb: float = Field(..., description="Total physical RAM on host in MB")
+    ram_used_mb: float = Field(..., description="Currently used RAM on host in MB")
+    ram_free_mb: float = Field(..., description="Currently free RAM on host in MB")
+    ram_available_mb: float = Field(..., description="Available RAM on host in MB")
+    ram_percent_used: float = Field(..., description="Percentage of RAM used")
+    ram_percent_available: float = Field(..., description="Percentage of RAM available")
+    active_sessions: int = Field(..., description="Number of active running hypervisor sessions")
+    max_concurrent_sessions: int = Field(..., description="Maximum allowed concurrent active sessions")
+    queued_sessions: int = Field(..., description="Number of detonations currently in queue")
+    min_free_buffer_mb: int = Field(..., description="Minimum free RAM buffer reserved for host stability")
+    status: str = Field(..., description="Overall host resource health (healthy, warning, critical)")
+
+
 PROFILE_METADATA: dict[OSProfile, dict[str, Any]] = {
     OSProfile.LINUX_ALPINE: {
         "name": "Alpine Linux 3.19 (Minimal Cloud)",
@@ -263,3 +279,60 @@ async def clean_orphaned_storage() -> dict[str, Any]:
         "freed_bytes": freed_bytes,
         "files_removed": files_removed,
     }
+
+
+@router.get("/resources", response_model=SystemResourcesResponse)
+async def get_system_resources() -> SystemResourcesResponse:
+    """Retrieve dynamic host CPU, RAM, and hypervisor concurrency metrics."""
+    import psutil
+    from .sessions import get_manager
+
+    manager = get_manager()
+    vm = psutil.virtual_memory()
+
+    cpu_pct = float(psutil.cpu_percent(interval=None))
+    cpu_cnt = int(psutil.cpu_count(logical=True) or 1)
+
+    total_mb = round(float(vm.total) / (1024 * 1024), 1)
+    used_mb = round(float(vm.used) / (1024 * 1024), 1)
+    free_mb = round(float(vm.free) / (1024 * 1024), 1)
+    available_mb = round(float(vm.available) / (1024 * 1024), 1)
+    percent_used = round(float(vm.percent), 1)
+    percent_available = round(100.0 - percent_used, 1)
+
+    active_cnt = manager.active_sessions_count
+    max_concurrent = settings.MAX_CONCURRENT_SESSIONS
+    queued_cnt = len(manager.get_queued_sessions())
+
+    if percent_available >= 20.0 and active_cnt < max_concurrent:
+        health_status = "healthy"
+    elif percent_available >= 10.0 or active_cnt >= max_concurrent:
+        health_status = "warning"
+    else:
+        health_status = "critical"
+
+    return SystemResourcesResponse(
+        cpu_percent=cpu_pct,
+        cpu_count=cpu_cnt,
+        ram_total_mb=total_mb,
+        ram_used_mb=used_mb,
+        ram_free_mb=free_mb,
+        ram_available_mb=available_mb,
+        ram_percent_used=percent_used,
+        ram_percent_available=percent_available,
+        active_sessions=active_cnt,
+        max_concurrent_sessions=max_concurrent,
+        queued_sessions=queued_cnt,
+        min_free_buffer_mb=settings.MIN_HOST_FREE_RAM_BUFFER_MB,
+        status=health_status,
+    )
+
+
+@router.post("/reap_zombies")
+async def trigger_reap_zombies() -> dict[str, Any]:
+    """Manually invoke zombie reaper to sweep dead QEMU processes, idle sessions, and orphaned sockets."""
+    from .sessions import get_manager
+
+    manager = get_manager()
+    res = await manager.reap_zombies()
+    return {"status": "ok", "summary": res}
