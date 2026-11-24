@@ -74,9 +74,11 @@ class CaManager:
         self,
         ca_dir: Path | str | None = None,
         default_domain: str = "malvim.local",
+        keylog_path: Path | str | None = None,
     ) -> None:
         self.ca_dir = Path(ca_dir) if ca_dir else Path("/tmp/malvim/ca")
         self.default_domain = default_domain
+        self.keylog_path = Path(keylog_path) if keylog_path else None
         self.certs_dir = self.ca_dir / "certs"
         self.ca_cert_path = self.ca_dir / "ca.crt"
         self.ca_key_path = self.ca_dir / "ca.key"
@@ -168,6 +170,17 @@ class CaManager:
 
         return cert, key
 
+    def set_keylog_path(self, keylog_path: Path | str | None) -> None:
+        """Dynamically attach or update SSLKEYLOGFILE destination for Wireshark inspection."""
+        self.keylog_path = Path(keylog_path) if keylog_path else None
+        if self.keylog_path:
+            self.keylog_path.parent.mkdir(parents=True, exist_ok=True)
+            for ctx in self._context_cache.values():
+                try:
+                    ctx.keylog_filename = str(self.keylog_path)
+                except Exception:
+                    pass
+
     def mint_leaf_certificate(self, domain: str) -> ssl.SSLContext:
         """Mint on-the-fly leaf certificate for domain and return cached SSLContext."""
         domain_clean = (domain or self.default_domain).strip().lower().rstrip(".")
@@ -177,7 +190,13 @@ class CaManager:
             domain_clean = self.default_domain
 
         if domain_clean in self._context_cache:
-            return self._context_cache[domain_clean]
+            ctx = self._context_cache[domain_clean]
+            if self.keylog_path and getattr(ctx, "keylog_filename", None) != str(self.keylog_path):
+                try:
+                    ctx.keylog_filename = str(self.keylog_path)
+                except Exception:
+                    pass
+            return ctx
 
         safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", domain_clean)
         cert_path = self.certs_dir / f"{safe_filename}.crt"
@@ -222,6 +241,12 @@ class CaManager:
         # Construct SSLContext loaded with leaf cert and key
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(str(cert_path), str(self._leaf_key_path))
+        if self.keylog_path:
+            try:
+                self.keylog_path.parent.mkdir(parents=True, exist_ok=True)
+                ctx.keylog_filename = str(self.keylog_path)
+            except Exception as kerr:
+                logger.debug("Failed configuring keylog_filename: %s", kerr)
 
         self._context_cache[domain_clean] = ctx
         return ctx
@@ -229,6 +254,12 @@ class CaManager:
     def get_default_server_context(self) -> ssl.SSLContext:
         """Create initial server SSL context configured with dynamic SNI leaf minter callback."""
         base_ctx = self.mint_leaf_certificate(self.default_domain)
+        if self.keylog_path:
+            try:
+                self.keylog_path.parent.mkdir(parents=True, exist_ok=True)
+                base_ctx.keylog_filename = str(self.keylog_path)
+            except Exception as kerr:
+                logger.debug("Failed configuring keylog_filename: %s", kerr)
 
         def sni_callback(ssl_obj: ssl.SSLObject, server_name: str | None, initial_ctx: ssl.SSLContext) -> None:
             target_sni = server_name or self.default_domain

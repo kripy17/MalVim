@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Callable
 
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
@@ -29,12 +30,16 @@ class HttpsMitmProxy:
         port: int = 0,
         session_id: str = "",
         ca_manager: CaManager | None = None,
+        keylog_path: Path | str | None = None,
         on_event: Callable[[GuestEvent, NetworkSinkEntry], None] | None = None,
     ) -> None:
         self.host = host
         self.port = port
         self.session_id = session_id
         self.ca_manager = ca_manager or get_ca_manager()
+        self.keylog_path = Path(keylog_path) if keylog_path else None
+        if self.keylog_path and hasattr(self.ca_manager, "set_keylog_path"):
+            self.ca_manager.set_keylog_path(self.keylog_path)
         self.on_event = on_event
 
         self.server: asyncio.Server | None = None
@@ -101,13 +106,20 @@ class HttpsMitmProxy:
             # Generate synthetic benign response in sink mode
             resp_body_content = b'{"status":"ok","code":200,"sink":"malvim_https_decrypted"}\n'
             response_body_str = '{"status":"ok","code":200,"sink":"malvim_https_decrypted"}'
+            resp_headers_dict = {
+                "server": "nginx/1.24.0",
+                "date": time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime()),
+                "content-type": "application/json",
+                "content-length": str(len(resp_body_content)),
+                "connection": "close",
+            }
             resp_headers = (
                 f"HTTP/1.1 200 OK\r\n"
-                f"Server: nginx/1.24.0\r\n"
-                f"Date: {time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime())}\r\n"
-                f"Content-Type: application/json\r\n"
-                f"Content-Length: {len(resp_body_content)}\r\n"
-                f"Connection: close\r\n\r\n"
+                f"Server: {resp_headers_dict['server']}\r\n"
+                f"Date: {resp_headers_dict['date']}\r\n"
+                f"Content-Type: {resp_headers_dict['content-type']}\r\n"
+                f"Content-Length: {resp_headers_dict['content-length']}\r\n"
+                f"Connection: {resp_headers_dict['connection']}\r\n\r\n"
             ).encode("ascii")
             response = resp_headers + resp_body_content
 
@@ -134,6 +146,7 @@ class HttpsMitmProxy:
                 request_body=body_str,
                 response_body=response_body_str,
                 headers=headers,
+                response_headers=resp_headers_dict,
                 method=method,
                 path=path,
             )

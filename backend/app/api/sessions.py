@@ -759,10 +759,34 @@ async def download_session_pcap(session_id: str) -> FileResponse:
     )
 
 
+@router.get("/{session_id}/sslkeys")
+@router.get("/{session_id}/network/sslkeys")
+async def download_session_sslkeys(session_id: str) -> Response:
+    """Download Wireshark SSLKEYLOGFILE (TLS pre-master secrets) for decrypted HTTPS inspection."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    sslkeylog_text = session.get_ssl_keylog()
+    return Response(
+        content=sslkeylog_text,
+        media_type="text/plain",
+        headers={
+            "Content-Disposition": f'attachment; filename="{session_id}_sslkeylog.txt"',
+            "Content-Type": "text/plain; charset=utf-8",
+        },
+    )
+
+
 @router.get("/{session_id}/network")
 @router.get("/{session_id}/network/sinks")
 @router.get("/{session_id}/network_sinks")
-async def get_session_network_sinks(session_id: str) -> list[dict[str, Any]]:
+async def get_session_network_sinks(
+    session_id: str,
+    pid: int | None = Query(None, description="Optional PID filter"),
+    min_threat: int | None = Query(None, description="Optional minimum threat score filter"),
+) -> list[dict[str, Any]]:
     """Retrieve all network sink events (DNS, HTTP, TLS) captured for this session."""
     manager = get_manager()
     session = manager.get_session(session_id)
@@ -774,7 +798,26 @@ async def get_session_network_sinks(session_id: str) -> list[dict[str, Any]]:
         summary = parse_pcap_file(session.pcap_path)
         session.network_sinks.extend(summary.network_sinks)
 
-    return [s.to_dict() for s in session.network_sinks]
+    sinks = session.network_sinks
+    if pid is not None:
+        sinks = [s for s in sinks if s.pid == pid]
+    if min_threat is not None:
+        sinks = [s for s in sinks if s.threat_score >= min_threat]
+
+    return [s.to_dict() for s in sinks]
+
+
+@router.post("/{session_id}/network/inject")
+async def inject_session_network_sink(session_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Inject a simulated network sink transaction (HTTP/TLS/DNS) for forensics verification."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    sink = NetworkSinkEntry.from_dict(payload)
+    session.record_network_sink(sink)
+    return {"status": "ok", "sink_id": sink.id, "total_sinks": len(session.network_sinks)}
 
 
 @router.get("/{session_id}/verdict")

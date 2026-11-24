@@ -310,10 +310,37 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     [procEvents]
   );
 
-  const processNetworkSinks = useMemo(
-    () => networkSinks.filter((s) => s.pid === node.pid),
-    [networkSinks, node.pid]
-  );
+  const processNetworkSinks = useMemo(() => {
+    const nodeName = (node.name || '').toLowerCase();
+    const nodeComm = (node.comm || '').toLowerCase();
+    const nodeExe = (node.exe?.split('/').pop() || '').toLowerCase();
+
+    const descendantPids = new Set<number>([node.pid]);
+    const addDescendants = (n: ProcessNode) => {
+      if (n.children) {
+        for (const c of n.children) {
+          descendantPids.add(c.pid);
+          addDescendants(c);
+        }
+      }
+    };
+    addDescendants(node);
+
+    return networkSinks.filter((s) => {
+      if (descendantPids.has(s.pid)) return true;
+      if (s.process_name) {
+        const sName = s.process_name.toLowerCase();
+        if (
+          (nodeName && (sName === nodeName || sName.includes(nodeName) || nodeName.includes(sName))) ||
+          (nodeComm && (sName === nodeComm || sName.includes(nodeComm))) ||
+          (nodeExe && (sName === nodeExe || sName.includes(nodeExe)))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }, [networkSinks, node]);
 
   const processNetworkEvents = useMemo(
     () =>

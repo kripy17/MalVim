@@ -12,6 +12,15 @@ import {
   ExternalLink,
   RefreshCw,
   Zap,
+  Lock,
+  Unlock,
+  Code,
+  FileCode,
+  Hash,
+  X,
+  ChevronRight,
+  AlertTriangle,
+  Layers,
 } from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry, SessionInfo, ProcessNode } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
@@ -56,7 +65,35 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   const [activeDeckTab, setActiveDeckTab] = useState<MainDeckTab>('net');
   const [activeNetTab, setActiveNetTab] = useState<NetSubTab>('http');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectedSink, setSelectedSink] = useState<NetworkSinkEntry | null>(null);
+  const [sinkDrawerTab, setSinkDrawerTab] = useState<'request' | 'response' | 'ids'>('request');
+  const [sinkSubTab, setSinkSubTab] = useState<'headers' | 'body' | 'raw'>('headers');
+  const [sinkRespSubTab, setSinkRespSubTab] = useState<'headers' | 'body'>('headers');
+  const [bodyFormat, setBodyFormat] = useState<'pretty' | 'raw' | 'hex'>('pretty');
   const debugScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedSink) {
+        setSelectedSink(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedSink]);
+
+  useEffect(() => {
+    if (selectedSink) {
+      if (selectedSink.type === 'dns') {
+        setSinkDrawerTab('request');
+        setSinkSubTab('body');
+      } else if (selectedSink.request_body) {
+        setSinkSubTab('body');
+      } else {
+        setSinkSubTab('headers');
+      }
+    }
+  }, [selectedSink]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -118,13 +155,53 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
     }
   };
 
-  // Filter network sinks by selected PID if active
+  // Filter network sinks by selected PID if active (matching direct PID, process tree lineage, or process_name)
   const effectiveNetworkSinks = useMemo(() => {
     if (selectedPid !== null && selectedPid !== undefined) {
-      return networkSinks.filter((s) => s.pid === selectedPid);
+      const findNode = (nodes: ProcessNode[]): ProcessNode | null => {
+        for (const n of nodes) {
+          if (n.pid === selectedPid) return n;
+          if (n.children && n.children.length > 0) {
+            const found = findNode(n.children);
+            if (found) return found;
+          }
+        }
+        return null;
+      };
+      const selNode = findNode(processTree || []);
+      const selName = (selNode?.name || '').toLowerCase();
+      const selComm = (selNode?.comm || '').toLowerCase();
+      const selExe = (selNode?.exe?.split('/').pop() || '').toLowerCase();
+
+      // Collect descendant PIDs
+      const descendantPids = new Set<number>([selectedPid]);
+      const addDescendants = (n: ProcessNode) => {
+        if (n.children) {
+          for (const c of n.children) {
+            descendantPids.add(c.pid);
+            addDescendants(c);
+          }
+        }
+      };
+      if (selNode) addDescendants(selNode);
+
+      return networkSinks.filter((s) => {
+        if (descendantPids.has(s.pid)) return true;
+        if (s.process_name) {
+          const sName = s.process_name.toLowerCase();
+          if (
+            (selName && (sName === selName || sName.includes(selName) || selName.includes(sName))) ||
+            (selComm && (sName === selComm || sName.includes(selComm))) ||
+            (selExe && (sName === selExe || sName.includes(selExe)))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      });
     }
     return networkSinks;
-  }, [networkSinks, selectedPid]);
+  }, [networkSinks, selectedPid, processTree]);
 
   const pidHasZeroConnections =
     selectedPid !== null && selectedPid !== undefined && effectiveNetworkSinks.length === 0;
@@ -179,24 +256,172 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
     return null;
   }, [selectedPid, processTree, events, networkSinks]);
 
+  const normalizeUrl = (s: NetworkSinkEntry): string => {
+    let req = s.request || '';
+    if (req.includes(' ')) {
+      const parts = req.split(' ');
+      req = parts[1] || req;
+    }
+    if (req.startsWith('http://') || req.startsWith('https://')) {
+      return req;
+    }
+    const proto = s.type === 'https' ? 'https' : 'http';
+    const host = s.headers?.['host'] || s.sni || '192.168.100.2';
+    const path = s.path || (req.startsWith('/') ? req : `/${req}`);
+    return `${proto}://${host}${path}`;
+  };
+
+  const getMethodBadge = (s: NetworkSinkEntry) => {
+    let m = (s.method || '').toUpperCase();
+    if (!m) {
+      if (s.request.startsWith('POST')) m = 'POST';
+      else if (s.request.startsWith('GET')) m = 'GET';
+      else if (s.request.startsWith('PUT')) m = 'PUT';
+      else if (s.request.startsWith('DELETE')) m = 'DELETE';
+      else if (s.type === 'dns') m = 'DNS';
+      else if (s.type === 'raw_tcp') m = 'TCP';
+      else m = 'HTTP';
+    }
+    if (m === 'POST') {
+      return { label: m, badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+    }
+    if (m === 'GET') {
+      return { label: m, badgeClass: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
+    }
+    if (m === 'PUT' || m === 'DELETE') {
+      return { label: m, badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+    }
+    if (m === 'DNS') {
+      return { label: m, badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
+    }
+    return { label: m, badgeClass: 'bg-slate-700/50 text-slate-300 border-slate-600/50' };
+  };
+
+  const getStatusBadge = (s: NetworkSinkEntry) => {
+    const resp = s.response || '';
+    if (resp.includes('200') || resp.toLowerCase().includes('ok')) {
+      return { label: '200 OK', badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+    }
+    if (resp.includes('404')) {
+      return { label: '404 Not Found', badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+    }
+    if (resp.includes('500') || resp.includes('502')) {
+      return { label: '500 Server Error', badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+    }
+    if (s.status === 'sinked') {
+      return { label: '200 Sinked', badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
+    }
+    return { label: resp || 'Intercepted', badgeClass: 'bg-slate-700/50 text-slate-300 border-slate-600/50' };
+  };
+
+  const generateCurl = (s: NetworkSinkEntry): string => {
+    const method = s.method || (s.request.startsWith('POST') ? 'POST' : 'GET');
+    const url = normalizeUrl(s);
+    let cmd = `curl -X ${method} "${url}"`;
+    if (s.headers) {
+      for (const [k, v] of Object.entries(s.headers)) {
+        if (k.toLowerCase() === 'host') continue;
+        cmd += ` \\\n  -H "${k}: ${v}"`;
+      }
+    }
+    if (s.request_body) {
+      const escaped = s.request_body.replace(/'/g, "'\\''");
+      cmd += ` \\\n  --data '${escaped}'`;
+    }
+    return cmd;
+  };
+
+  const generateRawHttp = (s: NetworkSinkEntry): string => {
+    const method = s.method || (s.request.startsWith('POST') ? 'POST' : 'GET');
+    let path = s.path;
+    if (!path) {
+      try {
+        const u = new URL(normalizeUrl(s));
+        path = u.pathname + u.search;
+      } catch {
+        path = s.request.split(' ')[1] || '/';
+      }
+    }
+    let raw = `${method} ${path} HTTP/1.1\r\n`;
+    if (s.headers) {
+      for (const [k, v] of Object.entries(s.headers)) {
+        raw += `${k}: ${v}\r\n`;
+      }
+    }
+    raw += '\r\n';
+    if (s.request_body) {
+      raw += s.request_body;
+    }
+    return raw;
+  };
+
+  const formatHexView = (text: string) => {
+    const bytes = new TextEncoder().encode(text);
+    const lines: { offset: string; hex: string; ascii: string }[] = [];
+    for (let i = 0; i < bytes.length; i += 16) {
+      const chunk = bytes.slice(i, i + 16);
+      const offset = `0x${i.toString(16).padStart(4, '0').toUpperCase()}`;
+      const hex = Array.from(chunk)
+        .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+        .join(' ');
+      const ascii = Array.from(chunk)
+        .map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.'))
+        .join('');
+      lines.push({ offset, hex, ascii });
+    }
+    return lines;
+  };
+
+  const formatPrettyJson = (raw: string) => {
+    try {
+      const obj = JSON.parse(raw);
+      return JSON.stringify(obj, null, 2);
+    } catch {
+      return raw;
+    }
+  };
+
+  const downloadResponseBody = (sink: NetworkSinkEntry) => {
+    const payload = sink.response_body || sink.response || '';
+    const blob = new Blob([payload], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const isMalware = (sink.threat_score && sink.threat_score > 70) || (sink.ids_alerts && sink.ids_alerts.length > 0);
+    const ext = isMalware ? 'malware' : 'bin';
+    a.download = `${session.id}_sink_${sink.id || 'payload'}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded response body as .${ext}`);
+  };
+
   // Extract HTTP requests from actual network sinks
   const httpRows = useMemo(() => {
     return effectiveNetworkSinks
-      .filter((s) => s.type === 'http' || s.type === 'https' || s.request.startsWith('http'))
-      .map((s) => ({
-        timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
-        headers: 'H1',
-        status: s.status === 'sinked' ? 'GET | 200: OK' : 'POST | No Response',
-        statusColor: s.status === 'sinked' ? '#2ecc71' : '#e74c3c',
-        rep: s.status === 'sinked' ? '✔' : '?',
-        pid: s.pid || 0,
-        process: session.sample?.name || 'target',
-        cn: '🌐',
-        url: s.request.startsWith('http') ? s.request : `http://${s.request}`,
-        content: `${s.bytes} b`,
-        contentColor: s.status === 'sinked' ? '#00d68f' : '#ff7d86',
-        payload: s.response || s.request,
-      }));
+      .filter((s) => s.type === 'http' || s.type === 'https' || s.request.startsWith('http') || s.request.startsWith('GET') || s.request.startsWith('POST'))
+      .map((s) => {
+        const cleanUrl = normalizeUrl(s);
+        const method = s.method || (s.request.startsWith('POST') ? 'POST' : 'GET');
+        const statusText = s.response || (s.status === 'sinked' ? '200 OK' : 'No Response');
+        return {
+          sink: s,
+          timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
+          headers: s.tls_decrypted ? 'TLS/H1' : 'H1',
+          method,
+          status: statusText,
+          statusColor: s.status === 'sinked' ? '#2ecc71' : '#e74c3c',
+          rep: s.status === 'sinked' ? '✔' : '?',
+          pid: s.pid || 0,
+          process: s.process_name || session.sample?.name || 'target',
+          cn: s.tls_decrypted ? '🔓' : '🌐',
+          url: cleanUrl,
+          content: `${s.bytes} B`,
+          contentColor: s.status === 'sinked' ? '#00d68f' : '#ff7d86',
+          payload: s.request_body || s.response_body || s.response || s.request,
+        };
+      });
   }, [effectiveNetworkSinks, session]);
 
   // Extract TCP / UDP socket connections from network sinks
@@ -208,12 +433,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         const ip = parts[0] || '127.0.0.1';
         const port = parts[1] || '80';
         return {
+          sink: s,
           timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
           proto: (s.type || 'tcp').toUpperCase(),
           ip,
           port,
           cn: '🌐',
-          process: session.sample?.name || 'target',
+          process: s.process_name || session.sample?.name || 'target',
           pid: s.pid || 0,
           bytes: `${Math.round(s.bytes / 2)} B / ${Math.round(s.bytes / 2)} B`,
         };
@@ -225,12 +451,14 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
     return effectiveNetworkSinks
       .filter((s) => s.type === 'dns')
       .map((s) => ({
+        sink: s,
         timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
         query: s.request,
         type: 'A',
-        answer: s.status === 'sinked' ? '127.0.0.1' : 'NOERROR',
+        answer: s.status === 'sinked' ? (s.response || '192.168.100.2') : 'NOERROR',
         status: 'NOERROR',
-        process: session.sample?.name || 'target',
+        process: s.process_name || session.sample?.name || 'target',
+        pid: s.pid || 0,
       }));
   }, [effectiveNetworkSinks, session]);
 
@@ -241,11 +469,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
       .map((s) => {
         const alertName = s.ids_alerts?.[0]?.name;
         return {
+          sink: s,
           timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
           classification: alertName ? 'MALWARE' : 'SUSPICIOUS',
           pid: s.pid || 0,
-          process: session.sample?.name || 'target',
+          process: s.process_name || session.sample?.name || 'target',
           message: alertName || `Outbound traffic sinked: ${s.request}`,
+          alert: s.ids_alerts?.[0],
         };
       });
   }, [effectiveNetworkSinks, session]);
@@ -370,7 +600,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
       <div className="net-panel-main flex-1 flex flex-col overflow-hidden">
         {/* TAB 1: NETWORK PANEL */}
         {activeDeckTab === 'net' && (
-          <div id="deck-net-panel" className="flex-1 flex flex-col overflow-hidden">
+          <div id="deck-net-panel" className="relative flex-1 flex flex-col overflow-hidden">
             {/* Sub-Tabs Bar */}
             <div className="net-tabs-bar h-8 bg-[#0a1b2d] border-b border-[#143554] px-2 flex items-center justify-between gap-3 flex-shrink-0 text-xs">
               <div className="flex items-center gap-1">
@@ -448,20 +678,26 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                   </button>
                 )}
                 <button
+                  id="btn-download-pcap"
                   onClick={() => {
                     window.open(`/api/v1/sessions/${session.id}/pcap`, '_blank');
                     showToast('PCAP capture exported');
                   }}
                   className="hover:text-cyan-300 cursor-pointer"
                 >
-                  PCAP ▾
+                  ⬇ PCAP
                 </button>
                 <span>·</span>
                 <button
-                  onClick={() => showToast('SSL Keylog file exported (pre-master secret)')}
-                  className="hover:text-cyan-300 cursor-pointer"
+                  id="btn-download-sslkeys"
+                  onClick={() => {
+                    window.open(`/api/v1/sessions/${session.id}/sslkeys`, '_blank');
+                    showToast('SSL Keylog file exported (pre-master secret)');
+                  }}
+                  className="hover:text-cyan-300 cursor-pointer flex items-center gap-1"
+                  title="Download Wireshark SSLKEYLOGFILE master secrets"
                 >
-                  SSL Keys ▾
+                  🔑 TLS Keys
                 </button>
               </div>
             </div>
@@ -547,11 +783,12 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       httpRows.map((row, i) => (
                         <tr
                           key={i}
-                          onClick={() => {
-                            navigator.clipboard.writeText(row.url);
-                            showToast(`Copied URL: ${row.url}`);
-                          }}
-                          className="hover:bg-[#142a42] transition-colors cursor-pointer"
+                          onClick={() => setSelectedSink(row.sink)}
+                          className={`transition-colors cursor-pointer ${
+                            selectedSink?.id === row.sink.id
+                              ? 'bg-[#18395f] border-l-2 border-[#00b4d8]'
+                              : 'hover:bg-[#142a42]'
+                          }`}
                         >
                           <td className="p-2 text-slate-400">{row.timeshift}</td>
                           <td className="p-2 text-slate-300">{row.headers}</td>
@@ -620,7 +857,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       </tr>
                     ) : (
                       connRows.map((row, i) => (
-                        <tr key={i} className="hover:bg-[#142a42] cursor-pointer">
+                        <tr
+                          key={i}
+                          onClick={() => setSelectedSink(row.sink)}
+                          className={`transition-colors cursor-pointer ${
+                            selectedSink?.id === row.sink.id
+                              ? 'bg-[#18395f] border-l-2 border-[#00b4d8]'
+                              : 'hover:bg-[#142a42]'
+                          }`}
+                        >
                           <td className="p-2 text-slate-400">{row.timeshift}</td>
                           <td className="p-2 text-cyan-400 font-bold">{row.proto}</td>
                           <td className="p-2 select-all font-bold text-white">{row.ip}</td>
@@ -671,7 +916,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       </tr>
                     ) : (
                       dnsRows.map((row, i) => (
-                        <tr key={i} className="hover:bg-[#142a42] cursor-pointer">
+                        <tr
+                          key={i}
+                          onClick={() => setSelectedSink(row.sink)}
+                          className={`transition-colors cursor-pointer ${
+                            selectedSink?.id === row.sink.id
+                              ? 'bg-[#18395f] border-l-2 border-[#00b4d8]'
+                              : 'hover:bg-[#142a42]'
+                          }`}
+                        >
                           <td className="p-2 text-slate-400">{row.timeshift}</td>
                           <td className="p-2 font-bold text-cyan-300 select-all">{row.query}</td>
                           <td className="p-2 text-slate-400">{row.type}</td>
@@ -718,7 +971,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       </tr>
                     ) : (
                       threatRows.map((row, i) => (
-                        <tr key={i} className="hover:bg-[#142a42] cursor-pointer">
+                        <tr
+                          key={i}
+                          onClick={() => setSelectedSink(row.sink)}
+                          className={`transition-colors cursor-pointer ${
+                            selectedSink?.id === row.sink.id
+                              ? 'bg-[#18395f] border-l-2 border-[#00b4d8]'
+                              : 'hover:bg-[#142a42]'
+                          }`}
+                        >
                           <td className="p-2 text-slate-400">{row.timeshift}</td>
                           <td className="p-2">
                             <span className="bg-[#e74c3c] text-white px-1.5 py-0.5 rounded text-[10px] font-bold">
@@ -735,6 +996,600 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 </table>
               )}
             </div>
+            )}
+
+            {/* Slide-over HTTP & C2 Stream Inspector Drawer */}
+            {selectedSink && (
+              <div
+                id="http-inspector-drawer"
+                className="absolute inset-0 z-30 bg-[#071320] flex flex-col border-t border-[#143554] shadow-2xl overflow-hidden animate-in fade-in duration-150"
+              >
+                {/* 1. Header Strip */}
+                <div className="h-10 bg-[#0a1c2e] border-b border-[#143554] px-3 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {/* Method Badge */}
+                    {(() => {
+                      const { label, badgeClass } = getMethodBadge(selectedSink);
+                      return (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeClass} shrink-0`}>
+                          {label}
+                        </span>
+                      );
+                    })()}
+
+                    {/* Full URL & Copy Button */}
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span
+                        className="font-mono text-xs text-slate-100 font-semibold truncate select-all"
+                        title={normalizeUrl(selectedSink)}
+                      >
+                        {normalizeUrl(selectedSink)}
+                      </span>
+                      <button
+                        id="btn-copy-http-url"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard.writeText(normalizeUrl(selectedSink));
+                          showToast('URL copied to clipboard');
+                        }}
+                        className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+                        title="Copy full URL"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Status Badge */}
+                    {(() => {
+                      const { label, badgeClass } = getStatusBadge(selectedSink);
+                      return (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeClass} shrink-0`}>
+                          {label}
+                        </span>
+                      );
+                    })()}
+
+                    {/* Metadata Pills */}
+                    <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-slate-400 shrink-0">
+                      <span className="bg-[#12283e] px-1.5 py-0.5 rounded border border-[#1b3d5e]">
+                        T+{selectedSink.relative_sec.toFixed(2)}s
+                      </span>
+                      <span
+                        className="bg-[#12283e] text-cyan-400 px-1.5 py-0.5 rounded border border-[#1b3d5e] cursor-pointer hover:underline"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectPid && selectedSink.pid) onSelectPid(selectedSink.pid);
+                        }}
+                        title="Filter by this PID"
+                      >
+                        PID {selectedSink.pid}
+                      </span>
+                      <span className="bg-[#12283e] text-slate-200 px-1.5 py-0.5 rounded border border-[#1b3d5e] truncate max-w-[110px]">
+                        {selectedSink.process_name || session.sample?.name || 'target'}
+                      </span>
+                      <span className="bg-[#12283e] text-slate-300 px-1.5 py-0.5 rounded border border-[#1b3d5e]">
+                        {selectedSink.bytes} B
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Close Button */}
+                  <button
+                    id="btn-close-http-inspector"
+                    onClick={() => setSelectedSink(null)}
+                    className="p-1 text-slate-400 hover:text-white hover:bg-white/10 rounded transition cursor-pointer shrink-0 ml-2"
+                    title="Close Inspector (Esc)"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* 2. TLS & JA3 Fingerprint Bar (if TLS decrypted) */}
+                {(selectedSink.tls_decrypted || selectedSink.type === 'https') && (
+                  <div className="bg-[#0b243b]/90 border-b border-cyan-800/40 px-3 py-1.5 flex flex-wrap items-center justify-between text-[11px] font-mono gap-2 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <span className="flex items-center gap-1 text-emerald-400 font-bold bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded text-[10px]">
+                        <Unlock className="w-3 h-3 text-emerald-400" />
+                        <span>Decrypted by MitM Proxy</span>
+                      </span>
+                      <span className="text-slate-300">
+                        SNI: <strong className="text-white">{selectedSink.sni || 'N/A'}</strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-400">JA3:</span>
+                      <span
+                        className="text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-1.5 py-0.5 rounded text-[10px] truncate max-w-[200px] select-all cursor-pointer hover:border-cyan-500"
+                        title={`Full JA3: ${selectedSink.ja3_string || selectedSink.ja3 || 'N/A'}`}
+                        onClick={() => {
+                          if (selectedSink.ja3) {
+                            navigator.clipboard.writeText(selectedSink.ja3);
+                            showToast('JA3 fingerprint copied');
+                          }
+                        }}
+                      >
+                        {selectedSink.ja3 || 'N/A'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Suricata IDS Alerts Card (if present) */}
+                {selectedSink.ids_alerts && selectedSink.ids_alerts.length > 0 && (
+                  <div className="bg-rose-950/30 border-b border-rose-800/50 px-3 py-2 flex flex-col gap-1.5 shrink-0">
+                    <div className="flex items-center gap-2 text-rose-300 font-bold text-xs">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>Suricata IDS Alert Triggered ({selectedSink.ids_alerts.length})</span>
+                    </div>
+                    {selectedSink.ids_alerts.map((alt, idx) => (
+                      <div key={idx} className="bg-rose-900/20 border border-rose-700/40 rounded p-2 text-xs flex flex-col gap-1 font-mono">
+                        <div className="flex items-center justify-between">
+                          <span className="text-rose-200 font-bold font-sans">{alt.name}</span>
+                          <span className="text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30 px-1.5 py-0.5 rounded">
+                            SID: {alt.sid}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                          <span className="bg-rose-950 px-1.5 py-0.5 rounded text-rose-300 font-bold uppercase">
+                            {alt.severity || 'HIGH'}
+                          </span>
+                          <span>Category: <strong className="text-white">{alt.category}</strong></span>
+                          {alt.cve && (
+                            <span className="bg-amber-950/80 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded">
+                              {alt.cve}
+                            </span>
+                          )}
+                        </div>
+                        {alt.pattern && (
+                          <div className="text-[10px] text-slate-400 bg-black/40 px-2 py-1 rounded select-all font-mono">
+                            Pattern: {alt.pattern}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* 4. Drawer Main Tabs & Sub-Tabs */}
+                <div className="h-9 bg-[#091624] border-b border-[#143554] px-3 flex items-center justify-between text-xs shrink-0">
+                  <div className="flex items-center gap-2">
+                    <button
+                      id="tab-drawer-request"
+                      onClick={() => setSinkDrawerTab('request')}
+                      className={`flex items-center gap-1.5 px-3 py-1 font-semibold rounded text-xs transition cursor-pointer ${
+                        sinkDrawerTab === 'request'
+                          ? 'bg-[#18395f] text-cyan-300 border border-[#23538a]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span>📤 Request</span>
+                      <span className="text-[10px] font-mono bg-white/10 px-1 rounded">
+                        {Object.keys(selectedSink.headers || {}).length}
+                      </span>
+                    </button>
+
+                    <button
+                      id="tab-drawer-response"
+                      onClick={() => setSinkDrawerTab('response')}
+                      className={`flex items-center gap-1.5 px-3 py-1 font-semibold rounded text-xs transition cursor-pointer ${
+                        sinkDrawerTab === 'response'
+                          ? 'bg-[#18395f] text-cyan-300 border border-[#23538a]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span>📥 Response</span>
+                      <span className="text-[10px] font-mono bg-white/10 px-1 rounded">
+                        {selectedSink.response_body ? 'Body' : 'OK'}
+                      </span>
+                    </button>
+
+                    {selectedSink.ids_alerts && selectedSink.ids_alerts.length > 0 && (
+                      <button
+                        id="tab-drawer-ids"
+                        onClick={() => setSinkDrawerTab('ids')}
+                        className={`flex items-center gap-1.5 px-3 py-1 font-semibold rounded text-xs transition cursor-pointer ${
+                          sinkDrawerTab === 'ids'
+                            ? 'bg-rose-950/60 text-rose-300 border border-rose-600/50'
+                            : 'text-rose-400/70 hover:text-rose-200'
+                        }`}
+                      >
+                        <span>🚨 IDS Alerts</span>
+                        <span className="text-[10px] font-mono bg-rose-500/20 px-1 rounded">
+                          {selectedSink.ids_alerts.length}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Actions Toolbar */}
+                  <div className="flex items-center gap-2">
+                    {sinkDrawerTab === 'request' && (
+                      <>
+                        <button
+                          id="btn-cyberchef-request"
+                          onClick={() => {
+                            const payload = selectedSink.request_body || normalizeUrl(selectedSink);
+                            if (sendPayloadToCyberChef) sendPayloadToCyberChef(payload);
+                            if (onOpenCyberChef) onOpenCyberChef(payload);
+                            showToast('⚡ Sent Request to CyberChef');
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#153454] hover:bg-[#1d4773] text-cyan-300 border border-[#235182] text-xs font-mono font-medium transition cursor-pointer"
+                          title="Open CyberChef with request body"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Send Request to CyberChef</span>
+                        </button>
+
+                        <button
+                          id="btn-copy-curl"
+                          onClick={() => {
+                            navigator.clipboard.writeText(generateCurl(selectedSink));
+                            showToast('📋 Copied as cURL');
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#153454] hover:bg-[#1d4773] text-slate-200 border border-[#235182] text-xs font-mono font-medium transition cursor-pointer"
+                          title="Copy cURL command"
+                        >
+                          <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Copy as cURL</span>
+                        </button>
+                      </>
+                    )}
+
+                    {sinkDrawerTab === 'response' && (
+                      <>
+                        <button
+                          id="btn-cyberchef-response"
+                          onClick={() => {
+                            const payload = selectedSink.response_body || selectedSink.response || '';
+                            if (sendPayloadToCyberChef) sendPayloadToCyberChef(payload);
+                            if (onOpenCyberChef) onOpenCyberChef(payload);
+                            showToast('⚡ Sent Response to CyberChef');
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#153454] hover:bg-[#1d4773] text-cyan-300 border border-[#235182] text-xs font-mono font-medium transition cursor-pointer"
+                          title="Open CyberChef with response body"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Send Response to CyberChef</span>
+                        </button>
+
+                        <button
+                          id="btn-download-response-body"
+                          onClick={() => downloadResponseBody(selectedSink)}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#153454] hover:bg-[#1d4773] text-slate-200 border border-[#235182] text-xs font-mono font-medium transition cursor-pointer"
+                          title="Download response body file"
+                        >
+                          <Download className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Download Response Body</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* 5. Sub-Navigation (Headers vs Decrypted Body vs Raw) */}
+                {sinkDrawerTab === 'request' && (
+                  <div className="h-8 bg-[#071320] border-b border-[#143554] px-3 flex items-center justify-between text-xs shrink-0">
+                    <div className="flex items-center gap-2">
+                      <button
+                        id="tab-req-headers"
+                        onClick={() => setSinkSubTab('headers')}
+                        className={`px-2 py-0.5 rounded text-xs font-mono transition cursor-pointer ${
+                          sinkSubTab === 'headers' ? 'bg-[#183a61] text-white font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        📋 Headers ({Object.keys(selectedSink.headers || {}).length})
+                      </button>
+                      <button
+                        id="tab-req-body"
+                        onClick={() => setSinkSubTab('body')}
+                        className={`px-2 py-0.5 rounded text-xs font-mono transition cursor-pointer ${
+                          sinkSubTab === 'body' ? 'bg-[#183a61] text-white font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        📄 Decrypted Body {selectedSink.request_body ? `(${selectedSink.request_body.length} B)` : ''}
+                      </button>
+                      <button
+                        id="tab-req-raw"
+                        onClick={() => setSinkSubTab('raw')}
+                        className={`px-2 py-0.5 rounded text-xs font-mono transition cursor-pointer ${
+                          sinkSubTab === 'raw' ? 'bg-[#183a61] text-white font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        🔠 Raw HTTP
+                      </button>
+                    </div>
+
+                    {sinkSubTab === 'body' && selectedSink.request_body && (
+                      <div className="flex items-center gap-1 bg-[#0d2137] border border-[#1b436e] rounded p-0.5 text-[10px] font-mono">
+                        <button
+                          onClick={() => setBodyFormat('pretty')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'pretty' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Pretty JSON
+                        </button>
+                        <button
+                          onClick={() => setBodyFormat('raw')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'raw' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Raw Text
+                        </button>
+                        <button
+                          onClick={() => setBodyFormat('hex')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'hex' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Hex View
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {sinkDrawerTab === 'response' && (
+                  <div className="h-8 bg-[#071320] border-b border-[#143554] px-3 flex items-center justify-between text-xs shrink-0">
+                    <div className="flex items-center gap-2">
+                      <button
+                        id="tab-resp-headers"
+                        onClick={() => setSinkRespSubTab('headers')}
+                        className={`px-2 py-0.5 rounded text-xs font-mono transition cursor-pointer ${
+                          sinkRespSubTab === 'headers' ? 'bg-[#183a61] text-white font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        📋 Headers ({Object.keys(selectedSink.response_headers || {}).length})
+                      </button>
+                      <button
+                        id="tab-resp-body"
+                        onClick={() => setSinkRespSubTab('body')}
+                        className={`px-2 py-0.5 rounded text-xs font-mono transition cursor-pointer ${
+                          sinkRespSubTab === 'body' ? 'bg-[#183a61] text-white font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        📄 Decrypted Response {selectedSink.response_body ? `(${selectedSink.response_body.length} B)` : ''}
+                      </button>
+                    </div>
+
+                    {sinkRespSubTab === 'body' && selectedSink.response_body && (
+                      <div className="flex items-center gap-1 bg-[#0d2137] border border-[#1b436e] rounded p-0.5 text-[10px] font-mono">
+                        <button
+                          onClick={() => setBodyFormat('pretty')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'pretty' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Pretty JSON
+                        </button>
+                        <button
+                          onClick={() => setBodyFormat('raw')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'raw' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Raw Text
+                        </button>
+                        <button
+                          onClick={() => setBodyFormat('hex')}
+                          className={`px-2 py-0.5 rounded ${bodyFormat === 'hex' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+                        >
+                          Hex View
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 6. Main Tab Content Display */}
+                <div className="flex-1 overflow-y-auto p-3 font-mono text-xs">
+                  {/* REQUEST TAB */}
+                  {sinkDrawerTab === 'request' && (
+                    <>
+                      {/* Headers Sub-Tab */}
+                      {sinkSubTab === 'headers' && (
+                        <div className="border border-[#143554] rounded bg-[#091827] overflow-hidden">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-[#0e2338] text-slate-400 text-[10px] uppercase border-b border-[#143554]">
+                              <tr>
+                                <th className="p-2 w-1/3">Header Name</th>
+                                <th className="p-2">Header Value</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5 text-slate-300">
+                              {Object.entries(selectedSink.headers || {}).length === 0 ? (
+                                <tr>
+                                  <td colSpan={2} className="p-4 text-center text-slate-400 font-sans">
+                                    No headers recorded for this transaction.
+                                  </td>
+                                </tr>
+                              ) : (
+                                Object.entries(selectedSink.headers || {}).map(([k, v], idx) => (
+                                  <tr key={idx} className="hover:bg-white/5 group">
+                                    <td className="p-2 font-bold text-cyan-400">{k}</td>
+                                    <td className="p-2 select-all flex items-center justify-between gap-2">
+                                      <span className="truncate">{v}</span>
+                                      <button
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(v);
+                                          showToast(`Copied ${k}`);
+                                        }}
+                                        className="opacity-0 group-hover:opacity-100 p-1 hover:text-white text-slate-400 cursor-pointer"
+                                        title="Copy value"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {/* Body Sub-Tab */}
+                      {sinkSubTab === 'body' && (
+                        <div className="flex flex-col gap-2 h-full">
+                          {!selectedSink.request_body ? (
+                            <div className="flex-1 flex flex-col items-center justify-center p-8 text-slate-400 font-sans text-center bg-[#091827] border border-[#143554] rounded">
+                              <FileCode className="w-8 h-8 text-slate-500 mb-2" />
+                              <p className="font-semibold text-slate-300">No request body sent with this transaction.</p>
+                              <p className="text-xs text-slate-500 mt-1">
+                                GET requests and lightweight beacons typically do not transmit payload data in the HTTP body.
+                              </p>
+                            </div>
+                          ) : bodyFormat === 'hex' ? (
+                            <div className="border border-[#143554] rounded bg-[#050e18] p-2 overflow-x-auto">
+                              <table className="w-full text-left font-mono text-[11px] border-collapse">
+                                <thead className="text-slate-500 text-[10px] border-b border-white/5">
+                                  <tr>
+                                    <th className="py-1 px-2 w-20">Offset</th>
+                                    <th className="py-1 px-2">Hex Bytes (16 bytes/row)</th>
+                                    <th className="py-1 px-2 w-44">ASCII</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {formatHexView(selectedSink.request_body).map((line, idx) => (
+                                    <tr key={idx} className="hover:bg-white/5">
+                                      <td className="py-0.5 px-2 text-cyan-500">{line.offset}</td>
+                                      <td className="py-0.5 px-2 text-slate-200 tracking-wider select-all">{line.hex}</td>
+                                      <td className="py-0.5 px-2 text-emerald-300 tracking-wider select-all">{line.ascii}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <pre className="border border-[#143554] rounded bg-[#050e18] p-3 text-cyan-200 whitespace-pre-wrap break-all select-all overflow-y-auto max-h-[350px]">
+                              {formatPrettyJson(selectedSink.request_body)}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Raw HTTP Sub-Tab */}
+                      {sinkSubTab === 'raw' && (
+                        <pre className="border border-[#143554] rounded bg-[#050e18] p-3 text-slate-200 whitespace-pre-wrap break-all select-all overflow-y-auto max-h-[350px]">
+                          {generateRawHttp(selectedSink)}
+                        </pre>
+                      )}
+                    </>
+                  )}
+
+                  {/* RESPONSE TAB */}
+                  {sinkDrawerTab === 'response' && (
+                    <>
+                      {sinkRespSubTab === 'headers' && (
+                        <div className="border border-[#143554] rounded bg-[#091827] overflow-hidden">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-[#0e2338] text-slate-400 text-[10px] uppercase border-b border-[#143554]">
+                              <tr>
+                                <th className="p-2 w-1/3">Header Name</th>
+                                <th className="p-2">Header Value</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5 text-slate-300">
+                              {Object.entries(selectedSink.response_headers || {}).length === 0 ? (
+                                <tr>
+                                  <td colSpan={2} className="p-4 text-center text-slate-400 font-sans">
+                                    No response headers recorded for this transaction.
+                                  </td>
+                                </tr>
+                              ) : (
+                                Object.entries(selectedSink.response_headers || {}).map(([k, v], idx) => (
+                                  <tr key={idx} className="hover:bg-white/5 group">
+                                    <td className="p-2 font-bold text-cyan-400">{k}</td>
+                                    <td className="p-2 select-all flex items-center justify-between gap-2">
+                                      <span className="truncate">{v}</span>
+                                      <button
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(v);
+                                          showToast(`Copied ${k}`);
+                                        }}
+                                        className="opacity-0 group-hover:opacity-100 p-1 hover:text-white text-slate-400 cursor-pointer"
+                                        title="Copy value"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {sinkRespSubTab === 'body' && (
+                        <div className="flex flex-col gap-2 h-full">
+                          {!selectedSink.response_body ? (
+                            <div className="flex-1 flex flex-col items-center justify-center p-8 text-slate-400 font-sans text-center bg-[#091827] border border-[#143554] rounded">
+                              <FileCode className="w-8 h-8 text-slate-500 mb-2" />
+                              <p className="font-semibold text-slate-300">No decrypted response body recorded.</p>
+                              <p className="text-xs text-slate-500 mt-1">
+                                Response summary: {selectedSink.response || '200 OK'}
+                              </p>
+                            </div>
+                          ) : bodyFormat === 'hex' ? (
+                            <div className="border border-[#143554] rounded bg-[#050e18] p-2 overflow-x-auto">
+                              <table className="w-full text-left font-mono text-[11px] border-collapse">
+                                <thead className="text-slate-500 text-[10px] border-b border-white/5">
+                                  <tr>
+                                    <th className="py-1 px-2 w-20">Offset</th>
+                                    <th className="py-1 px-2">Hex Bytes (16 bytes/row)</th>
+                                    <th className="py-1 px-2 w-44">ASCII</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {formatHexView(selectedSink.response_body).map((line, idx) => (
+                                    <tr key={idx} className="hover:bg-white/5">
+                                      <td className="py-0.5 px-2 text-cyan-500">{line.offset}</td>
+                                      <td className="py-0.5 px-2 text-slate-200 tracking-wider select-all">{line.hex}</td>
+                                      <td className="py-0.5 px-2 text-emerald-300 tracking-wider select-all">{line.ascii}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <pre className="border border-[#143554] rounded bg-[#050e18] p-3 text-emerald-300 whitespace-pre-wrap break-all select-all overflow-y-auto max-h-[350px]">
+                              {formatPrettyJson(selectedSink.response_body)}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* IDS ALERTS TAB */}
+                  {sinkDrawerTab === 'ids' && (
+                    <div className="flex flex-col gap-2">
+                      {selectedSink.ids_alerts && selectedSink.ids_alerts.length > 0 ? (
+                        selectedSink.ids_alerts.map((alt, idx) => (
+                          <div key={idx} className="bg-rose-950/20 border border-rose-700/50 rounded p-3 flex flex-col gap-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-sm font-bold text-rose-300">{alt.name}</span>
+                              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded text-xs">
+                                SID {alt.sid}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div>Severity: <strong className="text-rose-400 uppercase">{alt.severity}</strong></div>
+                              <div>Category: <strong className="text-white">{alt.category}</strong></div>
+                              {alt.cve && <div>CVE: <strong className="text-amber-300">{alt.cve}</strong></div>}
+                              {alt.mitre_technique && <div>MITRE ATT&CK: <strong className="text-cyan-300">{alt.mitre_technique}</strong></div>}
+                            </div>
+                            {alt.pattern && (
+                              <div className="text-xs text-slate-300 bg-black/40 p-2 rounded">
+                                Rule Pattern: <code>{alt.pattern}</code>
+                              </div>
+                            )}
+                            {alt.evidence && (
+                              <div className="text-xs text-slate-300 bg-black/40 p-2 rounded">
+                                Matched Evidence: <code>{alt.evidence}</code>
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <div className="text-center p-8 text-slate-400">No IDS alerts triggered for this transaction.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}

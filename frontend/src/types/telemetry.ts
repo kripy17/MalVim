@@ -117,6 +117,7 @@ export interface IdsAlert {
   pattern?: string;
   mitre_technique?: string;
   evidence?: string;
+  cve?: string;
 }
 
 export interface NetworkSinkEntry {
@@ -132,11 +133,17 @@ export interface NetworkSinkEntry {
   ids_alerts?: IdsAlert[];
   tls_decrypted?: boolean;
   sni?: string;
+  ja3?: string;
+  ja3_string?: string;
   request_body?: string;
   response_body?: string;
   headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
   method?: string;
   path?: string;
+  threat_score?: number;
+  ioc_type?: string;
+  process_name?: string;
 }
 
 export interface CapaCapabilityMatch {

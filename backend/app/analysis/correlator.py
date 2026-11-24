@@ -160,24 +160,58 @@ def build_process_tree(
         )
         nodes[pid] = node
 
+    def is_detonation_proc(node: ProcessNodeData) -> bool:
+        if any(t in node.tags for t in ("sample_root", "execution:entry", "payload:dropped")):
+            return True
+        if "/tmp/" in node.exe or "/dev/shm/" in node.exe or "/var/tmp/" in node.exe:
+            return True
+        if node.risk in ("malicious", "suspicious"):
+            return True
+        return False
+
     # Correlate network sinks to processes
     if network_sinks:
         for sink in network_sinks:
-            # If sink already has PID and is tracked
-            if sink.pid in nodes:
+            # If sink already has valid non-init PID and is tracked
+            if sink.pid and sink.pid > 1 and sink.pid in nodes:
                 nodes[sink.pid].eventCount += 1
                 if sink.status == "sinked" and nodes[sink.pid].risk == "clean":
                     nodes[sink.pid].risk = "info"
             else:
-                # Find the active process around sink.relative_sec
-                active_pids = [
-                    p for p, n in nodes.items()
-                    if n.startTimeSec <= sink.relative_sec and (n.endTimeSec is None or n.endTimeSec >= sink.relative_sec)
+                # Find candidate active processes around sink.relative_sec, ignoring PID <= 1 (init/network daemons)
+                active_candidates = [
+                    (p, n) for p, n in nodes.items()
+                    if p > 1 and n.startTimeSec <= sink.relative_sec and (n.endTimeSec is None or n.endTimeSec >= sink.relative_sec)
                 ]
-                if active_pids:
-                    matched_pid = active_pids[0]
+                if not active_candidates:
+                    active_candidates = [(p, n) for p, n in nodes.items() if p > 1]
+
+                if active_candidates:
+                    def score_candidate(item: tuple[int, ProcessNodeData]) -> int:
+                        p, n = item
+                        score = 0
+                        # 1. Match process name if available on sink
+                        if sink.process_name:
+                            pname = sink.process_name.lower().strip()
+                            if pname and (pname in n.name.lower() or pname in n.exe.lower() or pname in n.cmdline.lower()):
+                                score += 5000
+                        # 2. Detonation branch / risk
+                        if is_detonation_proc(n):
+                            score += 2000
+                        if n.risk == "malicious":
+                            score += 1000
+                        elif n.risk == "suspicious":
+                            score += 500
+                        # 3. Prefer process that started closest to the sink
+                        score += min(500, int(n.startTimeSec * 10))
+                        return score
+
+                    active_candidates.sort(key=score_candidate, reverse=True)
+                    matched_pid = active_candidates[0][0]
                     nodes[matched_pid].eventCount += 1
                     sink.pid = matched_pid
+                    if not sink.process_name:
+                        sink.process_name = nodes[matched_pid].name or nodes[matched_pid].exe
 
     # Assemble hierarchy
     root_nodes: list[ProcessNodeData] = []

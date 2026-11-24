@@ -189,12 +189,15 @@ class HttpSink:
                 logger.debug("C2 fingerprint check error: %s", fp_err)
 
             # Handle CONNECT proxy tunneling or HTTP response
+            resp_headers_dict: dict[str, str] = {}
             if method == "CONNECT":
+                body_content = b""
                 response = b"HTTP/1.1 200 Connection Established\r\n\r\n"
                 writer.write(response)
                 await writer.drain()
             elif c2_match:
                 status_code, resp_hdrs, body_content, delay_ms = c2_match
+                resp_headers_dict = dict(resp_hdrs)
                 if delay_ms > 0:
                     await asyncio.sleep(delay_ms / 1000.0)
                 status_line = f"HTTP/1.1 {status_code} OK\r\n" if status_code == 200 else f"HTTP/1.1 {status_code} Response\r\n"
@@ -207,12 +210,18 @@ class HttpSink:
                 await writer.drain()
             else:
                 body_content = b'{"status":"ok","sink":"malvim","code":200}\n'
+                resp_headers_dict = {
+                    "server": "nginx/1.22.0",
+                    "content-type": "application/json",
+                    "content-length": str(len(body_content)),
+                    "connection": "close",
+                }
                 resp_headers = (
                     f"HTTP/1.1 200 OK\r\n"
-                    f"Server: nginx/1.22.0\r\n"
-                    f"Content-Type: application/json\r\n"
-                    f"Content-Length: {len(body_content)}\r\n"
-                    f"Connection: close\r\n\r\n"
+                    f"Server: {resp_headers_dict['server']}\r\n"
+                    f"Content-Type: {resp_headers_dict['content-type']}\r\n"
+                    f"Content-Length: {resp_headers_dict['content-length']}\r\n"
+                    f"Connection: {resp_headers_dict['connection']}\r\n\r\n"
                 ).encode("ascii")
                 response = resp_headers + body_content
                 writer.write(response)
@@ -273,6 +282,9 @@ class HttpSink:
             elif c2_match and c2_match[0] != 200:
                 resp_status_text = f"{c2_match[0]} Custom C2 Response"
 
+            request_body_str = body_bytes.decode("utf-8", errors="replace") if body_bytes else None
+            response_body_str = body_content.decode("utf-8", errors="replace") if body_content else None
+
             sink_entry = NetworkSinkEntry(
                 id=str(uuid.uuid4())[:8],
                 timestamp=now_iso,
@@ -282,6 +294,12 @@ class HttpSink:
                 response=resp_status_text,
                 bytes=total_header_bytes + len(body_bytes) + len(response),
                 status="sinked",
+                headers=headers,
+                response_headers=resp_headers_dict,
+                request_body=request_body_str,
+                response_body=response_body_str,
+                method=method,
+                path=path,
             )
 
             target_details = {

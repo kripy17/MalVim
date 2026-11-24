@@ -59,10 +59,12 @@ class NetworkSinkEntry:
     request_body: str | None = None
     response_body: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    response_headers: dict[str, str] = field(default_factory=dict)
     method: str = ""
     path: str = ""
     threat_score: int = 0
     ioc_type: str = ""
+    process_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -87,10 +89,12 @@ class NetworkSinkEntry:
             request_body=data.get("request_body"),
             response_body=data.get("response_body"),
             headers=dict(data.get("headers", {})),
+            response_headers=dict(data.get("response_headers", {})),
             method=str(data.get("method", "")),
             path=str(data.get("path", "")),
             threat_score=int(data.get("threat_score", 0)),
             ioc_type=str(data.get("ioc_type", "")),
+            process_name=str(data.get("process_name", "")),
         )
 
 
