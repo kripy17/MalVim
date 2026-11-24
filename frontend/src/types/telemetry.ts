@@ -93,6 +93,7 @@ export interface ProcessNode {
   pid: number;
   ppid: number | null;
   name: string;
+  comm?: string;
   exe: string;
   cmdline: string;
   startTimeSec: number;

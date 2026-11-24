@@ -151,12 +151,9 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
         (t) => t === 'sample_root' || t === 'execution:entry' || t === 'payload:dropped'
       ) || node.eventCount > 0;
 
-    const isSampleEntry = node.tags.some((t) => t === 'sample_root' || t === 'execution:entry');
-
     const parent = node.ppid ? nodeMap.get(node.ppid) : null;
-    const parentIsDetonation = parent ? hasDetonationActivity(parent) : false;
 
-    if (!isSampleEntry && parent && parent.pid !== node.pid && (!isDetonationRoot || parentIsDetonation)) {
+    if (parent && parent.pid !== node.pid) {
       if (!parent.children.some((c) => c.pid === node.pid)) {
         parent.children.push(node);
       }

@@ -21,7 +21,8 @@ import {
   VerdictSummary,
   EventCategory,
 } from '../../types/telemetry';
-import { ProcessTreeDag, DEMO_PROCESS_TREE } from './ProcessTreeDag';
+import { ProcessTreeDag, DEMO_PROCESS_TREE, findNodeByPid } from './ProcessTreeDag';
+import { ProcessDetailsDrawer } from './ProcessDetailsDrawer';
 import { EventTimeline } from './EventTimeline';
 import { NetworkSinksView } from './NetworkSinksView';
 import { AttackMatrixView } from './AttackMatrixView';
@@ -55,6 +56,7 @@ interface CausalityDeckProps {
   onTabChange?: (tab: CausalityTabType) => void;
   onDetonateChild?: (childData: any) => void;
   selectedProcessName?: string | null;
+  sampleName?: string;
 }
 
 export const CausalityDeck: React.FC<CausalityDeckProps> = ({
@@ -75,12 +77,39 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   onTabChange,
   onDetonateChild,
   selectedProcessName,
+  sampleName,
 }) => {
   const [internalTab, setInternalTab] = useState<CausalityTabType>('dag');
   const currentTab = activeTab !== undefined ? activeTab : internalTab;
   const handleSelectTab = (t: CausalityTabType) => {
     if (onTabChange) onTabChange(t);
     else setInternalTab(t);
+  };
+
+  // Hoist process inspector to cover entire right deck when a process is selected
+  const selectedNode = useMemo(() => {
+    if (selectedPid === null) return null;
+    return findNodeByPid(tree, selectedPid);
+  }, [tree, selectedPid]);
+
+  const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
+  const [isKillingPid, setIsKillingPid] = useState(false);
+
+  const handleKillProcess = async (pid: number) => {
+    if (!sessionId || isKillingPid) return;
+    setIsKillingPid(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/processes/${pid}/kill`, {
+        method: 'POST',
+      });
+      if (resp.ok) {
+        setKilledPids((prev) => new Set(prev).add(pid));
+      }
+    } catch (err) {
+      console.error('Failed to kill process:', err);
+    } finally {
+      setIsKillingPid(false);
+    }
   };
 
   const totalDagNodes = useMemo(() => {
@@ -114,7 +143,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   }, [verdict]);
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-[#080C14]">
+    <div className="flex flex-col h-full overflow-hidden bg-[#080C14] relative">
       {/* Process Tab Bar - Authentic ANY.RUN L4530 */}
       <div className="proc-tab-bar shrink-0 select-none">
         <div className="proc-tabs-left overflow-x-auto min-w-0 flex-1">
@@ -282,6 +311,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
               sessionId={sessionId}
               osProfile={osProfile}
               searchQuery={searchQuery}
+              sampleName={sampleName}
             />
           </PanelErrorBoundary>
         )}
@@ -375,6 +405,20 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           </PanelErrorBoundary>
         )}
       </div>
+
+      {/* Full-Height Slide-Over Process Details Drawer (Overlays entire CausalityDeck including outer proc-tab-bar) */}
+      {selectedNode && (
+        <ProcessDetailsDrawer
+          node={selectedNode}
+          tree={tree}
+          events={events}
+          networkSinks={networkSinks}
+          onClose={() => onSelectPid(null)}
+          onSelectPid={onSelectPid}
+          onKillPid={handleKillProcess}
+          isKilled={killedPids.has(selectedNode.pid)}
+        />
+      )}
     </div>
   );
 };

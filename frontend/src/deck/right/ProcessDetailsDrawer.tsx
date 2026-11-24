@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X,
@@ -97,6 +97,17 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     setTimeout(() => setCopiedCmd(false), 2000);
   };
 
+  // Listen for Escape key to close process inspector
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   // 1. Build recursive Ancestry / Lineage
   const lineage = useMemo(() => {
     const byPid = new Map<number, ProcessNode>();
@@ -121,6 +132,16 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     }
     return chain;
   }, [node, tree]);
+
+  // Immediate parent and lineage attribution for script wrappers (e.g. sh executing .sh sample)
+  const immediateParent = useMemo(() => {
+    return lineage.length > 0 ? lineage[lineage.length - 1] : null;
+  }, [lineage]);
+
+  const parentNetworkSinks = useMemo(() => {
+    if (!immediateParent) return [];
+    return networkSinks.filter((s) => s.pid === immediateParent.pid);
+  }, [networkSinks, immediateParent]);
 
   // 2. Count Process-Specific Artifacts strictly from real events & sinks
   const procEvents = useMemo(() => {
@@ -688,6 +709,30 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                   {node.cmdline || node.exe || 'No command line recorded'}
                 </div>
               </div>
+
+              {/* Script Lineage Activity Notice */}
+              {immediateParent && parentNetworkSinks.length > 0 && (
+                <div className="mt-2.5 p-2 rounded bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs font-mono">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-amber-200 font-bold text-[10.5px] block">
+                        ⚡ Script Lineage Activity Detected
+                      </span>
+                      <span className="text-slate-400 text-[10px] truncate block">
+                        Parent <strong className="text-white">{immediateParent.name}</strong> (PID {immediateParent.pid}) executed {parentNetworkSinks.length} network request(s) for this script.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectPid(immediateParent.pid)}
+                    className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                  >
+                    Switch to PID {immediateParent.pid} →
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Col 2: Actionable Security Counters (Interactive Jump to Tabs) */}
@@ -738,7 +783,15 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                     <span>Network Sockets</span>
                   </span>
                   <strong id="pdr-cnt-net" className="text-rose-400 shrink-0 font-mono">
-                    {netCount}
+                    {netCount > 0 ? (
+                      netCount
+                    ) : parentNetworkSinks.length > 0 ? (
+                      <span className="text-amber-400 font-bold" title={`${parentNetworkSinks.length} sink(s) executed by parent ${immediateParent?.name}`}>
+                        0 <span className="text-[9px] text-amber-300 font-normal">({parentNetworkSinks.length} in parent)</span>
+                      </span>
+                    ) : (
+                      0
+                    )}
                   </strong>
                 </div>
 
@@ -949,9 +1002,74 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
 
           <div className="flex-1 overflow-auto bg-[#03080e] border border-[#143554] rounded">
             {processNetworkSinks.length === 0 && processNetworkEvents.length === 0 ? (
-              <div className="p-8 text-center text-slate-400 font-sans text-xs">
-                No outbound network sockets, HTTP requests, or DNS queries recorded for PID {node.pid}.
-              </div>
+              parentNetworkSinks.length > 0 ? (
+                <div className="flex flex-col h-full overflow-hidden">
+                  <div className="p-2.5 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="text-amber-200 text-xs font-mono">
+                        No direct sockets on PID {node.pid}. Displaying <strong>{parentNetworkSinks.length}</strong> inherited network sink(s) from parent process <strong className="text-white">{immediateParent?.name}</strong> (PID {immediateParent?.pid}).
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPid(immediateParent!.pid)}
+                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10.5px] font-bold cursor-pointer transition-colors shrink-0"
+                    >
+                      Switch to Parent PID {immediateParent?.pid} →
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                        <tr>
+                          <th className="p-2 w-20">PROTO</th>
+                          <th className="p-2">DESTINATION / SINK</th>
+                          <th className="p-2">REQUEST / PAYLOAD</th>
+                          <th className="p-2 w-32">STATUS / RESPONSE</th>
+                          <th className="p-2 w-36">PROVENANCE</th>
+                          <th className="p-2 w-28 text-right">ACTION</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#143554] text-slate-300">
+                        {parentNetworkSinks.map((sink, idx) => (
+                          <tr key={`parent-sink-${idx}`} className="hover:bg-[#0c243d]/50 transition-colors bg-amber-500/5">
+                            <td className="p-2 font-bold text-cyan-400 uppercase">{sink.type}</td>
+                            <td className="p-2 text-white font-mono break-all select-all">
+                              {sink.sni || sink.request || '—'}
+                            </td>
+                            <td className="p-2 text-slate-300 font-mono break-all select-all">
+                              {sink.request}
+                            </td>
+                            <td className="p-2 font-mono text-cyan-300">
+                              {sink.response || '—'}
+                            </td>
+                            <td className="p-2">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-bold">
+                                Script Lineage (PID {immediateParent?.pid})
+                              </span>
+                            </td>
+                            <td className="p-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleSendToCyberChef(sink.request_body || sink.request || sink.response || '')}
+                                className="px-2 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/35 text-[#00b4d8] border border-[#00b4d8]/40 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="Extract and decode payload in CyberChef"
+                              >
+                                🍳 Chef
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-8 text-center text-slate-400 font-sans text-xs">
+                  No outbound network sockets, HTTP requests, or DNS queries recorded for PID {node.pid}.
+                </div>
+              )
             ) : (
               <table className="w-full text-left text-[11px]">
                 <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">

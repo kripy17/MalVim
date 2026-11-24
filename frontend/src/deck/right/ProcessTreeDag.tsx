@@ -35,7 +35,6 @@ import {
   AnalysisEvent,
   NetworkSinkEntry,
 } from '../../types/telemetry';
-import { ProcessDetailsDrawer } from './ProcessDetailsDrawer';
 
 export const DEMO_PROCESS_TREE: ProcessNode[] = [];
 
@@ -50,6 +49,7 @@ interface ProcessTreeDagProps {
   searchQuery?: string;
   osProfile?: string;
   selectedProcessName?: string | null;
+  sampleName?: string;
 }
 
 interface FlattenedProcess {
@@ -176,7 +176,7 @@ function flattenProcessTree(
 }
 
 // Find a node by PID in the hierarchy
-function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | null {
+export function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | null {
   for (const n of nodes) {
     if (n.pid === pid) return n;
     if (n.children && n.children.length > 0) {
@@ -187,30 +187,115 @@ function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | null {
   return null;
 }
 
-// Check if a process node or any of its descendants belongs to the malware execution branch
-function isMalwareLineage(node: ProcessNode): boolean {
-  if (
-    node.risk === 'malicious' ||
-    node.risk === 'suspicious' ||
-    (node.exe && node.exe.includes('/tmp')) ||
-    (node.cmdline && node.cmdline.includes('/tmp')) ||
-    (node.tags &&
+export const SYSTEM_DAEMON_NAMES = new Set([
+  'systemd', 'init', 'kthreadd', 'ksoftirqd', 'kworker', 'rcu_sched', 'migration',
+  'syslogd', 'klogd', 'acpid', 'dhcpcd', 'udevd', 'systemd-udevd', 'dbus-daemon',
+  'cron', 'crond', 'sshd', 'getty', 'login', 'network', 'smbd', 'nmbd',
+  'system', 'smss.exe', 'csrss.exe', 'wininit.exe', 'services.exe', 'lsass.exe',
+  'svchost.exe', 'fontdrvhost.exe', 'dwm.exe', 'spoolsv.exe'
+]);
+
+export const SHELL_LAUNCHER_NAMES = new Set([
+  'sh', 'bash', 'ash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh',
+  'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe'
+]);
+
+function collectAllNodes(nodes: ProcessNode[]): ProcessNode[] {
+  const list: ProcessNode[] = [];
+  const walk = (items: ProcessNode[]) => {
+    for (const item of items) {
+      list.push(item);
+      if (item.children && item.children.length > 0) walk(item.children);
+    }
+  };
+  walk(nodes);
+  return list;
+}
+
+// Identify true sample node without misattributing OS init / PID 1 daemons
+export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): ProcessNode | null {
+  const allNodes = collectAllNodes(nodes);
+  if (allNodes.length === 0) return null;
+
+  let bestNode: ProcessNode | null = null;
+  let bestScore = -Infinity;
+
+  const cleanSample = (sampleName || '').toLowerCase().trim();
+
+  for (const node of allNodes) {
+    if (node.pid <= 1) continue; // Never classify PID 0 or PID 1 as the sample root
+
+    let score = 0;
+    const nameLower = (node.name || '').toLowerCase();
+    const commLower = (node.comm || '').toLowerCase();
+    const exeLower = (node.exe || '').toLowerCase();
+    const cmdLower = (node.cmdline || '').toLowerCase();
+
+    // Known system daemon penalty
+    if (SYSTEM_DAEMON_NAMES.has(nameLower) || SYSTEM_DAEMON_NAMES.has(commLower)) {
+      score -= 1000;
+    }
+
+    // Explicit sample root tags from telemetry
+    if (node.tags && (node.tags.includes('sample_root') || node.tags.includes('execution:entry'))) {
+      score += 1000;
+    }
+
+    // Match against session sample name
+    if (cleanSample && cleanSample !== 'sample.bin' && cleanSample !== 'sample') {
+      if (nameLower === cleanSample || commLower === cleanSample) {
+        score += 800;
+      } else if (exeLower.endsWith('/' + cleanSample) || exeLower.endsWith('\\' + cleanSample)) {
+        score += 800;
+      } else if (cmdLower.includes(cleanSample)) {
+        score += 600;
+      }
+    }
+
+    // Risk scoring
+    if (node.risk === 'malicious') score += 150;
+    else if (node.risk === 'suspicious') score += 50;
+
+    // Command-line indicators of detonation
+    if (
+      cmdLower.startsWith('./') ||
+      cmdLower.includes('/tmp/') ||
+      cmdLower.includes('/dev/shm/') ||
+      cmdLower.includes('users\\') ||
+      cmdLower.includes('appdata\\')
+    ) {
+      score += 100;
+    }
+
+    // Other malicious tags
+    if (
+      node.tags &&
       node.tags.some(
         (t) =>
-          t === 'sample_root' ||
-          t === 'execution:entry' ||
           t === 'payload:dropped' ||
-          t === 'time-based-evasion' ||
           t === 'ransomware' ||
-          t === 'injection'
-      ))
-  ) {
-    return true;
+          t === 'injection' ||
+          t === 'time-based-evasion'
+      )
+    ) {
+      score += 120;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestNode = node;
+    }
   }
-  if (node.children && node.children.length > 0) {
-    return node.children.some(isMalwareLineage);
+
+  // If no node scored positive, fall back to first non-daemon non-PID-1 node
+  if (!bestNode || bestScore <= -500) {
+    const nonDaemon = allNodes.find(
+      (n) => n.pid > 1 && !SYSTEM_DAEMON_NAMES.has(n.name.toLowerCase())
+    );
+    return nonDaemon || allNodes[0] || null;
   }
-  return false;
+
+  return bestNode;
 }
 
 export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
@@ -224,6 +309,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   searchQuery = '',
   osProfile,
   selectedProcessName,
+  sampleName,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeInspectorTab, setActiveInspectorTab] = useState<'info' | 'network' | 'files' | 'registry' | 'mitre' | 'strings' | 'peel' | 'evasion'>('info');
@@ -254,42 +340,75 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
 
   const effectivePid = selectedPid;
 
-  // Classify roots into Malware Tree vs Background System Daemons
-  const { malwareRoots, systemRoots, sampleRootNode } = useMemo(() => {
-    const mRoots: ProcessNode[] = [];
-    const sRoots: ProcessNode[] = [];
+  // Classify tree into true sample malware execution branch vs background system daemons
+  const { sampleRootNode, malwareBranchRoot, flattenedMalwareList, flattenedSystemList } = useMemo(() => {
+    if (effectiveTree.length === 0) {
+      return {
+        sampleRootNode: null,
+        malwareBranchRoot: null,
+        flattenedMalwareList: [],
+        flattenedSystemList: [],
+      };
+    }
 
-    for (const root of effectiveTree) {
-      if (isMalwareLineage(root)) {
-        mRoots.push(root);
-      } else {
-        sRoots.push(root);
+    const actualSampleNode = findTrueSampleNode(effectiveTree, sampleName);
+    if (!actualSampleNode) {
+      return {
+        sampleRootNode: null,
+        malwareBranchRoot: null,
+        flattenedMalwareList: flattenProcessTree(effectiveTree),
+        flattenedSystemList: [],
+      };
+    }
+
+    // Determine the malware branch root:
+    // If the sample node was launched by a shell wrapper (e.g. PID 1965 sh running ./credential_stealer.sh)
+    // whose PID > 1, make that shell launcher the branch root so the invocation lineage is visible.
+    let branchRoot = actualSampleNode;
+    if (actualSampleNode.ppid && actualSampleNode.ppid > 1) {
+      const parentNode = findNodeByPid(effectiveTree, actualSampleNode.ppid);
+      if (parentNode && parentNode.pid > 1) {
+        const pName = (parentNode.name || '').toLowerCase();
+        const pComm = (parentNode.comm || '').toLowerCase();
+        if (SHELL_LAUNCHER_NAMES.has(pName) || SHELL_LAUNCHER_NAMES.has(pComm)) {
+          branchRoot = parentNode;
+        }
       }
     }
 
-    // Fallback: If no root flagged as malware (e.g. initial start or clean sample), treat the first root as sample root
-    if (mRoots.length === 0 && effectiveTree.length > 0) {
-      mRoots.push(effectiveTree[0]);
-      sRoots.splice(0, 1);
+    // Ensure actualSampleNode is linked under branchRoot if detached
+    if (branchRoot !== actualSampleNode && !branchRoot.children.some((c) => c.pid === actualSampleNode.pid)) {
+      branchRoot = {
+        ...branchRoot,
+        children: [...(branchRoot.children || []), actualSampleNode],
+      };
     }
 
-    const sampleRoot = mRoots.length > 0 ? mRoots[0] : null;
+    // Collect all PIDs in the malware branch (branchRoot and all its recursive descendants)
+    const malwarePids = new Set<number>();
+    const collectPids = (n: ProcessNode) => {
+      malwarePids.add(n.pid);
+      if (n.children && n.children.length > 0) {
+        n.children.forEach(collectPids);
+      }
+    };
+    collectPids(branchRoot);
+    collectPids(actualSampleNode);
+
+    // Flatten the malware branch only
+    const malwareFlattened = flattenProcessTree([branchRoot]);
+
+    // Flatten entire effectiveTree, then filter out any nodes in malwarePids to isolate system daemons
+    const allFlattened = flattenProcessTree(effectiveTree);
+    const systemFlattened = allFlattened.filter(({ node }) => !malwarePids.has(node.pid));
 
     return {
-      malwareRoots: mRoots,
-      systemRoots: sRoots,
-      sampleRootNode: sampleRoot,
+      sampleRootNode: actualSampleNode,
+      malwareBranchRoot: branchRoot,
+      flattenedMalwareList: malwareFlattened,
+      flattenedSystemList: systemFlattened,
     };
-  }, [effectiveTree]);
-
-  // Flattened lists
-  const flattenedMalwareList = useMemo(() => {
-    return flattenProcessTree(malwareRoots);
-  }, [malwareRoots]);
-
-  const flattenedSystemList = useMemo(() => {
-    return flattenProcessTree(systemRoots);
-  }, [systemRoots]);
+  }, [effectiveTree, sampleName]);
 
   const displayedList = useMemo(() => {
     const baseList = treeMode === 'malware' ? flattenedMalwareList : flattenProcessTree(effectiveTree);
@@ -758,20 +877,6 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
           )}
           </div>
         </div>
-      )}
-
-      {/* Rich Process Details Drawer Overlay */}
-      {selectedNode && (
-        <ProcessDetailsDrawer
-          node={selectedNode}
-          tree={effectiveTree}
-          events={events}
-          networkSinks={networkSinks}
-          onClose={() => onSelectPid(null)}
-          onSelectPid={(pid) => onSelectPid(pid)}
-          onKillPid={handleKillProcess}
-          isKilled={killedPids.has(selectedNode.pid)}
-        />
       )}
     </div>
   );

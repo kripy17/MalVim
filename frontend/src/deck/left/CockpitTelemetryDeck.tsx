@@ -11,8 +11,9 @@ import {
   Copy,
   ExternalLink,
   RefreshCw,
+  Zap,
 } from 'lucide-react';
-import { AnalysisEvent, NetworkSinkEntry, SessionInfo } from '../../types/telemetry';
+import { AnalysisEvent, NetworkSinkEntry, SessionInfo, ProcessNode } from '../../types/telemetry';
 
 interface DroppedArtifactInfo {
   path?: string;
@@ -33,6 +34,7 @@ interface CockpitTelemetryDeckProps {
   selectedProcessName?: string | null;
   onSelectPid?: (pid: number | null) => void;
   onOpenCyberChef?: (payload: string) => void;
+  processTree?: ProcessNode[];
 }
 
 type MainDeckTab = 'net' | 'files' | 'debug';
@@ -47,6 +49,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   selectedProcessName,
   onSelectPid,
   onOpenCyberChef,
+  processTree,
 }) => {
   const [activeDeckTab, setActiveDeckTab] = useState<MainDeckTab>('net');
   const [activeNetTab, setActiveNetTab] = useState<NetSubTab>('http');
@@ -68,6 +71,56 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
 
   const pidHasZeroConnections =
     selectedPid !== null && selectedPid !== undefined && effectiveNetworkSinks.length === 0;
+
+  // Detect if parent process in script lineage executed network sinks
+  const parentAttribution = useMemo(() => {
+    if (!selectedPid) return null;
+    let parentPid: number | null = null;
+    let parentName = '';
+
+    const findParentInTree = (nodes: ProcessNode[]): ProcessNode | null => {
+      for (const n of nodes) {
+        if (n.children && n.children.some((c) => c.pid === selectedPid)) {
+          return n;
+        }
+        if (n.children && n.children.length > 0) {
+          const res = findParentInTree(n.children);
+          if (res) return res;
+        }
+      }
+      return null;
+    };
+
+    if (processTree && processTree.length > 0) {
+      const pNode = findParentInTree(processTree);
+      if (pNode) {
+        parentPid = pNode.pid;
+        parentName = pNode.name || pNode.comm || `PID ${pNode.pid}`;
+      }
+    }
+
+    if (parentPid === null) {
+      const matchEv = events.find((e) => e.actor.pid === selectedPid);
+      if (matchEv?.actor.ppid) {
+        parentPid = matchEv.actor.ppid;
+        const pEv = events.find((e) => e.actor.pid === parentPid);
+        parentName = pEv?.actor.exe || pEv?.actor.cmdline || `PID ${parentPid}`;
+      }
+    }
+
+    if (parentPid !== null && parentPid !== undefined) {
+      const pSinks = networkSinks.filter((s) => s.pid === parentPid);
+      if (pSinks.length > 0) {
+        return {
+          parentPid,
+          parentName: parentName || `PID ${parentPid}`,
+          sinkCount: pSinks.length,
+        };
+      }
+    }
+
+    return null;
+  }, [selectedPid, processTree, events, networkSinks]);
 
   // Extract HTTP requests from actual network sinks
   const httpRows = useMemo(() => {
@@ -350,25 +403,53 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
             {/* If selected PID has 0 network activity across all protocols */}
             {pidHasZeroConnections ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center font-mono select-none bg-[#07121e]/80">
-                <div className="w-10 h-10 rounded-full bg-slate-800/80 border border-[#143554] flex items-center justify-center mb-3 text-slate-400">
-                  <Globe className="w-5 h-5 text-cyan-400/80" />
+                <div
+                  className={`w-10 h-10 rounded-full border flex items-center justify-center mb-3 ${
+                    parentAttribution
+                      ? 'bg-amber-500/10 border-amber-500/40 text-amber-400'
+                      : 'bg-slate-800/80 border-[#143554] text-slate-400'
+                  }`}
+                >
+                  {parentAttribution ? (
+                    <Zap className="w-5 h-5 text-amber-400" />
+                  ) : (
+                    <Globe className="w-5 h-5 text-cyan-400/80" />
+                  )}
                 </div>
                 <div className="text-sm font-semibold text-slate-200 mb-1">
-                  No network activity for PID {selectedPid} ({selectedProcessName || 'Process'}).
+                  No direct network sockets for PID {selectedPid} ({selectedProcessName || 'Process'}).
                 </div>
                 <div className="text-xs text-slate-400 max-w-md mb-4 font-sans">
-                  This process executed locally without generating intercepted DNS queries, HTTP flows, or socket connections.
+                  {parentAttribution ? (
+                    <span className="text-amber-200/90 font-mono">
+                      ⚡ Script Lineage: Parent process <strong className="text-white">{parentAttribution.parentName}</strong> (PID {parentAttribution.parentPid}) performed <strong>{parentAttribution.sinkCount}</strong> network request(s) on behalf of this script.
+                    </span>
+                  ) : (
+                    'This process executed locally without generating intercepted DNS queries, HTTP flows, or socket connections.'
+                  )}
                 </div>
-                {onSelectPid && (
-                  <button
-                    id="btn-view-all-session-connections"
-                    onClick={() => onSelectPid(null)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/25 text-[#00b4d8] border border-[#00b4d8]/30 text-xs font-bold font-mono transition cursor-pointer shadow-sm"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>View All Session Connections ({networkSinks.length})</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {parentAttribution && onSelectPid && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPid(parentAttribution.parentPid)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold font-mono transition cursor-pointer shadow-sm"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Switch to Parent PID {parentAttribution.parentPid} ({parentAttribution.sinkCount} Sinks) →</span>
+                    </button>
+                  )}
+                  {onSelectPid && (
+                    <button
+                      id="btn-view-all-session-connections"
+                      onClick={() => onSelectPid(null)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00b4d8]/15 hover:bg-[#00b4d8]/25 text-[#00b4d8] border border-[#00b4d8]/30 text-xs font-bold font-mono transition cursor-pointer shadow-sm"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>View All ({networkSinks.length})</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               /* Dense Network Tables */

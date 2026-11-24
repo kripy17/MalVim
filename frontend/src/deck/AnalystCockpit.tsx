@@ -20,7 +20,7 @@ import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { AlertCircle, CheckCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle, ChevronDown } from 'lucide-react';
 
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
@@ -76,6 +76,19 @@ export const AnalystCockpit: React.FC = () => {
   const [isVmPaused, setIsVmPaused] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
+  const [showMoreActions, setShowMoreActions] = useState(false);
+  const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showMoreActions) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (moreActionsRef.current && !moreActionsRef.current.contains(e.target as Node)) {
+        setShowMoreActions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showMoreActions]);
 
   // Draggable Splitter State (30% to 70% bounds, persisted to localStorage, default 55% matching blueprint)
   const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
@@ -414,6 +427,7 @@ export const AnalystCockpit: React.FC = () => {
                 selectedPid={selectedPid}
                 selectedProcessName={selectedProcessName}
                 onSelectPid={setSelectedPid}
+                processTree={processTree}
                 onOpenCyberChef={(p) => {
                   sendPayloadToCyberChef(p);
                   navigate('/tools/cyberchef');
@@ -448,26 +462,26 @@ export const AnalystCockpit: React.FC = () => {
         >
           {/* Consolidated Sleek 42px Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
           <div className="h-[42px] min-h-[42px] max-h-[42px] bg-[#091726] border-b border-[#1a3654] px-3 flex items-center justify-between gap-2 text-xs flex-shrink-0 z-20">
-            {/* Left: OS Icon + Sample Name + Threat Verdict Pill */}
-            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+            {/* Left: OS Icon + Sample Name + Threat Verdict Pill (Isolated from flex squeeze) */}
+            <div className="flex items-center gap-1.5 shrink-0 min-w-0 max-w-[280px]">
               {/* OS Icon */}
-              <div className="w-5 h-5 shrink-0 flex items-center justify-center" title={osMeta.label}>
+              <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
                 {osMeta.kind === 'alpine' ? (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
                     <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
                     <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
                   </svg>
                 ) : osMeta.kind === 'ubuntu' ? (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
                     <circle cx="12" cy="12" r="10" fill="#e95420" />
                     <circle cx="12" cy="12" r="4" fill="#ffffff" />
                   </svg>
                 ) : osMeta.kind === 'standby' ? (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
                     <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
                   </svg>
                 ) : (
-                  <svg className="w-4 h-4" viewBox="0 0 88 88" fill="#00a2e8">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 88 88" fill="#00a2e8">
                     <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
                   </svg>
                 )}
@@ -476,7 +490,7 @@ export const AnalystCockpit: React.FC = () => {
               {/* Sample Name */}
               <span
                 onClick={() => setIsFinishModalOpen(true)}
-                className="font-bold text-white text-xs truncate max-w-[150px] lg:max-w-[190px] cursor-pointer hover:text-cyan-300 transition-colors"
+                className="font-bold text-white text-xs truncate min-w-[70px] max-w-[130px] cursor-pointer hover:text-cyan-300 transition-colors shrink-0"
                 title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
               >
                 {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
@@ -495,7 +509,7 @@ export const AnalystCockpit: React.FC = () => {
                 onClick={() => {
                   if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
                 }}
-                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border ${
+                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border whitespace-nowrap ${
                   session.id === 'standby'
                     ? 'bg-slate-800 text-slate-300 border-slate-700'
                     : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
@@ -515,8 +529,8 @@ export const AnalystCockpit: React.FC = () => {
               </button>
             </div>
 
-            {/* Center: Compact Forensic Metrics & Metadata */}
-            <div className="hidden xl:flex items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0">
+            {/* Center: Compact Forensic Metrics & Metadata (Hidden on < 2xl screens to prioritize action buttons) */}
+            <div className="hidden 2xl:flex items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0">
               {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
                 <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
                   MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
@@ -540,7 +554,7 @@ export const AnalystCockpit: React.FC = () => {
               </span>
             </div>
 
-            {/* Right: Consolidated Action Toolbar */}
+            {/* Right: Consolidated Action Toolbar (Primary buttons + 2xl responsive More dropdown) */}
             <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
               <button
                 type="button"
@@ -566,10 +580,12 @@ export const AnalystCockpit: React.FC = () => {
               >
                 <span>⚡ Rules</span>
               </button>
+
+              {/* Inline on 2xl displays */}
               <button
                 type="button"
                 onClick={() => setShowIocModal(true)}
-                className="hidden lg:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                className="hidden 2xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
                 title={`View IOCs (${iocCount})`}
               >
                 <span>IOCs ({iocCount})</span>
@@ -577,7 +593,7 @@ export const AnalystCockpit: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowDownloadModal(true)}
-                className="hidden xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                className="hidden 2xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
                 title="Download Defanged Malware Sample"
               >
                 <span>⬇ Sample</span>
@@ -585,7 +601,7 @@ export const AnalystCockpit: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowForkModal(true)}
-                className="px-1.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-300 font-semibold transition-colors cursor-pointer"
+                className="hidden 2xl:flex px-1.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-300 font-semibold transition-colors cursor-pointer"
                 title="Branch Detonation into Child Fork"
               >
                 <span>🔱 Fork</span>
@@ -593,11 +609,70 @@ export const AnalystCockpit: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowRestartModal(true)}
-                className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="hidden 2xl:flex px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
                 title="Restart Scenario"
               >
                 <span>🔄</span>
               </button>
+
+              {/* Sleek 'More' Dropdown on screens < 2xl */}
+              <div className="relative 2xl:hidden" ref={moreActionsRef}>
+                <button
+                  type="button"
+                  id="btn-cockpit-more-actions"
+                  onClick={() => setShowMoreActions((prev) => !prev)}
+                  className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                  title="More actions (IOCs, Sample, Fork, Restart)"
+                >
+                  <span>More</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </button>
+                {showMoreActions && (
+                  <div className="absolute right-0 top-full mt-1 w-44 bg-[#091726] border border-[#1c4a75] rounded shadow-xl py-1 z-50 flex flex-col font-mono text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowIocModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#143554] hover:text-cyan-300 flex items-center justify-between"
+                    >
+                      <span>Forensic IOCs</span>
+                      <span className="text-[10px] text-cyan-400 font-bold font-mono">({iocCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowDownloadModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#143554] hover:text-cyan-300 flex items-center gap-1.5"
+                    >
+                      <span>⬇ Download Sample</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowForkModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-purple-300 hover:bg-[#143554] hover:text-purple-200 flex items-center gap-1.5"
+                    >
+                      <span>🔱 Fork Scenario</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowRestartModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-300 hover:bg-[#143554] hover:text-white flex items-center gap-1.5 border-t border-[#143554]/60"
+                    >
+                      <span>🔄 Restart Scenario</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -621,6 +696,7 @@ export const AnalystCockpit: React.FC = () => {
                 osProfile={session.osProfile}
                 activeTab={activeCausalityTab}
                 onTabChange={setActiveCausalityTab}
+                sampleName={session.sample?.name}
                 onDetonateChild={(childData) => {
                   const port =
                     childData.session?.ws_port ||
