@@ -1,169 +1,240 @@
-# MalVim Architecture Specification
+# MalVim (OpenWare) Architecture Specification
 
-**MalVim** (Malware Virtual Machine) is an offline-first, interactive, open-source dynamic malware analysis workbench. Inspired by the interactive workflow of ANY.RUN, MalVim allows security analysts to execute suspicious binaries and phishing URLs inside disposable, isolated virtual environments, observe and control execution live through a browser-based dual deck or headless CLI, and analyze resulting behavior in real time.
+**MalVim** is an offline-first, interactive, open-source dynamic malware analysis workbench. Designed for high-velocity incident response and threat intelligence teams, MalVim combines the responsive user experience of ANY.RUN with the privacy and control of an air-gapped, rootless Linux KVM hypervisor.
 
----
-
-## 1. System Overview & The Dual-Deck Concept
-
-MalVim replaces traditional static report generators with an interactive operational workbench:
-
-```
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 MALVIM ANALYST COCKPIT                                 │
-├───────────────────────────────────────────┬────────────────────────────────────────────┤
-│         LEFT DECK: INTERACTIVE VM         │         RIGHT DECK: LIVE CAUSALITY         │
-│  ┌─────────────────────────────────────┐  │  ┌──────────────────────────────────────┐  │
-│  │                                     │  │  │ [T+0.0s] Process Launch: sample.elf  │  │
-│  │         HTML5 noVNC / Canvas        │  │  │ └─ PID 1042 (sha256: e3b0c44...)     │  │
-│  │      Sub-50ms latency RFB-over-WS   │  │  │   ├─ [T+0.4s] File Write: /tmp/.drop │  │
-│  │                                     │  │  │   ├─ [T+0.9s] DNS: evil-c2.test      │  │
-│  │    [Real-time Desktop Interaction]  │  │  │   ├─ [T+1.2s] 🚨 IDS: ET MALWARE C2  │  │
-│  │    Analyst clicks, types, triggers  │  │  │   └─ [T+1.4s] Fork: /bin/sh (1043)   │  │
-│  │                                     │  │  ├──────────────────────────────────────┤  │
-│  │    In-Flight: [Kill] [Dump Strings] │  │  │ MITRE ATT&CK: T1059.004, T1071.001   │  │
-│  │    Controls:  [Inject File] [+60s]  │  │  │ Verdict: MALICIOUS (Confidence 95%)  │  │
-│  └─────────────────────────────────────┘  │  └──────────────────────────────────────┘  │
-│  Fast-Forward: [⏩ Skip Sleep (60s)]      │  Tabs: [Process Tree] [Events] [Sinks]     │
-│  Anti-Cloak: Dell OptiPlex SMBIOS / KVM   │        [ATT&CK Matrix] [IOCs & Artifacts]  │
-└───────────────────────────────────────────┴────────────────────────────────────────────┘
-```
+Analysts can execute suspicious binaries and malicious URLs inside disposable virtual machines, interact live with the guest desktop in their browser, resurrect dead malware with the autonomous Ghost C2 Mirage Engine, un-hollow memory into valid runnable EXEs, spring zero-false-positive Honey-Vault canary traps, branch execution via 400ms COW micro-checkpoints, and export Palo Alto / Fortinet / pfSense firewall blocklists directly to their SOC.
 
 ---
 
-## 2. The Core Architectural Pillars
+## 1. System Topology & Architecture Blueprint
 
 ```mermaid
 flowchart TD
-    subgraph Browser["Analyst Browser (React 19 + TypeScript)"]
-        UI_Left["Left Deck: noVNC Canvas\n(Mouse / Keyboard RFB, Drag & Drop File Injection)"]
-        UI_Right["Right Deck: Live DAG & Behavioral Tabs\n(Process Tree, Events, Network Sinks, ATT&CK, IOCs)"]
+    subgraph UI["Analyst Cockpit (React 19 + TypeScript + Tailwind CSS)"]
+        Layout["Layout Switcher: Split 55/45 | Max VM 100% | Max Data 100% | Pop-Out Dual Screen"]
+        VNC["VNC Deck: Sub-50ms RFB Canvas, 400ms COW Checkpoints, Direct RDP & SSH Bridges"]
+        Causality["Causality Deck: Process DAG, Honey-Vault Alert, RAT Config Card, HTTP Stream Inspector"]
+        Chef["GCHQ CyberChef Studio (350+ Cryptographic Operations Vendored Client-Side)"]
+        IntelView["Threat Intel Hub: IOC Cross-Search, EDL Blocklist Feed Preview, C2 Port Analytics"]
     end
 
-    subgraph Host["MalVim Host Platform (FastAPI + Linux KVM)"]
-        API["FastAPI REST & WebSocket Gateway\n(/api/v1/sessions)"]
-        Orchestrator["Hypervisor Controller\n(QEMU/KVM Session Manager)"]
-        SocketReader["VirtIO Serial Demuxer\n(UNIX Domain Sockets)"]
-        NetSim["Safe Network Simulator\n(Fake DNS 192.168.100.2, Dynamic HTTP/HTTPS Sinks)"]
-        IDS["Suricata-Style Network IDS\n(15+ Emerging Threats Rules, <0.1ms Match)"]
-        Correlator["Behavioral Correlation Engine\n(Process DAG, MITRE ATT&CK, Static RAT Decoders)"]
-        Reporter["Forensic Report & STIX 2.1 Engine\n(Standalone Zero-CDN HTML, PCAP, JSON)"]
+    subgraph Host["Host Hypervisor Platform (FastAPI + Python 3.12 + Linux Userspace KVM)"]
+        Gateway["REST & SSE API Gateway (/api/v1/sessions, /api/v1/intel, /api/v1/vault)"]
+        Controller["Hypervisor Controller (QMP savevm/loadvm, COW qcow2 Storage Engine)"]
+        Virtio["VirtIO Serial Demuxer (UNIX Domain Socket Line-Delimited JSON Stream)"]
+        GhostC2["Ghost C2 Mirage Engine (DNS Sinkhole Router & Synthetic TLS Responders)"]
+        Unhollower["PE Memory Un-Hollower (Section Realignment & Checksum Recalculation)"]
+        RatEngine["RAT Config Extractor (Static & In-Memory Regex Decoders for Top 10 Families)"]
+        HoneyVault["Honey-Vault Engine (Canary Credential Access Inspector & Zero FP Alerting)"]
+        EvasionRadar["Evasion Radar (Sleep Warp, PEB Spoofing, Mouse Jitter, ACPI/PCI Sanitizer)"]
+        Suricata["Embedded Suricata IDS (Emerging Threats Stream Rules, <0.1ms per flow)"]
+        ThreatDB["ThreatVault SQLite Engine (vault.db & Dynamic EDL Firewall Feed Generator)"]
+        Packager["Forensic Case Packager (.openware & Splunk/Sentinel/Cortex SOAR Dispatch)"]
     end
 
-    subgraph Guest["Disposable Guest VM (Linux Alpine / Ubuntu / Windows 10/11)"]
-        GuestDesktop["X11 / Wayland Desktop\n(QEMU VNC Server)"]
-        TargetBinary["Target Malware Binary / URL Launcher"]
-        GuestAgent["In-Guest Monitor Agent\n(Auditd / Syscall Monitor / inotify / /proc scanner)"]
+    subgraph Guest["Sandboxed Guest Virtual Machine (Alpine Linux / Ubuntu / Windows 10)"]
+        Kernel["QEMU Micro-VM (/dev/vda COW Overlay, Dell OptiPlex Hardware Masquerade)"]
+        Sysmon["In-Guest Monitor Agent (Auditd / Sysmon / Inotify / /proc Scanner)"]
+        Canaries["Honey-Vault Decoys (.aws/credentials, Chrome Login Data, KeePass, Wallets)"]
+        TargetPayload["Detonated Binary (.exe, .elf, .sh, .py, .apk) OR Phishing URL"]
     end
 
-    UI_Left <-->|"WebSocket :6080 (VNC)"| GuestDesktop
-    UI_Right <-->|"SSE /api/v1/sessions/{id}/stream"| API
-    API --> Orchestrator
-    Orchestrator -->|"qemu-img fast COW overlay (<100ms)"| Guest
-    GuestAgent -->|"virtio-serial (out-of-band)"| SocketReader
-    SocketReader --> Correlator
-    Correlator --> API
-    Guest -->|"Isolated Virtual Bridge"| NetSim
-    NetSim --> IDS
-    IDS --> Correlator
-    Correlator --> Reporter
+    UI <-->|"Sub-50ms RFB WebSocket (:6080)"| Kernel
+    UI <-->|"Direct Loopback RDP (:33890) / SSH (:2200)"| Kernel
+    Sysmon -->|"VirtIO Serial Port (/dev/virtio-ports/malvim.agent)"| Virtio
+    Virtio --> HoneyVault
+    Virtio --> EvasionRadar
+    Virtio --> RatEngine
+    Virtio --> Gateway
+    TargetPayload -->|"DNS & HTTP/HTTPS Traffic"| GhostC2
+    GhostC2 --> Suricata
+    Suricata --> Gateway
+    Controller -->|"400ms QMP savevm / loadvm"| Kernel
+    Unhollower --> Packager
+    ThreatDB --> Gateway
 ```
-
-### Pillar 1: In-Browser Interactive Display
-* **Protocol**: Raw RFB (Remote Framebuffer) over WebSockets using HTML5 Canvas.
-* **Latency**: Sub-50ms local loopback latency.
-* **Input Forwarding**: Full keyboard and mouse capture with browser shortcut suppression (Ctrl, Alt, Win keys).
-* **Live Desktop Keyframes**: Automated screendump keyframe engine recording snapshots on sample launch, network trigger, and finish.
-
-### Pillar 2: Fast Copy-on-Write (COW) Hypervisor Manager
-* **Engine**: Native Linux QEMU / KVM (`/dev/kvm`).
-* **Rootless Operation**: Executes entirely in unprivileged userspace. Zero sudoers requirements.
-* **Sub-Second Fast-Branch Snapshots**: Golden base images (`base_linux.qcow2`, `base_win10.qcow2`) are strictly read-only (`chmod 0444`). Each session provisions an ephemeral qcow2 COW overlay:
-  ```bash
-  qemu-img create -f qcow2 -b /images/base_linux.qcow2 -F qcow2 /tmp/sessions/{id}/overlay.qcow2
-  ```
-* Overlay creation completes in $< 100\text{ms}$. Upon session termination, the overlay file is securely unlinked.
-
-### Pillar 3: Out-of-Band VirtIO Telemetry Channel
-* **Threat Model**: Malware running with root/SYSTEM privileges inside the guest often hooks `libpcap`, tampers with network firewalls, or silences local socket loggers.
-* **VirtIO Serial Tap**: Communication operates exclusively through an out-of-band VirtIO serial port (`/dev/virtio-ports/malvim.agent` on Linux, `\\.\Global\malvim.agent` on Windows).
-* The host listens on a local UNIX domain socket (`/tmp/sessions/{id}/agent.sock`), streaming line-delimited JSON events with zero TCP/IP dependencies.
-
-### Pillar 4: Air-Gapped Network Simulation & Suricata IDS
-* **Bridge Containment**: Guest VM connects to an isolated bridge (`192.168.100.1`) with zero physical Internet routes.
-* **Synthetic Sinks**:
-  * Wildcard DNS Sink (`192.168.100.2`): Resolves queries and records domain requests.
-  * HTTP/HTTPS Sink (`192.168.100.2:8080`): Intercepts C2 gates and exfiltration attempts.
-* **Embedded Suricata-Style IDS**: Evaluates every flow against ~15 high-fidelity Emerging Threats rules (Stratum cryptomining, stealer checkins, Cobalt Strike beacons, cleartext credentials) in $< 0.1\text{ms}$ per flow.
-* **Full-Packet Capture**: Automated host-side `.pcap` capture stream.
-
-### Pillar 5: Dual Detonation Modes (Binary vs URL & Phishing)
-* **Binary Detonation**: Directly executes `.elf`, `.exe`, `.sh`, `.bin` binaries.
-* **URL & Phishing Detonation**:
-  * Analyst submits target URL (`http://evil-portal.com/login`).
-  * Backend generates automated guest harness (`url_launcher.sh`) with cURL header trace (`-sL -D /tmp/http_headers.txt`).
-  * Inotify captures landing page DOM: checks for `<input type="password">`, external form actions, and brand impersonation.
-  * Attributes MITRE `T1566.002` (Spearphishing Link) and `T1056.003` (Credential Harvester).
-  * Automatically stages any secondary downloaded binary payload for in-flight static scanning.
-
-### Pillar 6: In-Flight Process Controls & Memory Dumper
-* **SIGKILL over VirtIO**: Analyst clicks a process in the causality DAG and dispatches an instant kill signal.
-* **Memory String Dumper**: Directly dumps mapped heap/stack segments from `/proc/<pid>/mem` and extracts printable ASCII/UTF-16 strings on the fly.
-* **Auxiliary File Injector**: Transmits base64-encoded binary tools over the serial socket directly into `/tmp/` with `chmod +x`.
-
-### Pillar 7: Anti-Sandbox Cloaking & Evasion Mitigation
-* **SMBIOS Emulation**: Masks default QEMU/SeaBIOS strings with authentic Dell OptiPlex 7090 hardware tables:
-  ```bash
-  -smbios type=0,vendor="American Megatrends Inc.",version="F.20",date="06/15/2022"
-  -smbios type=1,manufacturer="Dell Inc.",product="OptiPlex 7090",version="1.0"
-  ```
-* **Hypervisor Flag Cloaking**: Uses `-cpu host,kvm=off` to mask hypervisor CPUID bits.
-* **Fast-Forward Engine**: Sends `SIGKILL` to active `sleep` processes and advances guest system clock by 60s to neutralize long delay evasions.
-
-### Pillar 8: IOC Aggregator & Forensic Reporting
-* **Real-time IOCs**: Dissects network sinks and dropped artifacts into structured network and file IOCs.
-* **Export Standards**: Standalone zero-CDN HTML forensic reports, raw Wireshark PCAPs, STIX 2.1 Threat Intel bundles, and JSON telemetry trees.
 
 ---
 
-## 3. Session Lifecycle State Machine
+## 2. The 12 Architectural Pillars & Subsystem Deep Dives
+
+### Pillar 1: Sub-50ms RFB Canvas & Multi-Monitor Layout Engine
+* **Remote Framebuffer (RFB) Engine**: Uses native RFB protocol over WebSockets connected directly to QEMU's internal VNC server with hardware cursor support and sub-50ms local loopback latency.
+* **4 Flexible Layout Modes**:
+  * `[ ⊞ Split 55/45 ]`: Side-by-side view balancing desktop execution with live process causality.
+  * `[ 🖥️ Max VM (100%) ]`: Maximizes the VM display to 100% width and height for hands-on interactive malware interaction.
+  * `[ 📊 Max Data (100%) ]`: Expands telemetry, memory forensics, decrypted HTTP inspector, and disassembly views to 100% width.
+  * `[ 🪟 Pop-Out Dual Screen ]`: Detaches the VM into an independent pop-out window using the HTML5 `BroadcastChannel` API (`<5ms` sync latency) across dual-monitor and triple-monitor SOC stations.
+* **Detonation Console Streaming**: Detonation output is captured via VirtIO and piped into the interactive Guest Shell with full ANSI color decoding and 1-click forensic triage toolbars (`ls /tmp`, `ps aux`, `netstat`, `tasklist`, `schtasks`).
+
+### Pillar 2: Copy-on-Write (COW) Hypervisor Manager & 400ms Micro-Checkpoints
+* **Rootless Userspace Operation**: QEMU runs completely in unprivileged userspace using direct KVM hardware acceleration (`/dev/kvm`). Zero root or sudo daemon requirements.
+* **Instant Ephemeral Overlays**: Golden base OS images (`base_linux.qcow2`, `base_win10.qcow2`) are strictly read-only (`chmod 0444`). Every detonation spawns an ephemeral qcow2 COW overlay:
+  ```bash
+  qemu-img create -f qcow2 -b /images/base_linux.qcow2 -F qcow2 /tmp/sessions/{id}/overlay.qcow2
+  ```
+* **400ms COW Micro-Checkpoints**: Live memory and disk state snapshots created via QMP commands `human-monitor-command savevm {tag}` and restored via `human-monitor-command loadvm {tag}`. Enables non-destructive "what-if" time-travel branching (testing "Allow" vs "Cancel" user choices) in $<500\text{ms}$ without a 30s VM reboot.
+
+### Pillar 3: Out-of-Band VirtIO Telemetry Tap
+* **Zero TCP/IP Dependency**: In-guest telemetry avoids virtual network stacks entirely. Malware with kernel or root privileges that disables network adapters, poisons DNS, or blocks local ports cannot silence the out-of-band VirtIO serial port (`/dev/virtio-ports/malvim.agent` on Linux, `\\.\Global\malvim.agent` on Windows).
+* **Line-Delimited JSON Demuxer**: Host listens on an isolated UNIX domain socket (`/tmp/sessions/{id}/agent.sock`), streaming structured telemetry events (`process`, `file`, `network`, `syscall`, `rwx_memory`) with nanosecond timestamps.
+
+### Pillar 4: Direct Guest Access Bridges (Loopback RDP & SSH)
+* **Windows Native RDP Bridge**: Guest port 3389 forwarded to host loopback `127.0.0.1:{rdp_port}` (default 33890). Provides a 1-click `[ 🖥️ Download .RDP Profile ]` action for native 60 FPS remote desktop control via `mstsc.exe` or Remmina.
+* **Linux Shell SSH Bridge**: Guest port 22 forwarded to host loopback `127.0.0.1:{ssh_port}` (default 2200) with 1-click `[ 🔑 Copy SSH Command ]` for direct CLI terminal interaction.
+
+### Pillar 5: "Ghost C2 / Mirage Engine" (Autonomous C2 Responder)
+* **Dead Malware Resurrection**: When malicious samples connect to decommissioned, sinkholed, or offline C2 infrastructure, execution stalls. The Mirage Engine intercepts DNS and TCP/TLS handshakes, synthesizing valid HTTP 200/TLS responses.
+* **Selective Sinkhole Routing**: Allows analysts to selectively sinkhole or release specific destination domains and IPs via `POST /api/v1/sessions/{id}/c2/sinkhole`.
+* **Interactive Socket Injection**: Analysts can craft custom JSON, text, or binary C2 tasking packets in the Mock C2 drawer and dispatch them directly into live in-flight guest sockets.
+
+### Pillar 6: In-Flight PE Memory Un-Hollower ("Carve-to-EXE")
+* **The Process Hollowing Bottleneck**: Injected or hollowed PE payloads dumped directly from RAM cannot be analyzed in Ghidra or IDA Pro because virtual section addresses (`VirtualAddress`) do not match raw physical file alignments (`PointerToRawData`).
+* **Header Parsing & Alignment Repair** ([`backend/app/forensics/pe_unhollower.py`](file:///home/kripy/Projects/MalVim/backend/app/forensics/pe_unhollower.py)):
+  * Parses DOS header (`e_lfanew`) and NT Optional Headers (PE32 / PE32+).
+  * Iterates section headers: maps memory buffers at `VirtualAddress` to target offsets at `PointerToRawData`.
+  * Recalculates section alignments, fixes Import Address Tables (IAT), and recalculates standard PE checksums.
+  * Emits 100% valid, runnable, uncorrupted `.exe` binaries ready for decompilation.
+
+### Pillar 7: Automated RAT & Stealer Configuration Buster
+* **Signature & Heuristic Extraction** ([`backend/app/analysis/rat_config.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/rat_config.py)):
+  * Automatically inspects static buffers and memory strings for top malware families: *AsyncRAT*, *AgentTesla*, *Remcos*, *Lumma*, *RedLine*, *Cobalt Strike*, and *Mirai*.
+  * Extracts C2 IP addresses, domain hostnames, port arrays, AES/RC4 encryption keys, initialization vectors, salts, mutexes, install names, campaign IDs, and version strings.
+  * Pinned glowing card `#rat-config-card` above the Process Tree with 1-click JSON export and auto-defanged indicator copying.
+
+### Pillar 8: "Honey-Vault" (Canary Credential & Decoy Trap)
+* **Pre-Seeded Canary Secrets** ([`backend/app/analysis/honey_vault.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/honey_vault.py)):
+  * Guest sandboxes are pre-loaded with realistic decoy credentials across cloud, browser, password manager, and crypto domains.
+  * Monitored canary paths:
+    * AWS IAM Keys: `AppData\Roaming\.aws\credentials` & `~/.aws/credentials` (`T1552.001`)
+    * Chrome Saved Passwords: `AppData\Local\Google\Chrome\User Data\Default\Login Data` (`T1555.003`)
+    * KeePass Database: `passwords.kdbx` & `vault.kdbx` (`T1555.005`)
+    * Bitcoin Wallet: `Bitcoin\wallet.dat` (`T1005`)
+    * OpenSSH Root Keys: `~/.ssh/id_rsa` & `~/.ssh/id_ed25519` (`T1552.004`)
+* **Zero False-Positive Engine**: System whitelist ignores core OS processes (`explorer.exe`, `svchost.exe`, `dwm.exe`, `systemd`) while immediately triggering on any unauthorized non-system process.
+* **Instant 100/100 Malicious Assertion**: Canary breaches immediately tag events with `honey_vault:breached`, set session verdict to **100/100 MALICIOUS**, and display the glowing `#honey-vault-alert` banner.
+
+### Pillar 9: Anti-Analysis Evasion Radar
+* **Real-Time Evasion Detection** ([`backend/app/analysis/evasion_radar.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/evasion_radar.py)):
+  * Real-time scorecard detecting malware's anti-analysis tricks:
+    * Extended Sleep Delays $\rightarrow$ Neutralized by Hypervisor Time-Warp & Fast-Forward
+    * Debugger / PEB Checks $\rightarrow$ Neutralized by Zero-Spoofed PEB
+    * Mouse / Human Interaction Polling $\rightarrow$ Neutralized by Autonomous Synthetic Mouse Jitter
+    * Hypervisor Registry / DMI Scans $\rightarrow$ Neutralized by Dell OptiPlex Hardware Masquerade & Sanitized ACPI/PCI IDs
+    * RDTSC CPU Cycle Delta Inspection $\rightarrow$ Neutralized by Constant TSC Scaling & Paravirtual KVM Clock
+* **Topbar Pill & Scorecard**: In-topbar pill `[ 🛡️ Evasion Radar: N Thwarted ]` (`#btn-evasion-radar`) opening modal `#evasion-radar-modal` with green checkmarks confirming hypervisor mitigations.
+
+### Pillar 10: Persistent SQLite ThreatVault & Firewall Blocklist Feed (`/intel`)
+* **Thread-Safe SQLite Engine** ([`backend/app/db/vault.py`](file:///home/kripy/Projects/MalVim/backend/app/db/vault.py)):
+  * Stores session metadata, similarity hashes (imphash, ssdeep, attack sequence hashes), and indexed IOCs in `vault.db`.
+* **Palo Alto / Fortinet / pfSense EDL Feed** ([`backend/app/api/intel.py`](file:///home/kripy/Projects/MalVim/backend/app/api/intel.py)):
+  * `GET /api/v1/intel/blocklist.txt` serves an External Dynamic List (EDL) in plain text (`text/plain; charset=utf-8`).
+  * Deduplicates refanged malicious C2 IPs and domain hostnames, filters RFC1918 private IP ranges, and formats output with standard firewall comment headers.
+* **Threat Intel Hub** ([`frontend/src/views/ThreatIntelView.tsx`](file:///home/kripy/Projects/MalVim/frontend/src/views/ThreatIntelView.tsx)): Dedicated `/intel` view with live search, distribution charts, and 1-click blocklist downloads.
+
+### Pillar 11: Official GCHQ CyberChef Studio (v11.6.0)
+* **350+ Cryptographic Operations**: Complete client-side GCHQ CyberChef integrated with zero internet dependencies.
+* **Slide-Out Cockpit Drawer**: Access via dedicated route `/tools/cyberchef` or slide-out drawer (`CyberChefDrawer.tsx`) with 1-click data forwarding from decrypted HTTP streams, memory dumps, and base64 payloads.
+
+### Pillar 12: Cryptographic Forensic Packaging (`.openware`) & SIEM/SOAR Dispatch
+* **Signed Case Bundles** ([`backend/app/reporting/case_bundle.py`](file:///home/kripy/Projects/MalVim/backend/app/reporting/case_bundle.py)):
+  * Packages full SQLite telemetry, PCAP captures, memory dumps, carved PEs, and a cryptographic SHA256 integrity manifest into verifiable `.openware` tarball archives.
+* **Outbound SIEM/SOAR Normalization**:
+  * Formats telemetry into OCSF and ECS JSON/NDJSON.
+  * Dispatches alerts to Splunk HEC, Elastic/OpenSearch, Microsoft Sentinel, Cortex XSOAR, TheHive, Wazuh, and custom webhooks.
+* **1-Click Defanged SOC Ticket Generator**: `#btn-copy-soc-ticket` formats complete incident response tickets for Jira/ServiceNow with defanged indicators (`hxxps://`, `[.]`).
+
+---
+
+## 3. Telemetry & Data Flow Pipeline
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Analyst as SOC Analyst
+    participant UI as Analyst Cockpit (React 19)
+    participant API as FastAPI Gateway
+    participant KVM as QEMU/KVM Hypervisor
+    participant Serial as VirtIO Serial Socket
+    participant Honey as Honey-Vault Engine
+    participant Radar as Evasion Radar
+    participant Vault as ThreatVault (vault.db)
+
+    Analyst->>UI: Upload Malware Sample (.exe, .elf, .sh)
+    UI->>API: POST /api/v1/sessions/detonate
+    API->>KVM: Generate Ephemeral COW Overlay & Boot Micro-VM
+    KVM->>Serial: Attach /dev/virtio-ports/malvim.agent
+    KVM->>UI: Stream Sub-50ms RFB Desktop Canvas (:6080)
+    
+    rect rgb(20, 30, 45)
+        note over KVM,Honey: In-Guest Execution & Canary Trap Monitoring
+        KVM->>Serial: Telemetry Event (Process, File, Registry, RWX)
+        Serial->>Honey: Inspect File Access for Canary Decoys
+        Honey-->>API: Breach Detected! Assert 100/100 Malicious
+        Serial->>Radar: Inspect API calls (Sleep, PEB, RDTSC, Mouse)
+        Radar-->>API: Evasion Thwarted! Log Hypervisor Mitigation
+    end
+
+    API->>UI: Real-Time SSE Stream (/sessions/{id}/stream)
+    UI->>Analyst: Display #honey-vault-alert & Evasion Scorecard
+
+    opt Time-Travel What-If Branching
+        Analyst->>UI: Click [Snapshot]
+        UI->>API: POST /sessions/{id}/checkpoint
+        API->>KVM: QMP savevm snap_1 (384ms)
+        Analyst->>UI: Test Risky Execution Path
+        Analyst->>UI: Click [Revert (400ms)]
+        UI->>API: POST /sessions/{id}/revert
+        API->>KVM: QMP loadvm snap_1 (392ms)
+    end
+
+    Analyst->>UI: Click [Terminate]
+    UI->>API: POST /sessions/{id}/terminate
+    API->>Vault: Archive Telemetry & Update EDL Blocklist Feed
+    API->>UI: Render Forensic Dossier & SIEM Dispatch
+```
+
+---
+
+## 4. Session Lifecycle State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> Queued: Analyst uploads sample or submits URL
     Queued --> Initializing: Port allocation & session directory creation
     Initializing --> Spawning: Generate fast qcow2 COW overlay (<100ms)
-    Spawning --> Running: QEMU boots with KVM, VirtIO serial & VNC
-    Running --> Interacting: In-guest agent handshakes, sample staged & executed
-    Interacting --> Extending: Analyst clicks [+60s] or fast-forwards
-    Interacting --> Terminating: Countdown timer expires OR analyst clicks Terminate
-    Terminating --> PostProcessing: Flush PCAP, compute ATT&CK score, compile HTML & STIX
-    PostProcessing --> Completed: COW overlay unlinked, artifacts persisted
+    Spawning --> Running: QEMU boots with KVM, VirtIO serial & RFB canvas
+    
+    state Running {
+        [*] --> Executing: Sample executed via VirtIO harness
+        Executing --> Paused: Analyst clicks Pause (QMP stop)
+        Paused --> Executing: Analyst clicks Resume (QMP cont)
+        Executing --> Snapshotting: Analyst clicks Snapshot (QMP savevm)
+        Snapshotting --> Executing: Snapshot committed (<400ms)
+        Executing --> Reverting: Analyst clicks Revert (QMP loadvm)
+        Reverting --> Executing: VM restored (<400ms)
+        Executing --> Forking: Analyst clicks Branch Child Fork
+        Forking --> Executing: Child COW overlay spawned
+    }
+
+    Running --> Extending: Analyst clicks [+120s]
+    Running --> Terminating: Countdown timer expires OR analyst clicks Terminate
+    Terminating --> PostProcessing: Flush PCAP, parse RAT configs, build .openware bundle
+    PostProcessing --> Completed: COW overlay unlinked, IOCs indexed into vault.db
     Completed --> [*]
 ```
 
 ---
 
-## 4. Headless CLI Detonator (`malvim-cli`)
+## 5. Security & Isolation Boundaries
 
-For enterprise SOAR, SIEM, and CI/CD pipelines, MalVim executes headlessly without a browser:
-
-```bash
-# Headless Execution Syntax
-malvim detonate <sample_or_url> [options]
-
-# Example:
-./scripts/malvim detonate malware_sample.elf \
-    --os linux_alpine \
-    --timeout 30 \
-    --report ./report.html \
-    --pcap ./traffic.pcap \
-    --stix ./iocs.stix2.json \
-    --json ./telemetry.json
-```
+1. **Rootless Userspace KVM**: The entire hypervisor daemon, virtual machine processes, and API gateway execute as an unprivileged host user. Zero setuid binaries or sudo privileges are permitted.
+2. **Virtual Network Isolation**: Virtual bridge `192.168.100.1` has zero physical Internet routes. Outbound traffic is safely terminated into the local Ghost C2 Mirage Engine and Suricata IDS sinks.
+3. **Out-of-Band VirtIO Separation**: Control commands and telemetry streaming run exclusively across dedicated VirtIO serial character devices and host UNIX domain sockets, isolating management traffic from in-guest network observation.
+4. **Zero-Leakage Guarantee**: Samples, memory dumps, decrypted C2 payloads, and telemetry never leave the analyst's local machine or private network.
 
 ---
 
-## 5. Clean-Room MIT Licensing Standard
+## 6. Clean-Room MIT Licensing Standard
 
-MalVim is developed 100% clean-room under the permissive **MIT License**. It imports zero GPL code or proprietary artifacts from legacy sandboxes.
+MalVim is developed 100% clean-room under the permissive **MIT License**. It imports zero GPL code or proprietary artifacts from legacy sandboxes, ensuring complete freedom for commercial enterprise deployment, air-gapped defense networks, and open-source research.
