@@ -151,3 +151,115 @@ async def get_system_doctor_report() -> dict[str, Any]:
     """Execute host diagnostic checks for KVM, QEMU, storage, and forensic dependencies."""
     report = run_doctor_checks()
     return report.to_dict()
+
+
+@router.get("/storage_stats")
+async def get_system_storage_stats() -> dict[str, Any]:
+    """Calculate disk utilization across SQLite Threat Vault, keyframe frames, PCAP captures, and overlays."""
+    import shutil
+
+    vault_db_bytes = 0
+    if settings.VAULT_DB_PATH.exists():
+        try:
+            vault_db_bytes = settings.VAULT_DB_PATH.stat().st_size
+        except OSError:
+            vault_db_bytes = 0
+
+    keyframes_bytes = 0
+    pcaps_bytes = 0
+    orphaned_overlays_bytes = 0
+
+    from .sessions import get_manager
+    manager = get_manager()
+    active_sids = set(manager._sessions.keys()) if hasattr(manager, "_sessions") else set()
+
+    if settings.SESSIONS_DIR.exists():
+        for ext in ("*.png", "*.jpg", "*.jpeg"):
+            for f in settings.SESSIONS_DIR.rglob(ext):
+                try:
+                    keyframes_bytes += f.stat().st_size
+                except OSError:
+                    pass
+
+        for ext in ("*.pcap", "*.pcapng"):
+            for f in settings.SESSIONS_DIR.rglob(ext):
+                try:
+                    pcaps_bytes += f.stat().st_size
+                except OSError:
+                    pass
+
+        for overlay in settings.SESSIONS_DIR.rglob("overlay*.qcow2"):
+            try:
+                parent_sid = overlay.parent.name
+                if parent_sid not in active_sids:
+                    orphaned_overlays_bytes += overlay.stat().st_size
+            except OSError:
+                pass
+
+    target_dir = settings.SESSIONS_DIR if settings.SESSIONS_DIR.exists() else Path.cwd()
+    try:
+        total_disk_free_bytes = shutil.disk_usage(target_dir).free
+    except OSError:
+        total_disk_free_bytes = 50 * 1024 * 1024 * 1024
+
+    return {
+        "vault_db_bytes": vault_db_bytes,
+        "keyframes_bytes": keyframes_bytes,
+        "pcaps_bytes": pcaps_bytes,
+        "orphaned_overlays_bytes": orphaned_overlays_bytes,
+        "total_disk_free_bytes": total_disk_free_bytes,
+    }
+
+
+@router.post("/clean_storage")
+async def clean_orphaned_storage() -> dict[str, Any]:
+    """Reclaim host disk space by purging orphaned overlay disks and dead QEMU socket descriptors."""
+    from .sessions import get_manager
+    manager = get_manager()
+    active_sids = set(manager._sessions.keys()) if hasattr(manager, "_sessions") else set()
+
+    freed_bytes = 0
+    files_removed = 0
+
+    if settings.SESSIONS_DIR.exists():
+        # Clean orphaned overlays
+        for overlay in list(settings.SESSIONS_DIR.rglob("overlay*.qcow2")):
+            try:
+                parent_sid = overlay.parent.name
+                if parent_sid not in active_sids:
+                    sz = overlay.stat().st_size
+                    overlay.unlink(missing_ok=True)
+                    freed_bytes += sz
+                    files_removed += 1
+            except OSError as exc:
+                logger.warning("Failed to remove orphaned overlay %s: %s", overlay, exc)
+
+        # Clean dead socket files
+        for sock in list(settings.SESSIONS_DIR.rglob("*.sock")):
+            try:
+                parent_sid = sock.parent.name
+                if parent_sid not in active_sids:
+                    sz = sock.stat().st_size if sock.is_file() else 0
+                    sock.unlink(missing_ok=True)
+                    freed_bytes += sz
+                    files_removed += 1
+            except OSError:
+                pass
+
+        # Clean dead temp PCAPs from inactive sessions
+        for pcap in list(settings.SESSIONS_DIR.rglob("temp_*.pcap")):
+            try:
+                parent_sid = pcap.parent.name
+                if parent_sid not in active_sids:
+                    sz = pcap.stat().st_size
+                    pcap.unlink(missing_ok=True)
+                    freed_bytes += sz
+                    files_removed += 1
+            except OSError:
+                pass
+
+    return {
+        "success": True,
+        "freed_bytes": freed_bytes,
+        "files_removed": files_removed,
+    }

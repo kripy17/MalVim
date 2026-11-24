@@ -21,6 +21,7 @@ import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { AlertCircle, CheckCircle, ChevronDown } from 'lucide-react';
+import { generateSocTicketMarkdown } from '../utils/defang';
 
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
@@ -78,6 +79,7 @@ export const AnalystCockpit: React.FC = () => {
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -210,6 +212,46 @@ export const AnalystCockpit: React.FC = () => {
     if (raw.includes('alpine') || raw.includes('linux')) return { kind: 'alpine' as const, label: 'Alpine Linux' };
     return { kind: 'windows' as const, label: 'Win10 64bit' };
   }, [session.id, session.osProfile]);
+
+  const handleCopySocTicket = useCallback(() => {
+    const c2Endpoints = networkSinks
+      .filter((s) => s.type !== 'dns')
+      .map((s) => s.sni || s.request)
+      .filter(Boolean);
+    const dnsQueries = networkSinks
+      .filter((s) => s.type === 'dns')
+      .map((s) => s.request)
+      .filter(Boolean);
+    const mitreTechniques = (verdict?.mitreTechniques || []).map((m: any) =>
+      typeof m === 'string' ? m : `${m.id}: ${m.name || ''}`
+    );
+    const droppedFiles = droppedArtifacts.map((a: any) =>
+      typeof a === 'string' ? a : a.name || a.path || ''
+    );
+
+    const ticketMd = generateSocTicketMarkdown({
+      sessionId: session.id,
+      target: session.sample?.name || 'sample.bin',
+      profile: osMeta.label,
+      verdict: verdict?.verdict,
+      threatScore: verdict?.score,
+      sha256: session.sample?.sha256,
+      md5: session.sample?.md5,
+      c2Endpoints,
+      dnsQueries,
+      mitreTechniques,
+      droppedFiles,
+    });
+
+    try {
+      navigator.clipboard.writeText(ticketMd);
+      setCopyToast('📋 SOC Incident Ticket copied to clipboard (defanged)!');
+      setTimeout(() => setCopyToast(null), 3000);
+    } catch {
+      setCopyToast('Failed to copy to clipboard');
+      setTimeout(() => setCopyToast(null), 3000);
+    }
+  }, [networkSinks, verdict, droppedArtifacts, session, osMeta.label]);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rafIdRef = useRef<number | null>(null);
@@ -768,6 +810,15 @@ export const AnalystCockpit: React.FC = () => {
 
               <button
                 type="button"
+                id="btn-copy-soc-ticket"
+                onClick={handleCopySocTicket}
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+                title="Copy Defanged SOC Incident Ticket (Markdown)"
+              >
+                <span>📋 SOC Ticket</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
                 className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1"
                 title="Comprehensive Forensic Report"
@@ -1055,6 +1106,17 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showScoreProvenance}
         onClose={() => setShowScoreProvenance(false)}
       />
+
+      {/* Floating SOC Ticket Feedback Toast */}
+      {copyToast && (
+        <div
+          id="toast-soc-ticket-copied"
+          className="fixed bottom-6 right-6 z-50 bg-[#071524] border border-cyan-400 text-cyan-200 px-4 py-2.5 rounded-lg shadow-2xl flex items-center gap-2 font-mono text-xs backdrop-blur-md"
+        >
+          <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{copyToast}</span>
+        </div>
+      )}
     </div>
   );
 };

@@ -138,6 +138,36 @@ async def get_vault_session(session_id: str) -> dict[str, Any]:
     return entry.to_dict(include_bundle=True)
 
 
+@router.delete("/clear")
+async def clear_threat_vault_history(
+    older_than_days: int | None = Query(default=None, ge=1, description="Optional retention filter: clear sessions older than N days"),
+) -> dict[str, Any]:
+    """Wipe Threat Vault database history and unlink associated on-disk artifacts."""
+    import shutil
+
+    vault = ThreatVault.get_instance()
+    deleted_sids = vault.clear_entries(older_than_days=older_than_days)
+
+    cleared_artifacts = 0
+    if settings.SESSIONS_DIR.exists():
+        for sid in deleted_sids:
+            s_dir = settings.SESSIONS_DIR / sid
+            if s_dir.exists() and s_dir.is_dir():
+                try:
+                    shutil.rmtree(s_dir)
+                    cleared_artifacts += 1
+                except Exception as e:
+                    logger.warning("Failed to remove session dir %s: %s", s_dir, e)
+
+    return {
+        "success": True,
+        "cleared_count": len(deleted_sids),
+        "cleared_session_ids": deleted_sids,
+        "cleared_artifacts_count": cleared_artifacts,
+        "older_than_days": older_than_days,
+    }
+
+
 @router.delete("/{session_id}")
 async def delete_vault_session(session_id: str) -> dict[str, Any]:
     """Remove a detonation session record from the Threat Vault and clean up on-disk telemetry."""

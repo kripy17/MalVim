@@ -343,31 +343,33 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     sessionId !== 'standby' &&
     (connectionMode === 'demo' || timeTravelTime !== null || (connectionStatus === 'disconnected' && Boolean(keyframes && keyframes.length > 0)));
 
-  const injectFile = async (file: File, autoExecute = true) => {
+  const injectFile = async (file: File) => {
     setIsInjecting(true);
-    const isWindows = osProfile && osProfile.toLowerCase().includes('win');
-    const defaultDest = isWindows
-      ? `C:\\Users\\malvim\\AppData\\Local\\Temp\\${file.name}`
-      : `/tmp/${file.name}`;
+    const isWindows = Boolean(osProfile && osProfile.toLowerCase().includes('win'));
+    const defaultDesktop = isWindows
+      ? `C:\\Users\\analyst\\Desktop\\${file.name}`
+      : `/root/Desktop/${file.name}`;
     try {
-      if (sessionId && connectionMode === 'live_ws') {
+      if (sessionId && sessionId !== 'standby') {
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('dest_path', defaultDest);
-        formData.append('auto_execute', autoExecute ? 'true' : 'false');
-        const res = await fetch(`/api/v1/sessions/${sessionId}/drop`, {
+        formData.append('target_path', defaultDesktop);
+        const res = await fetch(`/api/v1/sessions/${sessionId}/inject_file`, {
           method: 'POST',
           body: formData,
         });
         if (!res.ok) {
           throw new Error(`Upload failed HTTP ${res.status}`);
         }
+        const data = await res.json();
+        setToastMessage(`⬇️ File "${file.name}" pushed to Guest Desktop (${data.path || defaultDesktop})`);
+      } else {
+        setToastMessage(`⬇️ File "${file.name}" staged for Desktop (${defaultDesktop})`);
       }
-      setToastMessage(`Payload ${file.name} injected & staged at ${defaultDest}`);
-      setTimeout(() => setToastMessage(null), 3500);
+      setTimeout(() => setToastMessage(null), 4000);
     } catch (err: any) {
-      setToastMessage(`Failed dropping ${file.name}`);
-      setTimeout(() => setToastMessage(null), 3500);
+      setToastMessage(`Failed pushing ${file.name}: ${err?.message || 'Error'}`);
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsInjecting(false);
       setIsDragging(false);
@@ -1158,20 +1160,28 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       >
         {/* Drag & Drop Injection Overlay */}
         {isDragging && (
-          <div className="absolute inset-0 z-40 bg-indigo-950/85 backdrop-blur-sm border-2 border-dashed border-indigo-400 flex flex-col items-center justify-center gap-3 animate-in fade-in duration-150 pointer-events-none">
-            <div className="p-4 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 animate-bounce">
+          <div
+            id="vnc-drag-drop-overlay"
+            className="absolute inset-0 z-40 bg-[#061426]/90 backdrop-blur-sm border-2 border-dashed border-cyan-400 flex flex-col items-center justify-center gap-3 animate-in fade-in duration-150 pointer-events-none"
+          >
+            <div className="p-4 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 animate-bounce">
               <UploadCloud className="h-10 w-10" />
             </div>
             <div className="text-center font-mono">
-              <div className="text-base font-bold text-white">Drop to Inject & Detonate Secondary Payload</div>
-              <div className="text-xs text-indigo-300 mt-1">Direct VirtIO Injection → /tmp/&lt;filename&gt; (Auto-execute: ON)</div>
+              <div className="text-base font-bold text-white">Drop to Push File Directly to Guest Desktop</div>
+              <div className="text-xs text-cyan-300 mt-1">
+                Zero-Click Desktop Injector → {osProfile && osProfile.toLowerCase().includes('win') ? 'C:\\Users\\analyst\\Desktop\\' : '/root/Desktop/'}
+              </div>
             </div>
           </div>
         )}
 
         {/* Temporary Injection Toast */}
         {toastMessage && (
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/95 border border-indigo-500/50 shadow-2xl text-xs font-mono text-indigo-300 animate-in fade-in slide-in-from-top-2 duration-200">
+          <div
+            id="vnc-injection-toast"
+            className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#071524]/95 border border-cyan-500/60 shadow-2xl text-xs font-mono text-cyan-200 animate-in fade-in slide-in-from-top-2 duration-200 backdrop-blur-md"
+          >
             <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>{toastMessage}</span>
           </div>

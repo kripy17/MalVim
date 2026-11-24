@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { ExportReportModal, DownloadSampleModal, RuleSynthesisModal } from '../components/modals';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
+import { generateSocTicketMarkdown } from '../utils/defang';
 
 export const ReportView: React.FC = () => {
   const navigate = useNavigate();
@@ -464,6 +465,37 @@ export const ReportView: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+            <button
+              id="btn-copy-soc-ticket"
+              className="hbtn"
+              onClick={() => {
+                const c2Endpoints = networkSinks
+                  .filter((s) => s.type !== 'dns')
+                  .map((s) => s.sni || s.request)
+                  .filter(Boolean);
+                const dnsQueries = networkSinks
+                  .filter((s) => s.type === 'dns')
+                  .map((s) => s.request)
+                  .filter(Boolean);
+                const ticketMd = generateSocTicketMarkdown({
+                  sessionId: activeSessionId,
+                  target: sampleName,
+                  profile: osDisplayLabel,
+                  verdict: effectiveVerdict,
+                  threatScore: effectiveScore,
+                  sha256: sha256 !== 'N/A' ? sha256 : undefined,
+                  md5: md5 !== 'N/A' ? md5 : undefined,
+                  c2Endpoints,
+                  dnsQueries,
+                  mitreTechniques: observedMitre.map((m) => `${m.id}: ${m.name || ''}`),
+                  droppedFiles: droppedFiles.map((f: any) => f.path || f.name).filter(Boolean),
+                });
+                handleCopy(ticketMd, 'SOC Incident Ticket');
+              }}
+              title="Copy Defanged SOC Incident Ticket (Markdown)"
+            >
+              📋 Copy SOC Ticket
+            </button>
             <button className="hbtn" onClick={handlePrint} title="Printable dossier">
               🖨️ Print
             </button>

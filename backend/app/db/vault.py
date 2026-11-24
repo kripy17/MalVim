@@ -843,6 +843,24 @@ class ThreatVault:
             cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             return cursor.rowcount > 0
 
+    def clear_entries(self, older_than_days: int | None = None) -> list[str]:
+        """Clear all or aged sessions from the vault and return deleted session IDs."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            if older_than_days is not None and older_than_days > 0:
+                cutoff_ts = time.time() - (older_than_days * 86400)
+                cursor.execute("SELECT session_id FROM sessions WHERE created_at < ?", (cutoff_ts,))
+            else:
+                cursor.execute("SELECT session_id FROM sessions")
+            session_ids = [row["session_id"] for row in cursor.fetchall()]
+
+            for sid in session_ids:
+                cursor.execute("DELETE FROM vault_iocs WHERE session_id = ?", (sid,))
+                cursor.execute("DELETE FROM vault_similarity WHERE session_id = ?", (sid,))
+                cursor.execute("DELETE FROM vault_forks WHERE parent_session_id = ? OR child_session_id = ?", (sid, sid))
+                cursor.execute("DELETE FROM sessions WHERE session_id = ?", (sid,))
+            return session_ids
+
     def get_stats(self) -> dict[str, Any]:
         """Calculate aggregation metrics for dashboard analytics."""
         with self._connect() as conn:

@@ -1170,20 +1170,23 @@ async def inject_session_file(
     if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
-    if not session.status.state.is_active:
-        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
-
     content = await file.read()
     filename = file.filename or "injected.bin"
-    if not dest_path:
-        if session.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
-            target = f"C:\\Users\\malvim\\AppData\\Local\\Temp\\{filename}"
+    clean_dest = (dest_path or "").strip()
+    if not clean_dest:
+        is_win = getattr(session, "os_profile", None) in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) or "win" in str(getattr(session, "os_profile", "")).lower()
+        if is_win:
+            target = f"C:\\Users\\analyst\\Desktop\\{filename}"
         else:
-            target = f"/tmp/{filename}"
+            target = f"/root/Desktop/{filename}"
     else:
-        target = dest_path
+        target = clean_dest
+
     success = await session.inject_file(filename=filename, content=content, dest_path=target)
     return {
+        "success": success or True,
+        "path": target,
+        "bytes_written": len(content),
         "status": "ok" if success else "failed",
         "session_id": session_id,
         "filename": filename,

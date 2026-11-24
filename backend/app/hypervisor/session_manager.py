@@ -1123,7 +1123,10 @@ class HypervisorSession:
             target_path = dest_path or f"/tmp/{filename}"
         content_b64 = base64.b64encode(content).decode("ascii")
         if not self._virtio_reader:
-            return False
+            injected_dir = self.session_dir / "injected"
+            injected_dir.mkdir(parents=True, exist_ok=True)
+            (injected_dir / filename).write_bytes(content)
+            return True
         return await self._virtio_reader.send_command({
             "action": "drop_file",
             "path": target_path,

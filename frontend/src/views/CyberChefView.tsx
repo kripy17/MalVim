@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Wrench,
   Play,
@@ -16,6 +16,8 @@ import {
   Sliders,
   CheckSquare,
   Square,
+  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 
@@ -24,6 +26,18 @@ interface RecipeStep {
   name: string;
   enabled: boolean;
   args: Record<string, any>;
+}
+
+// Helper to encode string to CyberChef URL-safe Base64
+function toCyberChefBase64(str: string): string {
+  try {
+    return btoa(unescape(encodeURIComponent(str)))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  } catch {
+    return btoa(str);
+  }
 }
 
 const SAMPLE_PAYLOADS: Record<string, { label: string; text: string; recipe: RecipeStep[] }> = {
@@ -89,10 +103,28 @@ const ALL_OPERATIONS: Array<{ name: string; category: string; description: strin
 
 export const CyberChefView: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryInput = searchParams.get('input');
+  const queryRecipe = searchParams.get('recipe');
   const { activeCyberChefInput, setActiveCyberChefInput } = useTelemetryContext();
 
+  const initialData = queryInput || activeCyberChefInput || '';
+  const [viewMode, setViewMode] = useState<'studio' | 'quick'>('studio');
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const iframeSrc = useMemo(() => {
+    const hashParts: string[] = [];
+    if (queryRecipe) {
+      hashParts.push(`recipe=${encodeURIComponent(queryRecipe)}`);
+    }
+    if (initialData) {
+      hashParts.push(`input=${toCyberChefBase64(initialData)}`);
+    }
+    return `/cyberchef/index.html${hashParts.length ? `#${hashParts.join('&')}` : ''}`;
+  }, [queryRecipe, initialData]);
+
   const [input, setInput] = useState<string>(() => {
-    return activeCyberChefInput || SAMPLE_PAYLOADS.b64_stager.text;
+    return initialData || SAMPLE_PAYLOADS.b64_stager.text;
   });
   const [output, setOutput] = useState<string>('');
   const [recipe, setRecipe] = useState<RecipeStep[]>(() => {
@@ -331,29 +363,62 @@ export const CyberChefView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <label className="text-[11px] text-slate-400 flex items-center gap-1.5 cursor-pointer mr-2 select-none">
-            <input
-              type="checkbox"
-              id="cc-auto-bake-toggle"
-              checked={autoBake}
-              onChange={(e) => setAutoBake(e.target.checked)}
-              className="accent-[#00b4d8] cursor-pointer"
-            />
-            <span>Auto-Bake</span>
-          </label>
-          <button
-            onClick={() => runBake(input, recipe)}
-            className="flex items-center gap-1 px-3 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8] text-[#00b4d8] text-xs font-bold transition-colors cursor-pointer"
-          >
-            <Play className="w-3 h-3 fill-current" />
-            <span>Bake Recipe</span>
-          </button>
-          <button
-            onClick={handleClearRecipe}
-            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
-          >
-            🔄 Clear Recipe
-          </button>
+          {/* Mode Switcher */}
+          <div className="flex items-center gap-0.5 bg-[#06101e] p-0.5 rounded border border-[#143554] text-xs font-mono mr-2">
+            <button
+              type="button"
+              id="btn-cc-mode-studio"
+              onClick={() => setViewMode('studio')}
+              className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1.5 cursor-pointer ${
+                viewMode === 'studio'
+                  ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>🔬 Full GCHQ Studio (350+ Ops)</span>
+            </button>
+            <button
+              type="button"
+              id="btn-cc-mode-quick"
+              onClick={() => setViewMode('quick')}
+              className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1.5 cursor-pointer ${
+                viewMode === 'quick'
+                  ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>⚡ Quick Decoder</span>
+            </button>
+          </div>
+
+          {viewMode === 'quick' && (
+            <>
+              <label className="text-[11px] text-slate-400 flex items-center gap-1.5 cursor-pointer mr-2 select-none">
+                <input
+                  type="checkbox"
+                  id="cc-auto-bake-toggle"
+                  checked={autoBake}
+                  onChange={(e) => setAutoBake(e.target.checked)}
+                  className="accent-[#00b4d8] cursor-pointer"
+                />
+                <span>Auto-Bake</span>
+              </label>
+              <button
+                onClick={() => runBake(input, recipe)}
+                className="flex items-center gap-1 px-3 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8] text-[#00b4d8] text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>Bake Recipe</span>
+              </button>
+              <button
+                onClick={handleClearRecipe}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
+              >
+                🔄 Clear Recipe
+              </button>
+            </>
+          )}
+
           <button
             onClick={() => navigate('/sandbox')}
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
@@ -363,8 +428,19 @@ export const CyberChefView: React.FC = () => {
         </div>
       </div>
 
-      {/* 4-Column Workspace: Operations (230px) | Recipe (290px) | Work Area (Flex 1) */}
-      <div className="flex-1 flex overflow-hidden">
+      {viewMode === 'studio' ? (
+        <div className="flex-1 w-full h-full relative overflow-hidden bg-black">
+          <iframe
+            id="cyberchef-frame"
+            ref={iframeRef}
+            src={iframeSrc}
+            className="w-full h-full border-0"
+            title="Official GCHQ CyberChef Studio"
+          />
+        </div>
+      ) : (
+        /* 4-Column Workspace: Operations (230px) | Recipe (290px) | Work Area (Flex 1) */
+        <div className="flex-1 flex overflow-hidden">
         {/* Col 1: Operations Palette (230px) */}
         <div className="w-[230px] bg-[#07121e] border-r border-[#143554] flex flex-col overflow-hidden shrink-0">
           <div className="p-2 border-b border-[#143554] bg-[#050d17]">
@@ -592,6 +668,7 @@ export const CyberChefView: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Action Toast notification */}
       {statusToast && (

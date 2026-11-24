@@ -12,6 +12,11 @@ import {
   Sparkles,
   ExternalLink,
   Laptop,
+  Database,
+  Trash2,
+  RefreshCw,
+  AlertTriangle,
+  HardDrive,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 
@@ -93,6 +98,111 @@ export const SettingsView: React.FC = () => {
 
   const [savedDefaultsSuccess, setSavedDefaultsSuccess] = useState(false);
   const [savedSiemSuccess, setSavedSiemSuccess] = useState(false);
+
+  // 4. Storage & Threat Vault Housekeeping State
+  const [retentionPolicy, setRetentionPolicy] = useState<string>(() => {
+    try {
+      return localStorage.getItem('malvim_retention_policy') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+
+  const [storageStats, setStorageStats] = useState<{
+    vault_db_bytes: number;
+    keyframes_bytes: number;
+    pcaps_bytes: number;
+    orphaned_overlays_bytes: number;
+    total_disk_free_bytes: number;
+  } | null>(null);
+
+  const [isCleaningStorage, setIsCleaningStorage] = useState(false);
+  const [isClearingVault, setIsClearingVault] = useState(false);
+  const [showClearVaultModal, setShowClearVaultModal] = useState(false);
+  const [confirmInput, setConfirmInput] = useState('');
+  const [clearOlderDays, setClearOlderDays] = useState<number | null>(null);
+
+  const formatBytes = (bytes: number): string => {
+    if (!bytes || bytes <= 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+  };
+
+  const fetchStorageStats = () => {
+    fetch('/api/v1/system/storage_stats')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setStorageStats(data);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchStorageStats();
+  }, []);
+
+  const handleSaveRetention = (policy: string) => {
+    setRetentionPolicy(policy);
+    try {
+      localStorage.setItem('malvim_retention_policy', policy);
+      showToast(
+        `Data retention policy updated: ${
+          policy === 'all' ? 'Keep Indefinitely' : `Auto-purge > ${policy}`
+        }`
+      );
+    } catch {
+      // fallback
+    }
+  };
+
+  const handleCleanStorage = async () => {
+    setIsCleaningStorage(true);
+    try {
+      const res = await fetch('/api/v1/system/clean_storage', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        showToast(
+          `🧹 Cleaned storage! Freed ${formatBytes(data.freed_bytes)} across ${
+            data.files_removed
+          } files.`
+        );
+        fetchStorageStats();
+      } else {
+        showToast('Failed to clean storage');
+      }
+    } catch {
+      showToast('Error cleaning storage');
+    } finally {
+      setIsCleaningStorage(false);
+    }
+  };
+
+  const handleConfirmClearVault = async () => {
+    if (confirmInput.trim() !== 'CONFIRM') return;
+    setIsClearingVault(true);
+    try {
+      const url =
+        clearOlderDays !== null
+          ? `/api/v1/vault/clear?older_than_days=${clearOlderDays}`
+          : '/api/v1/vault/clear';
+      const res = await fetch(url, { method: 'DELETE' });
+      if (res.ok) {
+        const data = await res.json();
+        showToast(`🗑️ Vault cleared! Removed ${data.cleared_count} session entries.`);
+        setShowClearVaultModal(false);
+        setConfirmInput('');
+        fetchStorageStats();
+      } else {
+        showToast('Failed to clear vault history');
+      }
+    } catch {
+      showToast('Error clearing vault');
+    } finally {
+      setIsClearingVault(false);
+    }
+  };
 
   // Apply Theme on change
   const handleApplyTheme = (themeId: string) => {
@@ -549,6 +659,198 @@ export const SettingsView: React.FC = () => {
             </div>
           </form>
         </section>
+        {/* Section 5: Data Retention & Threat Vault Housekeeping */}
+        <section className="bg-[#071524] border border-[#143554] rounded-xl p-5 space-y-5">
+          <div className="flex items-center justify-between border-b border-[#143554] pb-3">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Database className="w-4 h-4 text-rose-400" />
+              <span>Data Retention & Threat Vault Housekeeping</span>
+            </h2>
+            <button
+              type="button"
+              id="btn-refresh-storage"
+              onClick={fetchStorageStats}
+              className="text-xs text-cyan-400 hover:text-cyan-300 font-mono flex items-center gap-1 cursor-pointer"
+              title="Refresh live storage metrics"
+            >
+              <RefreshCw className="w-3 h-3" /> Refresh Storage
+            </button>
+          </div>
+
+          {/* Retention Policy Selector */}
+          <div>
+            <label className="block text-xs font-mono text-slate-400 mb-1.5 uppercase font-bold">
+              Automated Retention Policy
+            </label>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              {[
+                { id: 'all', label: 'Keep Indefinitely', desc: 'No automatic deletion' },
+                { id: '7d', label: 'Purge > 7 Days', desc: 'Weekly triage cleanup' },
+                { id: '30d', label: 'Purge > 30 Days', desc: 'Monthly SOC rollover' },
+                { id: '90d', label: 'Purge > 90 Days', desc: 'Quarterly compliance' },
+              ].map((p) => {
+                const isSelected = retentionPolicy === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleSaveRetention(p.id)}
+                    className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-cyan-400 bg-cyan-950/40 text-white'
+                        : 'border-[#1a3654] bg-[#0b1726] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="font-mono text-xs font-bold">{p.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{p.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Live Storage Meter Breakdown */}
+          <div>
+            <label className="block text-xs font-mono text-slate-400 mb-2 uppercase font-bold flex items-center gap-1.5">
+              <HardDrive className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Disk Space & Artifact Usage Breakdown</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Threat Vault DB</div>
+                <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
+                  {formatBytes(storageStats?.vault_db_bytes || 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Keyframes & Video</div>
+                <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
+                  {formatBytes(storageStats?.keyframes_bytes || 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Network PCAPs</div>
+                <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
+                  {formatBytes(storageStats?.pcaps_bytes || 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Orphaned Overlays</div>
+                <div className="text-sm font-mono font-bold text-amber-300 mt-1">
+                  {formatBytes(storageStats?.orphaned_overlays_bytes || 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Host Free Space</div>
+                <div className="text-sm font-mono font-bold text-emerald-300 mt-1">
+                  {formatBytes(storageStats?.total_disk_free_bytes || 0)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#143554]">
+            <button
+              type="button"
+              id="btn-clean-storage"
+              onClick={handleCleanStorage}
+              disabled={isCleaningStorage}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#143554] hover:bg-[#1c4a75] text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold transition-all cursor-pointer shadow disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isCleaningStorage ? 'animate-spin' : ''}`} />
+              <span>{isCleaningStorage ? 'Cleaning...' : '🧹 Clean Orphaned Overlays & Temp PCAPs'}</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-open-clear-vault"
+              onClick={() => {
+                setConfirmInput('');
+                setShowClearVaultModal(true);
+              }}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs font-mono font-bold transition-all cursor-pointer shadow"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>🗑️ Clear Threat Vault History</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Clear Threat Vault Confirmation Modal */}
+        {showClearVaultModal && (
+          <div
+            id="modal-clear-vault"
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md bg-[#071524] border-2 border-rose-500/70 rounded-xl p-5 shadow-2xl space-y-4 font-sans text-slate-200 animate-in fade-in zoom-in-95 duration-150">
+              <div className="flex items-center gap-3 border-b border-[#143554] pb-3 text-rose-400 font-bold">
+                <AlertTriangle className="w-6 h-6 shrink-0 text-rose-500" />
+                <div>
+                  <h3 className="text-base text-white">Permanently Clear Threat Vault</h3>
+                  <div className="text-[11px] font-mono text-rose-300">Irreversible Action</div>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed">
+                This will purge historical detonation records from SQLite and unlink all associated on-disk session directories (PCAPs, screenshots, dropped files, and telemetry).
+              </p>
+
+              <div>
+                <label className="block text-xs font-mono text-slate-400 mb-1 font-semibold">
+                  Purge Scope:
+                </label>
+                <select
+                  value={clearOlderDays === null ? 'all' : String(clearOlderDays)}
+                  onChange={(e) =>
+                    setClearOlderDays(e.target.value === 'all' ? null : Number(e.target.value))
+                  }
+                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-rose-400"
+                >
+                  <option value="all">Purge ALL Sessions (Full Wipe)</option>
+                  <option value="7">Purge Sessions Older Than 7 Days</option>
+                  <option value="30">Purge Sessions Older Than 30 Days</option>
+                  <option value="90">Purge Sessions Older Than 90 Days</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono text-slate-400 mb-1 font-semibold">
+                  Type <strong className="text-rose-400">CONFIRM</strong> to proceed:
+                </label>
+                <input
+                  type="text"
+                  id="input-confirm-clear"
+                  value={confirmInput}
+                  onChange={(e) => setConfirmInput(e.target.value)}
+                  placeholder="CONFIRM"
+                  className="w-full bg-[#0b1726] border border-rose-500/50 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-rose-400"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#143554]">
+                <button
+                  type="button"
+                  id="btn-cancel-clear-vault"
+                  onClick={() => setShowClearVaultModal(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="btn-confirm-clear-vault"
+                  disabled={confirmInput.trim() !== 'CONFIRM' || isClearingVault}
+                  onClick={handleConfirmClearVault}
+                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-mono font-bold transition-colors cursor-pointer shadow flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isClearingVault ? 'Clearing...' : 'Wipe Threat Vault'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
