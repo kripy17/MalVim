@@ -80,7 +80,7 @@ class ForkOptions:
     branch_name: str
     time_shift_sec: int = 0
     c2_responder_rule: dict[str, Any] | None = None
-    simulated_input: str = ""
+    simulated_input: str | dict[str, Any] = ""
     description: str = ""
 
 
@@ -134,3 +134,4 @@ class SessionStatus:
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
     parent_session_id: str | None = None
     fork_metadata: dict[str, Any] | None = None
+    sample_name: str | None = None

@@ -27,6 +27,10 @@ import {
   ExternalLink,
   Shield,
   Zap,
+  Download,
+  Rocket,
+  FileText,
+  Binary,
 } from 'lucide-react';
 import { ProcessNode, AnalysisEvent, NetworkSinkEntry } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
@@ -72,7 +76,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   isKilled = false,
 }) => {
   const navigate = useNavigate();
-  const { sendPayloadToCyberChef, verdict, session, droppedArtifacts = [] } = useTelemetryContext();
+  const { sendPayloadToCyberChef, verdict, session, droppedArtifacts = [], switchSession } = useTelemetryContext();
   const [activeTab, setActiveTab] = useState<
     'overview' | 'events' | 'network' | 'files' | 'registry' | 'rwx' | 'script' | 'mitre' | 'meta'
   >('overview');
@@ -82,6 +86,34 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   const [showAdvProcModal, setShowAdvProcModal] = useState<boolean>(false);
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [eventsFilter, setEventsFilter] = useState<string>('');
+
+  // Memory & Strings Forensics State
+  const [memorySegments, setMemorySegments] = useState<Array<{
+    start: string;
+    end: string;
+    perms: string;
+    size_kb: number;
+    pathname: string;
+    type: string;
+    is_rwx: boolean;
+    is_unbacked: boolean;
+  }>>([]);
+  const [isLoadingMemory, setIsLoadingMemory] = useState<boolean>(false);
+  const [memoryDump, setMemoryDump] = useState<{
+    session_id: string;
+    pid: number;
+    start_addr: string;
+    size_bytes: number;
+    hex_lines: Array<{ offset: string; hex: string; ascii: string }>;
+    raw_b64: string;
+    is_rwx: boolean;
+    segment_name: string;
+  } | null>(null);
+  const [isDumping, setIsDumping] = useState<boolean>(false);
+  const [rwxSubView, setRwxSubView] = useState<'map' | 'strings'>('map');
+  const [procStrings, setProcStrings] = useState<string[]>([]);
+  const [isLoadingStrings, setIsLoadingStrings] = useState<boolean>(false);
+  const [stringsFilter, setStringsFilter] = useState<string>('');
 
   const showToast = (msg: string) => {
     setStatusToast(msg);
@@ -95,6 +127,120 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     setCopiedCmd(true);
     showToast('Copied to clipboard');
     setTimeout(() => setCopiedCmd(false), 2000);
+  };
+
+  // Fetch memory map & strings when RWX tab is active or PID changes
+  useEffect(() => {
+    if (activeTab !== 'rwx' || session.id === 'standby' || !node.pid) return;
+
+    let cancelled = false;
+    setIsLoadingMemory(true);
+    fetch(`/api/v1/sessions/${session.id}/processes/${node.pid}/memory_map`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.segments)) {
+          setMemorySegments(data.segments);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingMemory(false);
+      });
+
+    setIsLoadingStrings(true);
+    fetch(`/api/v1/sessions/${session.id}/processes/${node.pid}/strings`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.strings)) {
+          setProcStrings(data.strings);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingStrings(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, session.id, node.pid]);
+
+  const handleDumpMemory = async (startAddr?: string) => {
+    if (session.id === 'standby' || !node.pid) return;
+    setIsDumping(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${session.id}/processes/${node.pid}/dump`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start_addr: startAddr || null, size_bytes: 1024 }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        setMemoryDump(data);
+        showToast(`Dumped 1024 bytes at ${data.start_addr}`);
+      } else {
+        showToast('Memory dump failed on guest agent');
+      }
+    } catch {
+      showToast('Network error during memory dump');
+    } finally {
+      setIsDumping(false);
+    }
+  };
+
+  const handleDetonateChild = async (filePath: string, fileName: string) => {
+    if (session.id === 'standby') return;
+    showToast(`Forking sandbox for child payload ${fileName}...`);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${session.id}/fork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branch_name: `Detonate: ${fileName}`,
+          simulated_input: { execute_target: filePath },
+          description: `Chained child payload detonation for ${fileName}`,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        showToast(`🔱 Forked sandbox state at T+0s. Detonating child payload ${fileName}...`);
+        if (switchSession) {
+          switchSession(
+            data.child_session_id,
+            { name: fileName, path: filePath },
+            data.vnc_port,
+            session.osProfile,
+            session.id
+          );
+        }
+      } else {
+        showToast('Failed to fork sandbox session');
+      }
+    } catch {
+      showToast('Error requesting child detonation fork');
+    }
+  };
+
+  const handleCarveDefanged = async (filePath: string, fileName: string) => {
+    if (session.id === 'standby') return;
+    const rel = filePath.replace(/^\/+/, '');
+    try {
+      const resp = await fetch(`/api/v1/sessions/${session.id}/artifacts/${encodeURIComponent(rel)}`);
+      if (!resp.ok) {
+        showToast(`Artifact not found (HTTP ${resp.status})`);
+        return;
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `${fileName}.malware`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      showToast(`Carved defanged ${fileName}.malware`);
+    } catch {
+      showToast('Failed to carve defanged artifact');
+    }
   };
 
   // Listen for Escape key to close process inspector
@@ -195,6 +341,8 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       ? Math.max(processNetworkSinks.length, processNetworkEvents.length)
       : processNetworkSinks.length + processNetworkEvents.length;
   const memCount = memEvents.length;
+  const rwxSegCount = useMemo(() => memorySegments.filter((s) => s.is_rwx).length, [memorySegments]);
+  const effectiveMemCount = rwxSegCount > 0 ? rwxSegCount : memCount;
 
   const mitreList = useMemo(() => {
     const map = new Map<string, { id: string; tactic: string; name: string; source: string; severity: string }>();
@@ -550,7 +698,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          🛡️ RWX Memory ({memCount})
+          🛡️ RWX Memory ({effectiveMemCount})
         </button>
         <button
           id="pdrtab-script"
@@ -1174,7 +1322,8 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                     <th className="p-2 w-28">ACTION</th>
                     <th className="p-2">FILE PATH</th>
                     <th className="p-2 w-24">SEVERITY</th>
-                    <th className="p-2 w-32">TAGS</th>
+                    <th className="p-2 w-28">TAGS</th>
+                    <th className="p-2 w-40 text-right">ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#143554] text-slate-300">
@@ -1207,6 +1356,33 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                       </td>
                       <td className="p-2 text-slate-400 text-[10px]">
                         {(ev.tags || []).join(', ') || '—'}
+                      </td>
+                      <td className="p-2 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {ev.target?.path && (
+                            <>
+                              {Boolean(/\.(exe|dll|elf|bin|sh|ps1|bat|py|vbs|js)$/i.test(ev.target.path)) && (
+                                <button
+                                  id={`btn-detonate-child-proc-${idx}`}
+                                  onClick={() => handleDetonateChild(ev.target!.path!, ev.target!.path!.split(/[\\/]/).pop() || 'child.bin')}
+                                  className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-[9px] rounded cursor-pointer transition-colors shadow-sm flex items-center gap-1 shrink-0"
+                                  title={`Detonate child payload ${ev.target.path} in a new fork`}
+                                >
+                                  <span>🚀</span>
+                                  <span>Detonate</span>
+                                </button>
+                              )}
+                              <button
+                                id={`btn-carve-defanged-proc-${idx}`}
+                                onClick={() => handleCarveDefanged(ev.target!.path!, ev.target!.path!.split(/[\\/]/).pop() || 'artifact.bin')}
+                                className="px-1.5 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-cyan-200 text-[9px] rounded cursor-pointer transition-colors shrink-0"
+                                title="Download defanged as .malware"
+                              >
+                                ⬇ Carve
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1272,44 +1448,289 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         </div>
       )}
 
-      {/* Tab 6: RWX Memory Map */}
+      {/* Tab 6: RWX Memory Map & In-Memory Carving */}
       {activeTab === 'rwx' && (
-        <div className="flex-1 overflow-y-auto p-4 font-mono text-xs">
-          <div className="flex items-center justify-between mb-3">
-            <span className="font-bold text-white text-xs">Virtual Memory Map &amp; RWX Segments</span>
-            <span className="text-[10px] text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2 py-0.5 rounded">
-              {memCount} Injected Segment(s) Detected
-            </span>
+        <div className="flex-1 overflow-y-auto p-4 font-mono text-xs flex flex-col gap-3">
+          {/* Top Bar: Sub-views and Dump Action */}
+          <div className="flex items-center justify-between shrink-0 gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 bg-[#05111d] p-0.5 rounded border border-[#143554]">
+              <button
+                type="button"
+                id="btn-subtab-memory-map"
+                onClick={() => setRwxSubView('map')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer transition-colors ${
+                  rwxSubView === 'map'
+                    ? 'bg-[#00b4d8] text-black shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                🛡️ Memory Map ({memorySegments.length})
+              </button>
+              <button
+                type="button"
+                id="btn-subtab-process-strings"
+                onClick={() => setRwxSubView('strings')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer transition-colors ${
+                  rwxSubView === 'strings'
+                    ? 'bg-[#00b4d8] text-black shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                🔤 Process Strings ({procStrings.length})
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2 py-0.5 rounded font-bold">
+                {memorySegments.filter((s) => s.is_rwx).length} RWX Injected Region(s)
+              </span>
+
+              <button
+                type="button"
+                id="pdr-btn-dump-process"
+                disabled={isDumping || session.id === 'standby'}
+                onClick={() => handleDumpMemory()}
+                className="flex items-center gap-1.5 px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer transition-colors shadow-sm"
+                title="Dump active process memory region from guest"
+              >
+                {isDumping ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Binary className="w-3.5 h-3.5" />
+                )}
+                <span>🧠 Dump Process Memory</span>
+              </button>
+            </div>
           </div>
 
-          <div className="bg-[#03080e] border border-[#143554] rounded overflow-hidden">
-            {memEvents.length === 0 ? (
-              <div className="p-6 text-center text-slate-400 text-xs font-sans">
-                No unbacked RWX allocations or memory injection events recorded for PID {node.pid}.
+          {/* Sub-view 1: Memory Map & Hex Viewer */}
+          {rwxSubView === 'map' && (
+            <div className="flex flex-col gap-3">
+              {/* Inline Hex & ASCII Inspector */}
+              {memoryDump && (
+                <div id="pdr-hex-inspector" className="bg-[#02070e] border border-cyan-500/50 rounded-lg p-3 shadow-xl">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#143554] flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <Binary className="w-4 h-4 text-cyan-400" />
+                      <span className="font-bold text-cyan-300 text-xs">Hex &amp; ASCII Inspector</span>
+                      <span className="text-slate-300 font-bold">@ {memoryDump.start_addr}</span>
+                      <span className="text-slate-500 text-[11px]">({memoryDump.size_bytes} Bytes · {memoryDump.segment_name})</span>
+                      {memoryDump.is_rwx && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[10px] font-bold animate-pulse">
+                          ⚠️ POTENTIAL SHELLCODE / RWX
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        id="btn-cyberchef-hex"
+                        onClick={() => {
+                          const hexBlob = memoryDump.hex_lines.map((l) => l.hex).join(' ');
+                          sendPayloadToCyberChef(hexBlob);
+                          showToast('Opened dumped memory hex in CyberChef');
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] text-black font-bold text-[10px] cursor-pointer transition-colors flex items-center gap-1"
+                      >
+                        <span>⚡</span>
+                        <span>CyberChef</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(memoryDump.hex_lines.map((l) => l.hex).join(' '))}
+                        className="px-2 py-0.5 rounded bg-[#143554] hover:bg-[#1f4e7c] text-slate-200 text-[10px] cursor-pointer transition-colors"
+                      >
+                        📋 Copy Hex
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMemoryDump(null)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[10px] cursor-pointer"
+                        title="Close hex inspector"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Hex Table Grid: 16 bytes per line */}
+                  <div className="max-h-64 overflow-y-auto space-y-0.5 select-text font-mono text-[11px] leading-tight bg-[#010408] p-2 rounded border border-slate-800">
+                    <div className="flex items-center gap-3 text-slate-500 text-[10px] font-bold uppercase pb-1 border-b border-slate-800">
+                      <span className="w-24 shrink-0">OFFSET</span>
+                      <span className="w-80 shrink-0">HEX BYTES (16)</span>
+                      <span className="pl-2 border-l border-slate-800 shrink-0">ASCII DECODE</span>
+                    </div>
+                    {memoryDump.hex_lines.map((line, idx) => (
+                      <div key={idx} className="flex items-center gap-3 hover:bg-[#06182a] px-1 py-0.5 rounded transition-colors">
+                        <span className="text-cyan-400 font-bold select-none w-24 shrink-0">{line.offset}</span>
+                        <span className="text-emerald-400 tracking-wider shrink-0 w-80 font-medium">{line.hex}</span>
+                        <span className="text-amber-200/90 tracking-widest pl-2 border-l border-slate-700/60 shrink-0">
+                          {line.ascii}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Virtual Memory Segments Table */}
+              <div className="bg-[#03080e] border border-[#143554] rounded-lg overflow-hidden">
+                {isLoadingMemory ? (
+                  <div className="p-8 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
+                    <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+                    <span>Querying live virtual memory map from guest agent...</span>
+                  </div>
+                ) : memorySegments.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400 text-xs font-sans">
+                    No virtual memory segments recorded for PID {node.pid}.
+                  </div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-[#05111d] text-slate-400 text-[10px] uppercase sticky top-0 border-b border-[#143554] z-10">
+                      <tr>
+                        <th className="p-2 w-44">RANGE</th>
+                        <th className="p-2 w-16">PERMS</th>
+                        <th className="p-2 w-20">SIZE</th>
+                        <th className="p-2">MAPPING / TYPE</th>
+                        <th className="p-2 w-52">VERDICT</th>
+                        <th className="p-2 w-24 text-right">ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#143554] text-slate-300">
+                      {memorySegments.map((seg, idx) => {
+                        const isSuspicious = seg.is_rwx || seg.is_unbacked;
+                        return (
+                          <tr
+                            key={idx}
+                            className={`hover:bg-[#0c243d]/60 transition-colors ${
+                              seg.is_rwx ? 'bg-rose-500/10' : seg.is_unbacked ? 'bg-amber-500/10' : ''
+                            }`}
+                          >
+                            <td className="p-2 text-cyan-400 font-bold whitespace-nowrap">
+                              {seg.start} - {seg.end}
+                            </td>
+                            <td className="p-2">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${
+                                  seg.is_rwx
+                                    ? 'bg-rose-500/25 text-rose-300 border border-rose-500/50'
+                                    : seg.perms.includes('x')
+                                    ? 'bg-cyan-500/20 text-cyan-300'
+                                    : seg.perms.includes('w')
+                                    ? 'bg-amber-500/20 text-amber-300'
+                                    : 'bg-slate-700/40 text-slate-300'
+                                }`}
+                              >
+                                {seg.perms}
+                              </span>
+                            </td>
+                            <td className="p-2 text-slate-300 whitespace-nowrap">
+                              {seg.size_kb >= 1024
+                                ? `${(seg.size_kb / 1024).toFixed(1)} MB`
+                                : `${seg.size_kb} KB`}
+                            </td>
+                            <td className="p-2 text-slate-200 truncate max-w-xs" title={seg.pathname || seg.type}>
+                              {seg.pathname ? (
+                                <span className="text-slate-300">{seg.pathname}</span>
+                              ) : (
+                                <span className="text-slate-500 italic">[{seg.type || 'anonymous'}]</span>
+                              )}
+                            </td>
+                            <td className="p-2">
+                              {isSuspicious ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse">
+                                  <span>⚠️</span>
+                                  <span>POTENTIAL SHELLCODE / INJECTION</span>
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 text-[10px]">Clean Mapped</span>
+                              )}
+                            </td>
+                            <td className="p-2 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                id={`btn-dump-seg-${idx}`}
+                                disabled={isDumping}
+                                onClick={() => handleDumpMemory(seg.start)}
+                                className="px-2 py-0.5 rounded bg-[#143554] hover:bg-[#1f4e7c] text-cyan-200 hover:text-white font-mono text-[10px] cursor-pointer transition-colors"
+                                title={`Dump 1024 bytes at ${seg.start}`}
+                              >
+                                ⬇ Dump
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
               </div>
-            ) : (
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#05111d] text-slate-500 text-[10px] uppercase">
-                  <tr>
-                    <th className="p-2.5">TIME</th>
-                    <th className="p-2.5">ACTION</th>
-                    <th className="p-2.5">TARGET</th>
-                    <th className="p-2.5">SEVERITY</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#143554] text-slate-300">
-                  {memEvents.map((ev, idx) => (
-                    <tr key={idx} className="bg-rose-500/10">
-                      <td className="p-2.5 text-cyan-400">+{ev.relative_sec.toFixed(2)}s</td>
-                      <td className="p-2.5 text-rose-400 font-bold">{ev.action}</td>
-                      <td className="p-2.5">{ev.target?.path || ev.actor.exe}</td>
-                      <td className="p-2.5 uppercase font-bold">{ev.severity}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* Sub-view 2: Process Strings Extractor */}
+          {rwxSubView === 'strings' && (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3 bg-[#05111d] p-2 rounded border border-[#143554]">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                  <input
+                    type="text"
+                    id="input-proc-strings-search"
+                    placeholder="Search extracted memory strings (IOCs, URLs, IPs, keys)..."
+                    value={stringsFilter}
+                    onChange={(e) => setStringsFilter(e.target.value)}
+                    className="w-full bg-[#081726] border border-[#143554] rounded pl-8 pr-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  id="btn-cyberchef-strings"
+                  onClick={() => {
+                    const matched = procStrings.filter((s) =>
+                      stringsFilter ? s.toLowerCase().includes(stringsFilter.toLowerCase()) : true
+                    );
+                    sendPayloadToCyberChef(matched.join('\n'));
+                    showToast(`Sent ${matched.length} strings to CyberChef`);
+                  }}
+                  className="px-3 py-1 rounded bg-[#00b4d8] hover:bg-[#3bc8f4] text-black font-bold text-xs cursor-pointer transition-colors flex items-center gap-1.5 shrink-0"
+                >
+                  <span>⚡</span>
+                  <span>Open in CyberChef</span>
+                </button>
+              </div>
+
+              <div className="bg-[#03080e] border border-[#143554] rounded-lg overflow-hidden max-h-96 overflow-y-auto">
+                {isLoadingStrings ? (
+                  <div className="p-8 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
+                    <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+                    <span>Extracting strings from process memory pages...</span>
+                  </div>
+                ) : procStrings.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400 text-xs font-sans">
+                    No strings extracted for PID {node.pid}.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-800/60 p-2 font-mono text-[11px] leading-relaxed select-text">
+                    {procStrings
+                      .filter((s) => (stringsFilter ? s.toLowerCase().includes(stringsFilter.toLowerCase()) : true))
+                      .map((s, idx) => (
+                        <div key={idx} className="flex items-start gap-3 py-1 px-1 hover:bg-[#06182a] rounded">
+                          <span className="text-slate-600 select-none w-10 text-right shrink-0">{idx + 1}</span>
+                          <span
+                            onClick={() => copyToClipboard(s)}
+                            className="text-slate-200 hover:text-cyan-300 cursor-pointer break-all"
+                            title="Click to copy string"
+                          >
+                            {s}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry, SessionInfo, ProcessNode } from '../../types/telemetry';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 
 interface DroppedArtifactInfo {
   path?: string;
@@ -51,6 +52,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   onOpenCyberChef,
   processTree,
 }) => {
+  const { switchSession, sendPayloadToCyberChef } = useTelemetryContext();
   const [activeDeckTab, setActiveDeckTab] = useState<MainDeckTab>('net');
   const [activeNetTab, setActiveNetTab] = useState<NetSubTab>('http');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -59,6 +61,61 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2500);
+  };
+
+  const handleDetonateChild = async (filePath: string, fileName: string) => {
+    if (session.id === 'standby') return;
+    showToast(`Forking sandbox for child payload ${fileName}...`);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${session.id}/fork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branch_name: `Detonate: ${fileName}`,
+          simulated_input: { execute_target: filePath },
+          description: `Chained child payload detonation for ${fileName}`,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        showToast(`🔱 Forked sandbox state at T+0s. Detonating child payload ${fileName}...`);
+        if (switchSession) {
+          switchSession(
+            data.child_session_id,
+            { name: fileName, path: filePath },
+            data.vnc_port,
+            session.osProfile,
+            session.id
+          );
+        }
+      } else {
+        showToast('Failed to fork sandbox session');
+      }
+    } catch {
+      showToast('Error requesting child detonation fork');
+    }
+  };
+
+  const handleCarveDefanged = async (filePath: string, fileName: string) => {
+    if (session.id === 'standby') return;
+    const rel = filePath.replace(/^\/+/, '');
+    try {
+      const resp = await fetch(`/api/v1/sessions/${session.id}/artifacts/${encodeURIComponent(rel)}`);
+      if (!resp.ok) {
+        showToast(`Artifact not found (HTTP ${resp.status})`);
+        return;
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `${fileName}.malware`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      showToast(`Carved defanged ${fileName}.malware`);
+    } catch {
+      showToast('Failed to carve defanged artifact');
+    }
   };
 
   // Filter network sinks by selected PID if active
@@ -200,6 +257,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
     return `${(raw / (1024 * 1024)).toFixed(2)} MB`;
   };
 
+  const getFileIcon = (fileName: string) => {
+    const lower = fileName.toLowerCase();
+    if (lower.endsWith('.exe') || lower.endsWith('.dll') || lower.endsWith('.elf') || lower.endsWith('.bin')) return '⚡';
+    if (lower.endsWith('.sh') || lower.endsWith('.ps1') || lower.endsWith('.bat') || lower.endsWith('.py') || lower.endsWith('.js')) return '📜';
+    if (lower.endsWith('.zip') || lower.endsWith('.tar') || lower.endsWith('.gz') || lower.endsWith('.7z')) return '📦';
+    if (lower.endsWith('.txt') || lower.endsWith('.pdf') || lower.endsWith('.docx') || lower.endsWith('.log')) return '📄';
+    return '📁';
+  };
+
   // Extract dropped files from archived artifacts and real file events
   const droppedFiles = useMemo(() => {
     const byPath = new Map<
@@ -222,7 +288,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
       const rawThreat = (art.threat_verdict || art.threat || 'info').toLowerCase();
       const rawSize = typeof art.size_bytes === 'number' ? art.size_bytes : art.size;
       byPath.set(path, {
-        icon: name.endsWith('.exe') ? '⚙️' : name.endsWith('.txt') ? '📄' : '📁',
+        icon: getFileIcon(name),
         name,
         path,
         size: formatBytes(rawSize),
@@ -244,7 +310,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
           ? e.target.details.size
           : undefined;
         byPath.set(path, {
-          icon: path.endsWith('.exe') ? '⚙️' : path.endsWith('.txt') ? '📄' : '📁',
+          icon: getFileIcon(name),
           name,
           path,
           size: formatBytes(rawSize),
@@ -725,7 +791,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                     <th className="p-2.5 w-20">SIZE</th>
                     <th className="p-2.5 w-28">SHA-256</th>
                     <th className="p-2.5 w-36">THREAT VERDICT</th>
-                    <th className="p-2.5 w-28 text-right">ACTIONS</th>
+                    <th className="p-2.5 w-72 text-right">ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#143554] text-slate-300">
@@ -736,71 +802,85 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    droppedFiles.map((file, i) => (
-                      <tr key={i} className="hover:bg-[#142a42] transition-colors">
-                        <td className="p-2.5 text-base">{file.icon}</td>
-                        <td className="p-2.5 font-bold text-white">{file.name}</td>
-                        <td className="p-2.5 text-[#79a6cb] truncate max-w-xs" title={file.path}>
-                          {file.path}
-                        </td>
-                        <td className="p-2.5 text-slate-400 tabular-nums">{file.size}</td>
-                        <td className="p-2.5 font-mono text-[10px] text-slate-400">
-                          {file.sha256 && file.sha256 !== 'N/A' ? (
+                    droppedFiles.map((file, i) => {
+                      const isExec = Boolean(
+                        /\.(exe|dll|elf|bin|sh|ps1|bat|py|vbs|js)$/i.test(file.name) ||
+                        /\.(exe|dll|elf|bin|sh|ps1|bat|py|vbs|js)$/i.test(file.path)
+                      );
+                      return (
+                        <tr key={i} className="hover:bg-[#142a42] transition-colors">
+                          <td className="p-2.5 text-base">{file.icon}</td>
+                          <td className="p-2.5 font-bold text-white">{file.name}</td>
+                          <td className="p-2.5 text-[#79a6cb] truncate max-w-xs" title={file.path}>
+                            {file.path}
+                          </td>
+                          <td className="p-2.5 text-slate-400 tabular-nums">{file.size}</td>
+                          <td className="p-2.5 font-mono text-[10px] text-slate-400">
+                            {file.sha256 && file.sha256 !== 'N/A' ? (
+                              <span
+                                onClick={() => {
+                                  navigator.clipboard.writeText(file.sha256);
+                                  showToast(`Copied SHA-256: ${file.sha256.slice(0, 12)}...`);
+                                }}
+                                className="hover:text-cyan-300 text-cyan-400/80 cursor-pointer underline tabular-nums"
+                                title={`Click to copy SHA-256: ${file.sha256}`}
+                              >
+                                {file.sha256.slice(0, 8)}...
+                              </span>
+                            ) : (
+                              <span className="text-slate-600">N/A</span>
+                            )}
+                          </td>
+                          <td className="p-2.5">
                             <span
-                              onClick={() => {
-                                navigator.clipboard.writeText(file.sha256);
-                                showToast(`Copied SHA-256: ${file.sha256.slice(0, 12)}...`);
+                              className="px-2 py-0.5 rounded text-[10px] font-bold"
+                              style={{
+                                background: `${file.threatColor}25`,
+                                color: file.threatColor,
                               }}
-                              className="hover:text-cyan-300 text-cyan-400/80 cursor-pointer underline tabular-nums"
-                              title={`Click to copy SHA-256: ${file.sha256}`}
                             >
-                              {file.sha256.slice(0, 8)}...
+                              {file.threat}
                             </span>
-                          ) : (
-                            <span className="text-slate-600">N/A</span>
-                          )}
-                        </td>
-                        <td className="p-2.5">
-                          <span
-                            className="px-2 py-0.5 rounded text-[10px] font-bold"
-                            style={{
-                              background: `${file.threatColor}25`,
-                              color: file.threatColor,
-                            }}
-                          >
-                            {file.threat}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-right">
-                          <button
-                            onClick={async () => {
-                              if (session.id === 'standby') return;
-                              const rel = file.path.replace(/^\/+/, '');
-                              try {
-                                const resp = await fetch(`/api/v1/sessions/${session.id}/artifacts/${encodeURIComponent(rel)}`);
-                                if (!resp.ok) {
-                                  showToast(`Ephemeral artifact not cached on disk (HTTP ${resp.status})`);
-                                  return;
-                                }
-                                const blob = await resp.blob();
-                                const blobUrl = URL.createObjectURL(blob);
-                                const a = document.createElement('a');
-                                a.href = blobUrl;
-                                a.download = `${file.name}.malware`;
-                                a.click();
-                                URL.revokeObjectURL(blobUrl);
-                                showToast(`Downloaded ${file.name}.malware`);
-                              } catch {
-                                showToast('Artifact download failed');
-                              }
-                            }}
-                            className="px-2 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-white text-[10px] rounded cursor-pointer transition-colors"
-                          >
-                            ⬇ Download
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="p-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {isExec && (
+                                <button
+                                  id={`btn-detonate-child-${i}`}
+                                  onClick={() => handleDetonateChild(file.path, file.name)}
+                                  className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px] rounded cursor-pointer transition-colors shadow-sm flex items-center gap-1 shrink-0"
+                                  title={`Detonate ${file.name} in a new chained COW sandbox`}
+                                >
+                                  <span>🚀</span>
+                                  <span>Detonate Child</span>
+                                </button>
+                              )}
+                              <button
+                                id={`btn-carve-defanged-${i}`}
+                                onClick={() => handleCarveDefanged(file.path, file.name)}
+                                className="px-2 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-cyan-200 text-[10px] font-mono rounded cursor-pointer transition-colors shrink-0"
+                                title="Download defanged as .malware with execution bits stripped"
+                              >
+                                ⬇ Carve Defanged
+                              </button>
+                              <button
+                                id={`btn-cyberchef-artifact-${i}`}
+                                onClick={() => {
+                                  const targetPayload = file.sha256 !== 'N/A' ? file.sha256 : file.path;
+                                  if (onOpenCyberChef) onOpenCyberChef(targetPayload);
+                                  else if (sendPayloadToCyberChef) sendPayloadToCyberChef(targetPayload);
+                                  showToast(`Sent ${file.name} to CyberChef`);
+                                }}
+                                className="px-1.5 py-0.5 bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/40 text-[#00b4d8] text-[10px] font-bold rounded cursor-pointer transition-colors shrink-0"
+                                title="Open payload/hash in CyberChef"
+                              >
+                                ⚡ CyberChef
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

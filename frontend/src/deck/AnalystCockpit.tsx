@@ -496,12 +496,30 @@ export const AnalystCockpit: React.FC = () => {
                 {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
               </span>
 
-              {/* Fork badge if applicable */}
-              {(session.id.includes('_fork_') || session.id.includes('_branch_') || (session as any).parent_session_id || (session as any).parentSessionId) && (
+              {/* Fork badge and Parent return breadcrumb */}
+              {(session.parent_session_id || (session as any).parentSessionId) ? (
+                <button
+                  type="button"
+                  id="btn-return-parent-session"
+                  onClick={() => {
+                    const parentId = session.parent_session_id || (session as any).parentSessionId;
+                    if (parentId) {
+                      switchSession(parentId);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 hover:border-purple-400 text-purple-200 font-mono text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
+                  title={`Forked from ${session.parent_session_id || (session as any).parentSessionId}. Click to return to parent session.`}
+                >
+                  <span>🔱 Forked from:</span>
+                  <span className="underline">
+                    {(session.parent_session_id || (session as any).parentSessionId).slice(0, 10)}...
+                  </span>
+                </button>
+              ) : (session.id.includes('_fork_') || session.id.includes('_branch_')) ? (
                 <span className="px-1 py-0.2 rounded bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-[9px] font-semibold shrink-0">
                   🔱 Fork
                 </span>
-              )}
+              ) : null}
 
               {/* Threat Verdict Pill (Clickable for Score Provenance) */}
               <button

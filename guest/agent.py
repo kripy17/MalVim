@@ -809,6 +809,47 @@ class InGuestAgent:
             "source": "virtio_serial",
         })
 
+    def dump_memory(self, pid: int, start_addr: str | None = None, size_bytes: int = 1024) -> None:
+        """Read memory mapped segment from /proc/<pid>/mem at start_addr and emit memory_dump event."""
+        logger.info("Dumping memory for PID %d at %s (%d bytes)", pid, start_addr, size_bytes)
+        proc_info = get_proc_info(pid)
+        mem_path = Path(f"/proc/{pid}/mem")
+        raw_bytes = b""
+
+        try:
+            base_addr = int(start_addr, 16) if start_addr else 0x00400000
+        except ValueError:
+            base_addr = 0x00400000
+
+        if mem_path.exists():
+            try:
+                with open(mem_path, "rb", buffering=0) as f:
+                    f.seek(base_addr)
+                    raw_bytes = f.read(size_bytes)
+            except Exception as e:
+                logger.warning("Could not read /proc/%d/mem: %s", pid, e)
+
+        import base64
+        self.channel.emit({
+            "type": "process:memory_dump",
+            "category": "memory",
+            "action": "memory_dump",
+            "timestamp_ns": time.time_ns(),
+            "actor": {"pid": pid, "exe": proc_info.get("exe", f"pid_{pid}")},
+            "target": {
+                "type": "memory",
+                "details": {
+                    "pid": pid,
+                    "start_addr": f"0x{base_addr:08X}",
+                    "size_bytes": len(raw_bytes),
+                    "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+                },
+            },
+            "tags": ["memory:dump"],
+            "severity": "info",
+            "source": "virtio_serial",
+        })
+
     def dump_strings(self, pid: int, min_len: int = 4, max_strings: int = 500) -> None:
         """Read memory mapped segments from /proc/<pid>/maps & /proc/<pid>/mem, extract printable strings."""
         logger.info("Extracting live memory strings for PID %d", pid)
@@ -1116,6 +1157,12 @@ class InGuestAgent:
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:
                                 self.emit_memory_map(pid)
+                        elif action == "dump_memory":
+                            pid = int(cmd_data.get("pid", 0))
+                            start_addr = cmd_data.get("start_addr")
+                            size = int(cmd_data.get("size_bytes", 1024))
+                            if pid > 0:
+                                self.dump_memory(pid, start_addr=start_addr, size_bytes=size)
                         elif action == "fast_forward":
                             sec = int(cmd_data.get("seconds", 60))
                             self.fast_forward(seconds=sec)

@@ -867,6 +867,30 @@ async def get_session_process_memory_map(session_id: str, pid: int) -> dict[str,
     }
 
 
+class ProcessMemoryDumpRequest(BaseModel):
+    start_addr: str | None = Field(default=None, description="Start hex address of memory segment (e.g. 0x00400000)")
+    size_bytes: int = Field(default=1024, ge=16, le=65536, description="Number of bytes to dump")
+
+
+@router.post("/{session_id}/processes/{pid}/dump")
+async def dump_session_process_memory(
+    session_id: str,
+    pid: int,
+    payload: ProcessMemoryDumpRequest = ProcessMemoryDumpRequest(),
+) -> dict[str, Any]:
+    """Dump in-flight virtual memory region for PID and return formatted hex/ASCII inspection."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return await session.dump_process_memory(
+        pid=pid,
+        start_addr=payload.start_addr,
+        size_bytes=payload.size_bytes,
+    )
+
+
 @router.get("/{session_id}/secondary_payloads")
 async def get_secondary_payloads_endpoint(session_id: str) -> list[dict[str, Any]]:
     """Retrieve list of captured executable / script secondary dropped payloads."""
@@ -1565,6 +1589,55 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
                 else:
                     raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
         else:
+            # Check in-memory dropped artifacts and secondary payloads
+            matched_art = None
+            if session:
+                clean_lower = clean_rel.lower()
+                clean_base = Path(clean_rel).name.lower()
+                for p_key, art in session.dropped_artifacts.items():
+                    if (
+                        p_key.lower() == clean_lower
+                        or p_key.lower().endswith(clean_lower)
+                        or art.name.lower() == clean_base
+                        or art.path.lower() == clean_lower
+                        or art.path.lower().endswith(clean_lower)
+                    ):
+                        matched_art = art
+                        break
+                if not matched_art:
+                    for pid_key, art in session.secondary_payloads.items():
+                        if (
+                            pid_key.lower() == clean_lower
+                            or art.name.lower() == clean_base
+                            or art.path.lower() == clean_lower
+                            or art.path.lower().endswith(clean_lower)
+                        ):
+                            matched_art = art
+                            break
+
+            if matched_art:
+                art_content = getattr(matched_art, "raw_content", b"")
+                if not art_content:
+                    art_content = (
+                        f"# MalVim Defanged Dropped Artifact\n"
+                        f"# Name: {matched_art.name}\n"
+                        f"# Path: {matched_art.path}\n"
+                        f"# SHA-256: {matched_art.sha256}\n"
+                        f"# Threat: {matched_art.threat_verdict}\n"
+                    ).encode("utf-8")
+
+                def_name = matched_art.name
+                if not def_name.endswith(".malware"):
+                    def_name = f"{def_name}.malware"
+
+                headers = {
+                    "Content-Disposition": f'attachment; filename="{def_name}"',
+                    "Content-Type": "application/octet-stream",
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store",
+                }
+                return Response(content=art_content, media_type="application/octet-stream", headers=headers)
+
             raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
 
     try:
@@ -2102,7 +2175,7 @@ class ForkSessionRequest(BaseModel):
     branch_name: str = Field(default="", description="Human-readable branch label")
     time_shift_sec: int = Field(default=0, ge=0, description="Time fast-forward jump in seconds")
     c2_responder_rule: dict[str, Any] | None = Field(default=None, description="Custom simulated C2 responder rule")
-    simulated_input: str = Field(default="", description="Simulated user or agent input keystrokes/stdin")
+    simulated_input: str | dict[str, Any] = Field(default="", description="Simulated user or agent input keystrokes/stdin or dict with execute_target")
     description: str = Field(default="", description="Analyst reason or branch notes")
 
 

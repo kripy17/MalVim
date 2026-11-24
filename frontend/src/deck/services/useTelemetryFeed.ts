@@ -172,6 +172,9 @@ export function useTelemetryFeed(initialSessionId?: string) {
         setSession((prev) => ({
           ...prev,
           vncUrl: prev.vncUrl || `ws://127.0.0.1:${data?.vnc_port || 6080}`,
+          parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
+          fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
+          sample: data?.session?.sample_name ? { ...prev.sample, name: data.session.sample_name } : prev.sample,
         }));
         setIsLiveStreaming(true);
       })
@@ -295,7 +298,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Dynamic session dispatcher (upload new binary/URL)
   const switchSession = useCallback(
-    (newSessionId: string, sampleInfo?: any, vncPort?: number, osProfile?: any) => {
+    (newSessionId: string, sampleInfo?: any, vncPort?: number, osProfile?: any, parentSessionId?: string | null) => {
       if (sseRef.current) {
         sseRef.current.close();
         sseRef.current = null;
@@ -316,6 +319,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setSession((prev) => ({
         ...prev,
         id: newSessionId,
+        parent_session_id: parentSessionId !== undefined ? parentSessionId : null,
         sample: sampleInfo
           ? {
               name: sampleInfo.name || sampleInfo.target_url || prev.sample.name,
@@ -427,6 +431,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
         eventsWsUrl: '',
         startedAt: vaultEntry.created_at_iso || new Date().toISOString(),
         osProfile: vaultEntry.os_profile || 'linux_alpine',
+        parent_session_id: vaultEntry.parent_session_id || bundle?.parent_session_id || null,
+        fork_metadata: vaultEntry.fork_metadata || bundle?.fork_metadata || null,
       });
 
       const maxT = rawEvs.reduce((max, ev) => Math.max(max, ev.relative_sec), 0);

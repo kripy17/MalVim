@@ -53,6 +53,8 @@ export interface SessionInfo {
   eventsWsUrl: string;
   startedAt: string;
   osProfile?: OSProfile;
+  parent_session_id?: string | null;
+  fork_metadata?: any | null;
 }
 
 export interface ActorInfo {
