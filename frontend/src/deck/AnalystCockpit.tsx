@@ -584,9 +584,10 @@ export const AnalystCockpit: React.FC = () => {
               </button>
               <button
                 type="button"
+                id="btn-cockpit-export"
                 onClick={() => setShowExportModal(true)}
                 className="px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
-                title="Export Forensic Bundle (.openware, PDF, STIX)"
+                title="Export Forensic Bundle (.openware, PDF, STIX, SOAR)"
               >
                 <span>Export</span>
               </button>

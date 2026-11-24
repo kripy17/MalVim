@@ -92,17 +92,43 @@ def build_case_bundle(
         "network.parquet",
         "capture.pcap",
         "notes.json",
+        "sslkeylog.txt",
+        "synthesized_rules.json",
     ]
     for filename in candidate_root_files:
         fp = session_dir / filename
         if fp.exists() and fp.is_file():
             files_to_pack.append((fp, filename))
 
+    # Screenshots / keyframes
     keyframes_dir = session_dir / "keyframes"
     if keyframes_dir.exists() and keyframes_dir.is_dir():
         for kf in sorted(keyframes_dir.glob("*.png")):
             if kf.is_file():
                 files_to_pack.append((kf, f"keyframes/{kf.name}"))
+
+    # Carved process memory dumps
+    for d_name in ("dumps", "memory_dumps"):
+        d_dir = session_dir / d_name
+        if d_dir.exists() and d_dir.is_dir():
+            for item in sorted(d_dir.iterdir()):
+                if item.is_file():
+                    files_to_pack.append((item, f"dumps/{item.name}"))
+
+    # Carved secondary payloads & dropped files
+    artifacts_dir = session_dir / "artifacts"
+    if artifacts_dir.exists() and artifacts_dir.is_dir():
+        for item in sorted(artifacts_dir.iterdir()):
+            if item.is_file():
+                files_to_pack.append((item, f"artifacts/{item.name}"))
+
+    # Synthesized detection rules
+    rules_dir = session_dir / "rules"
+    if rules_dir.exists() and rules_dir.is_dir():
+        for item in sorted(rules_dir.rglob("*")):
+            if item.is_file():
+                rel_path = item.relative_to(rules_dir).as_posix()
+                files_to_pack.append((item, f"rules/{rel_path}"))
 
     # 3. Build manifest metadata and calculate SHA256 for all files
     target_sample = {
@@ -205,7 +231,8 @@ def verify_case_bundle(
 
                 member = tar_members[rel_name]
                 # Guard against path traversal
-                if member.name.startswith("/") or ".." in member.name:
+                clean_name = os.path.normpath(member.name)
+                if clean_name.startswith("/") or clean_name.startswith("../") or ".." in clean_name.split(os.sep):
                     errors.append(f"Path traversal detected in archive entry: {member.name}")
                     continue
 

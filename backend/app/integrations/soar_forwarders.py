@@ -11,8 +11,10 @@ import hashlib
 import hmac
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
+import time
 
 import httpx
 
@@ -21,7 +23,7 @@ from ..telemetry.models import GuestEvent, NetworkSinkEntry
 
 logger = logging.getLogger("malvim.integrations.soar_forwarders")
 
-SUPPORTED_TARGETS = ("elasticsearch", "opensearch", "splunk", "wazuh", "thehive", "webhook")
+SUPPORTED_TARGETS = ("elasticsearch", "opensearch", "splunk", "sentinel", "cortex", "wazuh", "thehive", "webhook")
 
 
 def _validate_url(url: str) -> None:
@@ -87,6 +89,93 @@ def _format_thehive_alert(session_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _format_sentinel_records(session_data: dict[str, Any], ecs_docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Generates Azure Log Analytics Data Collector JSON schema records."""
+    sample = session_data.get("sample", {})
+    verdict = session_data.get("verdict", {})
+    session_id = session_data.get("session_id", "sess_unknown")
+    sample_name = sample.get("name", "sample.bin")
+    sample_sha = sample.get("hashes", {}).get("sha256", "")
+    score = int(verdict.get("score", 0))
+    v_text = str(verdict.get("verdict", "CLEAN")).upper()
+
+    records: list[dict[str, Any]] = []
+    for doc in ecs_docs:
+        ts = doc.get("@timestamp") or datetime.now(timezone.utc).isoformat()
+        records.append({
+            "TimeGenerated": ts,
+            "Computer": "openware-sandbox",
+            "SessionId": session_id,
+            "EventType": doc.get("event", {}).get("action") or doc.get("event", {}).get("category", "process"),
+            "ProcessName": doc.get("process", {}).get("name") or doc.get("process", {}).get("executable") or "",
+            "CommandLine": doc.get("process", {}).get("command_line") or "",
+            "DestinationIP": doc.get("destination", {}).get("ip") or "",
+            "DestinationPort": doc.get("destination", {}).get("port") or 0,
+            "Verdict": v_text,
+            "ThreatScore": score,
+            "TargetSample": sample_name,
+            "SampleSHA256": sample_sha,
+        })
+
+    if not records:
+        records.append({
+            "TimeGenerated": datetime.now(timezone.utc).isoformat(),
+            "Computer": "openware-sandbox",
+            "SessionId": session_id,
+            "EventType": "session_summary",
+            "ProcessName": sample_name,
+            "CommandLine": "",
+            "DestinationIP": "",
+            "DestinationPort": 0,
+            "Verdict": v_text,
+            "ThreatScore": score,
+            "TargetSample": sample_name,
+            "SampleSHA256": sample_sha,
+        })
+    return records
+
+
+def _format_cortex_incident(session_data: dict[str, Any]) -> dict[str, Any]:
+    """Generates Palo Alto Cortex XSOAR /incident payload."""
+    sample = session_data.get("sample", {})
+    verdict = session_data.get("verdict", {})
+    score = int(verdict.get("score", 0))
+    threat_level = str(verdict.get("verdict", "CLEAN")).upper()
+    severity = 3 if score >= 75 else (2 if score >= 40 else 1)
+
+    artifacts = []
+    hashes = sample.get("hashes", {})
+    if hashes.get("sha256"):
+        artifacts.append({"type": "File SHA256", "value": hashes["sha256"]})
+    if hashes.get("md5"):
+        artifacts.append({"type": "File MD5", "value": hashes["md5"]})
+
+    for net in session_data.get("iocs", {}).get("network", []):
+        if isinstance(net, dict) and net.get("value"):
+            artifacts.append({"type": net.get("type", "Network IOC"), "value": net["value"]})
+
+    return {
+        "name": f"OpenWare Detonation Alert: {sample.get('name', 'sample.bin')} ({threat_level})",
+        "type": "Malware Analysis",
+        "severity": severity,
+        "details": (
+            f"OpenWare Sandbox Automated Detonation Report.\n"
+            f"Verdict: {threat_level}\n"
+            f"Threat Score: {score}/100\n"
+            f"Confidence: {verdict.get('confidence', 1.0)}\n"
+            f"Summary: {verdict.get('summary', 'Detonation complete')}"
+        ),
+        "occurred": datetime.now(timezone.utc).isoformat(),
+        "customFields": {
+            "openware_session_id": session_data.get("session_id", "sess_unknown"),
+            "openware_threat_score": score,
+            "openware_verdict": threat_level,
+            "openware_sample_name": sample.get("name", "sample.bin"),
+            "openware_artifacts": artifacts,
+        },
+    }
+
+
 def _format_wazuh_alert(session_data: dict[str, Any]) -> dict[str, Any]:
     """Generates Wazuh custom alert payload."""
     verdict = session_data.get("verdict", {})
@@ -139,6 +228,8 @@ def forward_session_telemetry(
     content_type = "application/json"
     body: str = ""
 
+    start_time = time.perf_counter()
+
     if target in ("elasticsearch", "opensearch"):
         if not endpoint.rstrip("/").endswith("/_bulk"):
             endpoint = f"{endpoint.rstrip('/')}/_bulk"
@@ -159,6 +250,22 @@ def forward_session_telemetry(
             for doc in ecs_docs
         ]
         body = "\n".join(json.dumps(ev) for ev in splunk_events)
+
+    elif target == "sentinel":
+        if api_key:
+            headers["Authorization"] = api_key if api_key.startswith("Bearer ") else f"Bearer {api_key}"
+        elif secret:
+            headers["Authorization"] = f"SharedKey {secret}"
+        if not headers.get("Log-Type"):
+            headers["Log-Type"] = "OpenWareDetonation"
+        body = json.dumps(_format_sentinel_records(session_data, ecs_docs))
+
+    elif target == "cortex":
+        if not endpoint.rstrip("/").endswith("/incident"):
+            endpoint = f"{endpoint.rstrip('/')}/incident"
+        if api_key:
+            headers["Authorization"] = api_key
+        body = json.dumps(_format_cortex_incident(session_data))
 
     elif target == "thehive":
         if not endpoint.rstrip("/").endswith(("/api/v1/alert", "/api/alert")):
@@ -183,6 +290,8 @@ def forward_session_telemetry(
     headers["Content-Type"] = content_type
 
     payload_size = len(body.encode("utf-8"))
+    elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
+    now_iso = datetime.now(timezone.utc).isoformat()
 
     if dry_run:
         masked_headers = dict(headers)
@@ -193,10 +302,13 @@ def forward_session_telemetry(
             "dry_run": True,
             "target": target,
             "endpoint": endpoint,
+            "status_code": 200,
+            "delivered_at": now_iso,
+            "elapsed_ms": elapsed_ms,
             "headers": masked_headers,
             "payload_size_bytes": payload_size,
             "events_count": len(ecs_docs),
-            "preview": body[:500] + ("..." if len(body) > 500 else ""),
+            "preview": body[:1000] + ("..." if len(body) > 1000 else ""),
         }
 
     # Live delivery
@@ -204,21 +316,31 @@ def forward_session_telemetry(
         with httpx.Client(timeout=15.0) as client:
             resp = client.post(endpoint, content=body, headers=headers)
             resp.raise_for_status()
+            elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             return {
                 "success": True,
                 "dry_run": False,
                 "target": target,
                 "endpoint": endpoint,
                 "status_code": resp.status_code,
+                "delivered_at": now_iso,
+                "elapsed_ms": elapsed_ms,
                 "response_text": resp.text[:500],
                 "payload_size_bytes": payload_size,
+                "preview": body[:1000] + ("..." if len(body) > 1000 else ""),
             }
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
         logger.error("Failed to forward telemetry to %s at %s: %s", target, endpoint, exc)
         return {
             "success": False,
             "dry_run": False,
             "target": target,
             "endpoint": endpoint,
+            "status_code": getattr(getattr(exc, "response", None), "status_code", 500),
+            "delivered_at": now_iso,
+            "elapsed_ms": elapsed_ms,
             "error": str(exc),
+            "payload_size_bytes": payload_size,
+            "preview": body[:1000] + ("..." if len(body) > 1000 else ""),
         }
