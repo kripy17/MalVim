@@ -206,6 +206,7 @@ class VirtioReader:
         max_connect_attempts: int = 25,
         retry_delay_sec: float = 0.4,
         on_event: Any = None,
+        tcp_port: int | None = None,
     ) -> None:
         self.session_id = session_id
         self.socket_path = socket_path
@@ -215,6 +216,7 @@ class VirtioReader:
         self.max_connect_attempts = max_connect_attempts
         self.retry_delay_sec = retry_delay_sec
         self.on_event = on_event
+        self.tcp_port = tcp_port
 
         self._seq = 0
         self._start_time_ns = time.time_ns()
@@ -223,6 +225,8 @@ class VirtioReader:
         self._payload_acknowledged = False
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
+        self._tcp_server: asyncio.Server | None = None
+        self._active_writers: list[asyncio.StreamWriter] = []
 
         # Metrics
         self.events_received = 0
@@ -237,7 +241,7 @@ class VirtioReader:
         timeout: float = 10.0,
     ) -> dict[str, Any]:
         """Dispatch a correlated RPC command over VirtIO serial and await structured output."""
-        if self._writer is None:
+        if self._writer is None and not self._active_writers:
             raise ConnectionError("VirtIO serial control channel is not connected")
 
         cmd_id = str(payload.get("cmd_id") or uuid.uuid4().hex[:12])
@@ -257,17 +261,33 @@ class VirtioReader:
             self._pending_commands.pop(cmd_id, None)
 
     async def send_command(self, payload: dict[str, Any]) -> bool:
-        """Write newline-delimited JSON command over VirtIO serial socket."""
-        if self._writer is None:
-            logger.warning("VirtIO socket not connected; cannot send command to %s", self.session_id)
+        """Write newline-delimited JSON command over VirtIO serial socket or active TCP connection."""
+        writers = []
+        if self._writer is not None:
+            writers.append(self._writer)
+        for w in self._active_writers:
+            if w not in writers:
+                writers.append(w)
+
+        if not writers:
+            logger.warning("VirtIO channel not connected; cannot send command to %s", self.session_id)
             return False
         try:
             import json
             line = json.dumps(payload) + "\n"
-            self._writer.write(line.encode("utf-8"))
-            await self._writer.drain()
-            logger.info("Sent VirtIO command to %s: %s", self.session_id, payload.get("action"))
-            return True
+            data = line.encode("utf-8")
+            sent_any = False
+            for w in writers:
+                try:
+                    w.write(data)
+                    await w.drain()
+                    sent_any = True
+                except Exception:
+                    pass
+            if sent_any:
+                logger.info("Sent VirtIO command to %s: %s", self.session_id, payload.get("action"))
+                return True
+            return False
         except Exception as err:
             logger.warning("Failed to send command to %s: %s", self.session_id, err)
             return False
@@ -294,97 +314,150 @@ class VirtioReader:
         return False
 
     async def send_sample_payload(self) -> bool:
-        """Push sample detonation payload to guest agent over virtio serial."""
-        if not self.sample_payload or self._writer is None:
+        """Push sample detonation payload to guest agent over virtio serial or TCP."""
+        if not self.sample_payload:
             return False
-        try:
-            import json
-            line = json.dumps(self.sample_payload) + "\n"
-            self._writer.write(line.encode("utf-8"))
-            await self._writer.drain()
+        success = await self.send_command(self.sample_payload)
+        if success:
             self._payload_sent = True
             logger.info("Pushed sample detonation payload to guest agent for session %s", self.session_id)
-            return True
-        except Exception as err:
-            logger.warning("Failed to push sample detonation payload to session %s: %s", self.session_id, err)
-            return False
+        return success
 
-    async def run(self) -> None:
-        """Continuous reading loop parsing NDJSON from VirtIO socket."""
-        self._running = True
-        connected = await self.connect()
-        if not connected:
-            self._running = False
+    async def _process_line(self, line_bytes: bytes, writer: asyncio.StreamWriter | None = None) -> None:
+        """Parse and route a single NDJSON line received from VirtIO serial or TCP."""
+        self.bytes_read += len(line_bytes)
+        line = line_bytes.decode("utf-8", errors="replace").strip()
+        if not line:
             return
 
-        assert self._reader is not None
+        self._seq += 1
+        event = GuestEvent.from_json_line(
+            line=line,
+            session_id=self.session_id,
+            default_seq=self._seq,
+            start_time_ns=self._start_time_ns,
+        )
 
+        now_ns = time.time_ns()
+        elapsed_sec = max(0.0, (now_ns - self._start_time_ns) / 1_000_000_000.0)
+        event.relative_sec = round(elapsed_sec, 2)
+
+        # Push sample whenever the guest agent signals it is ready and listening
+        if event.action in ("ready", "handshake", "status") and not self._payload_acknowledged and self.sample_payload:
+            await self.send_sample_payload()
+
+        # Mark payload acknowledged once agent reports dropping or executing the sample
+        if any(tag in event.tags for tag in ("payload:dropped", "sample_root", "sample:detonated")):
+            self._payload_acknowledged = True
+
+        if event.action == "malformed_telemetry":
+            self.malformed_lines_count += 1
+        else:
+            event = enrich_event_heuristics(event)
+
+        # Resolve correlated bidirectional RPC command future if waiting
+        if event.action == "command_output" and event.target and event.target.details:
+            cmd_id = str(event.target.details.get("cmd_id") or "")
+            if cmd_id and cmd_id in self._pending_commands:
+                fut = self._pending_commands.pop(cmd_id)
+                if not fut.done():
+                    fut.set_result({
+                        "cmd_id": cmd_id,
+                        "command": str(event.target.details.get("command") or ""),
+                        "exit_code": int(event.target.details.get("exit_code", 0)),
+                        "stdout": str(event.target.details.get("stdout") or ""),
+                        "stderr": str(event.target.details.get("stderr") or ""),
+                    })
+
+        self.events_received += 1
+        self.events_history.append(event)
+        await self.events_queue.put(event)
+
+        if self.on_event:
+            try:
+                self.on_event(event)
+            except Exception as cb_err:
+                logger.warning("Error in on_event callback for session %s: %s", self.session_id, cb_err)
+
+    async def _handle_tcp_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Handle incoming TCP telemetry stream from guestfwd (Windows fallback)."""
+        logger.info("Guest TCP agent connected to session %s", self.session_id)
+        self._active_writers.append(writer)
+        try:
+            while self._running:
+                line_bytes = await reader.readline()
+                if not line_bytes:
+                    break
+                await self._process_line(line_bytes, writer)
+        except asyncio.CancelledError:
+            pass
+        except Exception as err:
+            logger.debug("Guest TCP client error in session %s: %s", self.session_id, err)
+        finally:
+            if writer in self._active_writers:
+                self._active_writers.remove(writer)
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
+            logger.info("Guest TCP agent disconnected from session %s", self.session_id)
+
+    async def _read_unix_socket(self) -> None:
+        """Read loop for QEMU UNIX domain virtio serial socket."""
+        connected = await self.connect()
+        if not connected or self._reader is None:
+            logger.debug("VirtIO unix socket not connected for session %s", self.session_id)
+            return
         try:
             while self._running:
                 line_bytes = await self._reader.readline()
                 if not line_bytes:
-                    logger.info("VirtIO socket reached EOF for session %s", self.session_id)
+                    logger.info("VirtIO unix socket reached EOF for session %s", self.session_id)
                     break
+                await self._process_line(line_bytes, self._writer)
+        except asyncio.CancelledError:
+            pass
+        except Exception as err:
+            logger.error("Error in VirtioReader unix socket loop for session %s: %s", self.session_id, err)
 
-                self.bytes_read += len(line_bytes)
-                line = line_bytes.decode("utf-8", errors="replace").strip()
-                if not line:
-                    continue
-
-                self._seq += 1
-                event = GuestEvent.from_json_line(
-                    line=line,
-                    session_id=self.session_id,
-                    default_seq=self._seq,
-                    start_time_ns=self._start_time_ns,
+    async def start(self) -> None:
+        """Start TCP server (if configured) before QEMU launches."""
+        if self.tcp_port and not self._tcp_server:
+            try:
+                self._tcp_server = await asyncio.start_server(
+                    self._handle_tcp_client,
+                    "127.0.0.1",
+                    self.tcp_port,
                 )
+                logger.info("Started guest TCP agent server on 127.0.0.1:%d for session %s", self.tcp_port, self.session_id)
+            except Exception as err:
+                logger.warning("Failed to start guest TCP server on 127.0.0.1:%d: %s", self.tcp_port, err)
 
-                now_ns = time.time_ns()
-                elapsed_sec = max(0.0, (now_ns - self._start_time_ns) / 1_000_000_000.0)
-                event.relative_sec = round(elapsed_sec, 2)
+    async def run(self) -> None:
+        """Continuous reading loop parsing NDJSON from VirtIO socket and/or TCP server."""
+        self._running = True
 
-                # Push sample whenever the guest agent signals it is ready and listening
-                if event.action in ("ready", "handshake", "status") and not self._payload_acknowledged and self.sample_payload:
-                    await self.send_sample_payload()
+        if self.tcp_port and not self._tcp_server:
+            await self.start()
 
-                # Mark payload acknowledged once agent reports dropping or executing the sample
-                if any(tag in event.tags for tag in ("payload:dropped", "sample_root", "sample:detonated")):
-                    self._payload_acknowledged = True
+        unix_task = asyncio.create_task(self._read_unix_socket())
 
-                if event.action == "malformed_telemetry":
-                    self.malformed_lines_count += 1
-                else:
-                    event = enrich_event_heuristics(event)
-
-                # Resolve correlated bidirectional RPC command future if waiting
-                if event.action == "command_output" and event.target and event.target.details:
-                    cmd_id = str(event.target.details.get("cmd_id") or "")
-                    if cmd_id and cmd_id in self._pending_commands:
-                        fut = self._pending_commands.pop(cmd_id)
-                        if not fut.done():
-                            fut.set_result({
-                                "cmd_id": cmd_id,
-                                "command": str(event.target.details.get("command") or ""),
-                                "exit_code": int(event.target.details.get("exit_code", 0)),
-                                "stdout": str(event.target.details.get("stdout") or ""),
-                                "stderr": str(event.target.details.get("stderr") or ""),
-                            })
-
-                self.events_received += 1
-                self.events_history.append(event)
-                await self.events_queue.put(event)
-
-                if self.on_event:
-                    try:
-                        self.on_event(event)
-                    except Exception as cb_err:
-                        logger.warning("Error in on_event callback for session %s: %s", self.session_id, cb_err)
-
+        try:
+            while self._running:
+                await asyncio.sleep(0.5)
+                # If unix socket task ended and there is no TCP server, exit
+                if unix_task.done() and not self.tcp_port:
+                    break
         except asyncio.CancelledError:
             logger.debug("VirtioReader task cancelled for session %s", self.session_id)
-        except Exception as err:
-            logger.error("Error in VirtioReader loop for session %s: %s", self.session_id, err)
         finally:
+            if not unix_task.done():
+                unix_task.cancel()
+                try:
+                    await unix_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             await self.close()
 
     async def close(self) -> None:
@@ -394,6 +467,20 @@ class VirtioReader:
             if not fut.done():
                 fut.cancel()
         self._pending_commands.clear()
+        if self._tcp_server:
+            try:
+                self._tcp_server.close()
+                await self._tcp_server.wait_closed()
+            except Exception:
+                pass
+            self._tcp_server = None
+        for w in list(self._active_writers):
+            try:
+                w.close()
+                await w.wait_closed()
+            except Exception:
+                pass
+        self._active_writers.clear()
         if self._writer:
             try:
                 self._writer.close()

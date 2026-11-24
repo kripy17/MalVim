@@ -224,11 +224,35 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const isProfileInstalled = currentProfile?.installed ?? false;
 
   const detectOs = (filename: string): OSProfile => {
-    const ext = filename.split('.').pop()?.toLowerCase();
-    if (['exe', 'dll', 'msi', 'bat', 'cmd', 'ps1', 'vbs', 'hta', 'wsf', 'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'rtf', 'lnk', 'iso', 'vhd', 'com'].includes(ext || '')) {
+    const ext = filename.split('.').pop()?.toLowerCase() || '';
+    const winExts = ['exe', 'dll', 'sys', 'msi', 'bat', 'cmd', 'ps1', 'vbs', 'js', 'hta', 'wsf', 'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'rtf', 'lnk', 'iso', 'vhd', 'com', 'scr'];
+    const linuxExts = ['sh', 'bash', 'elf', 'bin'];
+
+    if (winExts.includes(ext)) {
       return 'windows_10';
     }
+    if (linuxExts.includes(ext)) {
+      return 'linux_alpine';
+    }
     return 'linux_alpine';
+  };
+
+  const getFormatCompatibilityWarning = (): string | null => {
+    if (!selectedFile) return null;
+    const ext = selectedFile.name.split('.').pop()?.toLowerCase() || '';
+    const winExts = ['exe', 'dll', 'sys', 'msi', 'bat', 'cmd', 'ps1', 'vbs', 'js', 'hta', 'wsf', 'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'rtf', 'lnk', 'scr'];
+    const linuxExts = ['sh', 'bash', 'elf', 'bin'];
+
+    const isWindowsTarget = osProfile.startsWith('windows');
+    const isLinuxTarget = !isWindowsTarget;
+
+    if (winExts.includes(ext) && isLinuxTarget) {
+      return `⚠️ Incompatible OS: .${ext} binaries require Windows 10 Pro for execution and Sysmon telemetry.`;
+    }
+    if (linuxExts.includes(ext) && isWindowsTarget) {
+      return `⚠️ Incompatible OS: .${ext} scripts/binaries require Linux for native execution.`;
+    }
+    return null;
   };
 
   const handleFileDrop = (e: React.DragEvent) => {
@@ -864,6 +888,14 @@ echo "[+] Exfiltration payload executed."
               })}
             </div>
           </div>
+
+          {/* Format Incompatibility Warning Banner */}
+          {detonationMode === 'file' && getFormatCompatibilityWarning() && (
+            <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/60 text-amber-200 text-xs font-mono flex items-center gap-2.5 animate-in fade-in">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+              <span>{getFormatCompatibilityWarning()}</span>
+            </div>
+          )}
 
           {/* Uninstalled Profile Terminal Callout & Setup Guide */}
           {!isProfileInstalled && currentProfile && (

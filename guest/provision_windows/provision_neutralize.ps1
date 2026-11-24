@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # MalVim: Windows Sandbox Neutralization Script
 # ==============================================================================
 # Neutralizes Windows Defender, SmartScreen, UAC prompts, Windows Updates,
@@ -103,7 +103,23 @@ Set-ItemProperty -Path $logonPath -Name "AutoAdminLogon" -Value "1" -Type String
 Set-ItemProperty -Path $logonPath -Name "DefaultUserName" -Value "malvim" -Type String -Force
 Set-ItemProperty -Path $logonPath -Name "DefaultPassword" -Value "malvim" -Type String -Force
 
-# 8. Deploy Decoy Honeytokens & Ransomware Canaries
+# 8. Suppress Network Discovery Prompt & Set Private Network Category
+Write-Host "[*] Suppressing Network Discovery prompt and setting Private profile..." -ForegroundColor Yellow
+$netWinPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff"
+if (-not (Test-Path $netWinPath)) { New-Item -Path $netWinPath -Force | Out-Null }
+Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
+
+# 9. Suppress Open File Security Warnings for Staged Payloads
+Write-Host "[*] Suppressing Open File Security warnings for executable and script types..." -ForegroundColor Yellow
+$assocUser = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Associations"
+if (-not (Test-Path $assocUser)) { New-Item -Path $assocUser -Force | Out-Null }
+Set-ItemProperty -Path $assocUser -Name "LowRiskFileTypes" -Value ".exe;.bat;.cmd;.ps1;.vbs;.js;.zip" -Type String -Force
+
+$assocLM = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Associations"
+if (-not (Test-Path $assocLM)) { New-Item -Path $assocLM -Force | Out-Null }
+Set-ItemProperty -Path $assocLM -Name "LowRiskFileTypes" -Value ".exe;.bat;.cmd;.ps1;.vbs;.js;.zip" -Type String -Force
+
+# 10. Deploy Decoy Honeytokens & Ransomware Canaries
 Write-Host "[*] Deploying decoy honeytokens and ransomware canaries..." -ForegroundColor Yellow
 $userProfile = $env:USERPROFILE
 if (-not $userProfile) { $userProfile = "C:\Users\malvim" }

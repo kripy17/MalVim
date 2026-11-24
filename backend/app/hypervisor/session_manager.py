@@ -120,6 +120,7 @@ class HypervisorSession:
         self.irc_sink_port = 20000 + (vnc_display % 200) * 10 + 2
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
+        self.agent_tcp_port = 25000 + (vnc_display % 200)
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
         self._fake_services: Any | None = None
@@ -296,6 +297,7 @@ class HypervisorSession:
         if self.config.enable_network:
             pcap_file = self.pcap_path.resolve()
             guestfwd_rules = (
+                f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
                 f",guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{self.http_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:8080-tcp:127.0.0.1:{self.http_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{self.https_mitm_port}"
@@ -472,27 +474,7 @@ class HypervisorSession:
                 except Exception as err:
                     logger.warning("Failed to start synthetic sinks: %s", err)
 
-            self._process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            self.status.qemu_pid = self._process.pid
-            self.status.started_at_epoch = time.time()
-
-            # Fast check to catch early CLI errors
-            await asyncio.sleep(0.05)
-            if self._process.returncode is not None:
-                err_text = ""
-                if self._process.stderr:
-                    err_bytes = await self._process.stderr.read()
-                    err_text = err_bytes.decode("utf-8", errors="replace").strip()
-                raise HypervisorError(f"QEMU failed to start (exit code {self._process.returncode}): {err_text}")
-
-            self.status.state = SessionState.INTERACTING
-            logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
-
-            # Start VirtIO socket reader
+            # Pre-start VirtIO TCP server so QEMU guestfwd connects without error
             if self.config.enable_virtio:
                 if (not self.sample_bytes or not self.sample_name) and self.config.sample_path and Path(self.config.sample_path).exists():
                     p = Path(self.config.sample_path)
@@ -516,7 +498,32 @@ class HypervisorSession:
                     events_history=self.events_history,
                     sample_payload=sample_payload,
                     on_event=self._handle_guest_event,
+                    tcp_port=self.agent_tcp_port,
                 )
+                await self._virtio_reader.start()
+
+            self._process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            self.status.qemu_pid = self._process.pid
+            self.status.started_at_epoch = time.time()
+
+            # Fast check to catch early CLI errors
+            await asyncio.sleep(0.05)
+            if self._process.returncode is not None:
+                err_text = ""
+                if self._process.stderr:
+                    err_bytes = await self._process.stderr.read()
+                    err_text = err_bytes.decode("utf-8", errors="replace").strip()
+                raise HypervisorError(f"QEMU failed to start (exit code {self._process.returncode}): {err_text}")
+
+            self.status.state = SessionState.INTERACTING
+            logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
+
+            # Start VirtIO socket reader loop
+            if self._virtio_reader is not None:
                 self._reader_task = asyncio.create_task(
                     self._virtio_reader.run(),
                     name=f"virtio-reader-{self.session_id}",

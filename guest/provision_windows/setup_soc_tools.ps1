@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # MalVim: Windows In-Guest SOC Tooling & Sysmon Staging Script
 # ==============================================================================
 # Stages forensic triage binaries, installs Microsoft Sysmon with
@@ -92,9 +92,12 @@ Get-ToolFile -FileName "autorunsc.exe" `
              -DownloadUrl "https://live.sysinternals.com/autorunsc.exe" `
              -DestinationPath "$ToolsDir\autorunsc.exe"
 
-# 5. Stage Windows Agent Python Script & Launcher
+# 5. Stage Windows Agent Python Script, PowerShell Daemon & Launcher
 $agentScriptPath = "$TargetDir\win_agent.py"
 Get-ToolFile -FileName "win_agent.py" -DestinationPath $agentScriptPath
+
+$agentPs1Path = "$TargetDir\win_agent.ps1"
+Get-ToolFile -FileName "win_agent.ps1" -DestinationPath $agentPs1Path
 
 $agentBatPath = "$TargetDir\win_agent.bat"
 $batContent = @"
@@ -113,7 +116,8 @@ if exist "C:\Python312\python.exe" (
 ) else if exist "python.exe" (
     python.exe %SCRIPT_NAME%
 ) else (
-    echo [!] Python runtime not found. Standing by for VirtIO serial push...
+    echo [!] Python runtime not found. Falling back to native PowerShell Sysmon agent...
+    powershell.exe -ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File C:\MalVim\win_agent.ps1
 )
 "@
 Set-Content -Path $agentBatPath -Value $batContent -Encoding Ascii

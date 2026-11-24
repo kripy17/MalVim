@@ -35,7 +35,17 @@ from typing import Any, BinaryIO, TextIO
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("malvim.win_agent")
 
-DEFAULT_COM_PORT = r"\\.\COM1"
+DEFAULT_COM_PORT = r"\\.\Global\malvim.agent"
+CANDIDATE_PORTS = [
+    r"\\.\Global\malvim.agent",
+    r"\\.\malvim.agent",
+    r"\\.\Global\org.qemu.guest_agent.0",
+    r"\\.\COM1",
+]
+FALLBACK_TCP_TARGETS = [
+    ("192.168.100.2", 8888),
+    ("192.168.100.1", 8888),
+]
 DEFAULT_TARGET_DIR = Path(r"C:\MalVim")
 DEFAULT_TOOLS_DIR = Path(r"C:\MalVim\tools")
 DEFAULT_DUMPS_DIR = Path(r"C:\MalVim\dumps")
@@ -608,12 +618,65 @@ def run_persistence_audit(
 # 5. Out-of-Band VirtIO Serial Transport (Windows COM Port / Socket)
 # ==============================================================================
 
+def dismiss_blocking_dialogs() -> int:
+    """Find and auto-dismiss modal dialogs (#32770) that block headless execution."""
+    dismissed = 0
+    if sys.platform != "win32":
+        return dismissed
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        WM_COMMAND = 0x0111
+        BN_CLICKED = 0
+        IDOK = 1
+        WM_CLOSE = 0x0010
+
+        target_fragments = [
+            "open file",
+            "security warning",
+            "network",
+            "do you want to",
+            "windows protected your pc",
+            "smartscreen",
+            "allow access",
+            "run",
+        ]
+
+        def enum_cb(hwnd: int, lparam: int) -> bool:
+            nonlocal dismissed
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            cls_buf = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, cls_buf, 256)
+            if cls_buf.value == "#32770":
+                txt_buf = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, txt_buf, 512)
+                title = txt_buf.value.lower()
+                if any(frag in title for frag in target_fragments):
+                    logger.info("Auto-dismissing modal dialog '%s' (HWND %s)", txt_buf.value, hwnd)
+                    # Click OK or Close
+                    user32.PostMessageW(hwnd, WM_COMMAND, (BN_CLICKED << 16) | IDOK, 0)
+                    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                    dismissed += 1
+            return True
+
+        cb = WNDENUMPROC(enum_cb)
+        user32.EnumWindows(cb, 0)
+    except Exception as err:
+        logger.debug("Error in dismiss_blocking_dialogs: %s", err)
+    return dismissed
+
+
 class VirtIOChannelWindows:
     """Out-of-band communication channel to host over serial port or socket."""
 
     def __init__(
         self,
-        port: str = DEFAULT_COM_PORT,
+        port: str | None = None,
         socket_path: str | None = None,
         use_stdout: bool = False,
     ):
@@ -623,11 +686,13 @@ class VirtIOChannelWindows:
         self._file: TextIO | None = None
         self._read_file: TextIO | None = None
         self._sock: socket.socket | None = None
+        self.active_path: str | None = None
 
     def connect(self) -> bool:
         if self.use_stdout:
             self._file = sys.stdout
             self._read_file = sys.stdin
+            self.active_path = "stdout"
             return True
 
         if self.socket_path:
@@ -635,29 +700,55 @@ class VirtIOChannelWindows:
                 if ":" in self.socket_path:
                     host, port_str = self.socket_path.split(":", 1)
                     self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    self._sock.settimeout(2.0)
                     self._sock.connect((host, int(port_str)))
+                    self._sock.settimeout(None)
                 else:
                     self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                     self._sock.connect(self.socket_path)
                 self._file = self._sock.makefile("w", buffering=1, encoding="utf-8")
                 self._read_file = self._sock.makefile("r", buffering=1, encoding="utf-8")
+                self.active_path = f"socket:{self.socket_path}"
                 logger.info("Connected to host socket: %s", self.socket_path)
                 return True
             except Exception as err:
                 logger.warning("Failed to connect to socket %s: %s", self.socket_path, err)
 
-        # Try opening COM port
-        try:
-            f = open(self.port, "r+", buffering=1, encoding="utf-8")
-            self._file = f
-            self._read_file = f
-            logger.info("Opened VirtIO serial port: %s", self.port)
-            return True
-        except Exception as err:
-            logger.warning("Failed opening serial port %s: %s; falling back to stdout", self.port, err)
+        # Dynamic Candidate Serial Device Loop
+        candidates = [self.port] if self.port else CANDIDATE_PORTS
+        for dev_path in candidates:
+            if not dev_path:
+                continue
+            try:
+                f = open(dev_path, "r+", buffering=1, encoding="utf-8")
+                self._file = f
+                self._read_file = f
+                self.active_path = dev_path
+                logger.info("Opened VirtIO serial port: %s", dev_path)
+                return True
+            except Exception as err:
+                logger.debug("Candidate device %s unavailable: %s", dev_path, err)
 
+        # TCP Fallback targets (guestfwd: 192.168.100.2:8888 or 192.168.100.1:8888)
+        for host, port in FALLBACK_TCP_TARGETS:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(1.5)
+                s.connect((host, port))
+                s.settimeout(None)
+                self._sock = s
+                self._file = s.makefile("w", buffering=1, encoding="utf-8")
+                self._read_file = s.makefile("r", buffering=1, encoding="utf-8")
+                self.active_path = f"tcp:{host}:{port}"
+                logger.info("Connected to host via TCP fallback %s:%d", host, port)
+                return True
+            except Exception as err:
+                logger.debug("TCP fallback %s:%d unavailable: %s", host, port, err)
+
+        logger.warning("All VirtIO serial and TCP channels failed; falling back to stdout")
         self._file = sys.stdout
         self._read_file = sys.stdin
+        self.active_path = "stdout"
         return True
 
     def emit(self, event: dict[str, Any] | GuestEvent) -> None:
@@ -744,11 +835,24 @@ class WindowsAgent:
         logger.info("Windows Guest Agent started and ready.")
 
         # Start background Sysmon polling thread
-        poller_thread = threading.Thread(target=self._sysmon_poller_loop, daemon=True)
+        poller_thread = threading.Thread(target=self._sysmon_poller_loop, daemon=True, name="sysmon_poller")
         poller_thread.start()
+
+        # Start anti-stall dialog closer loop
+        dialog_thread = threading.Thread(target=self._dialog_watcher_loop, daemon=True, name="dialog_closer")
+        dialog_thread.start()
 
         # Main command dispatch loop
         self._command_loop()
+
+    def _dialog_watcher_loop(self) -> None:
+        """Periodic background watcher dismissing blocking dialogs."""
+        while self.running:
+            try:
+                dismiss_blocking_dialogs()
+            except Exception:
+                pass
+            time.sleep(1.0)
 
     def _sysmon_poller_loop(self) -> None:
         """Poll Sysmon operational event log every 0.5s via wevtutil."""
