@@ -142,7 +142,8 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const [clientMode, setClientMode] = useState<'headless_curl' | 'browser'>('headless_curl');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [osProfile, setOsProfile] = useState<OSProfile>('linux_alpine');
-  const [timeoutSec, setTimeoutSec] = useState<number>(120);
+  const [timeoutSec, setTimeoutSec] = useState<number>(300);
+  const [isManualStop, setIsManualStop] = useState<boolean>(false);
   const [enableNetwork, setEnableNetwork] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -403,7 +404,8 @@ echo "[+] Exfiltration payload executed."
       formData.append('client_mode', clientMode);
     }
     formData.append('os_profile', osProfile);
-    formData.append('timeout_sec', timeoutSec.toString());
+    formData.append('timeout_sec', (isManualStop ? 0 : timeoutSec).toString());
+    formData.append('manual_stop', isManualStop ? 'true' : 'false');
     formData.append('enable_network', enableNetwork ? 'true' : 'false');
     formData.append('ram_mb', osProfile.startsWith('windows') ? '4096' : '2048');
     formData.append('smp_cores', '2');
@@ -936,15 +938,48 @@ echo "[+] Exfiltration payload executed."
             <div>
               <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">Countdown Timeout</label>
               <select
-                value={timeoutSec}
-                onChange={(e) => setTimeoutSec(Number(e.target.value))}
+                id="select-timeout-sec"
+                value={isManualStop ? 0 : timeoutSec}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (val === 0) {
+                    setIsManualStop(true);
+                    setTimeoutSec(0);
+                  } else {
+                    setIsManualStop(false);
+                    setTimeoutSec(val);
+                  }
+                }}
                 className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
               >
                 <option value={60}>60 Seconds (Express Triage)</option>
-                <option value={120}>120 Seconds (Standard Analysis)</option>
-                <option value={300}>300 Seconds (Deep Persistence Audit)</option>
-                <option value={600}>600 Seconds (Long-running C2 Hunt)</option>
+                <option value={120}>120 Seconds (Fast Sandbox)</option>
+                <option value={300}>300 Seconds (Standard Analysis - Default)</option>
+                <option value={600}>600 Seconds (Deep Persistence Audit - 10 Min)</option>
+                <option value={900}>900 Seconds (Extended Triage - 15 Min)</option>
+                <option value={0}>Manual Stop (∞ Infinite - Run Until Killed)</option>
               </select>
+
+              <label className="flex items-center gap-2 mt-2 cursor-pointer select-none">
+                <input
+                  id="checkbox-manual-stop"
+                  type="checkbox"
+                  checked={isManualStop}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsManualStop(checked);
+                    if (checked) {
+                      setTimeoutSec(0);
+                    } else {
+                      setTimeoutSec(300);
+                    }
+                  }}
+                  className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-0 focus:ring-offset-0 h-3.5 w-3.5 accent-cyan-500 cursor-pointer"
+                />
+                <span className="text-[10px] font-mono text-slate-300 leading-tight">
+                  Keep VM alive until manually killed (Disables auto-teardown for long C2 &amp; interactive shell sessions)
+                </span>
+              </label>
             </div>
 
             <div>

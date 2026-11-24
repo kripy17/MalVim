@@ -44,6 +44,7 @@ export const AnalystCockpit: React.FC = () => {
     isLiveStreaming,
     verdict,
     extendTime,
+    switchToManualStop,
     terminateSession,
     panicSession,
     restartScenario,
@@ -376,8 +377,11 @@ export const AnalystCockpit: React.FC = () => {
                 vncUrl={session.vncUrl}
                 isAirGapped={session.isAirGapped}
                 timeRemainingSec={session.timeRemainingSec}
-                onExtendTime={extendTime}
+                onExtendTime={(sec) => extendTime(sec || 120)}
                 onPanic={panicSession}
+                onTerminate={terminateSession}
+                onSwitchToManualStop={switchToManualStop}
+                isManualStop={Boolean(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby'))}
                 onFastForward={() => {
                   if (session.id && session.id !== 'standby') {
                     fetch(`/api/v1/sessions/${session.id}/control`, {
@@ -413,6 +417,8 @@ export const AnalystCockpit: React.FC = () => {
               networkSinks={rawNetworkSinks}
               keyframes={keyframes}
               searchQuery={searchQuery}
+              isManualStop={Boolean(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby'))}
+              onExtendTime={(sec) => extendTime(sec || 60)}
             />
           </PanelErrorBoundary>
 
@@ -545,6 +551,20 @@ export const AnalystCockpit: React.FC = () => {
                     : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
                 </span>
               </button>
+
+              {/* Persistent Manual Stop Badge */}
+              {(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby')) && (
+                <span
+                  id="badge-cockpit-manual-stop"
+                  className="px-2 py-0.5 rounded text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-800 flex items-center gap-1 select-none animate-pulse shrink-0"
+                  title="Manual Stop Mode: Countdown auto-termination is disabled. VM runs until manually terminated."
+                >
+                  <span id="topbar-badge-manual-stop" className="flex items-center gap-1">
+                    <span>♾️</span>
+                    <span>MANUAL STOP</span>
+                  </span>
+                </span>
+              )}
             </div>
 
             {/* Center: Compact Forensic Metrics & Metadata (Hidden on < 2xl screens to prioritize action buttons) */}

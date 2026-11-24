@@ -88,6 +88,11 @@ class HypervisorSession:
         self.screenshots_dir = self.session_dir / "screenshots"
         self.keyframes: list[dict[str, Any]] = []
 
+        is_manual = (config.timeout_sec <= 0 or getattr(config, "manual_stop", False))
+        if is_manual:
+            self.config.timeout_sec = 0
+            self.config.manual_stop = True
+
         self.status = SessionStatus(
             session_id=self.session_id,
             state=SessionState.QUEUED,
@@ -99,8 +104,9 @@ class HypervisorSession:
             vnc_display=self.vnc_display,
             vnc_port=self.vnc_port,
             ws_port=self.ws_port,
-            time_remaining_sec=config.timeout_sec,
-            duration_sec=config.timeout_sec,
+            time_remaining_sec=-1 if is_manual else config.timeout_sec,
+            duration_sec=-1 if is_manual else config.timeout_sec,
+            is_manual_stop=is_manual,
             os_profile=config.os_profile,
         )
 
@@ -558,6 +564,11 @@ class HypervisorSession:
             logger.warning("Cannot extend inactive session %s", self.session_id)
             return self.status.time_remaining_sec
 
+        if self.config.timeout_sec <= 0 or self.status.is_manual_stop:
+            logger.info("Session %s is in manual stop mode, remaining time is infinite", self.session_id)
+            self.status.time_remaining_sec = -1
+            return -1
+
         new_remaining = min(
             self.status.time_remaining_sec + seconds,
             settings.MAX_SESSION_TIMEOUT_SEC,
@@ -566,6 +577,20 @@ class HypervisorSession:
         self.status.duration_sec += seconds
         logger.info("Extended session %s by +%ds (Remaining: %ds)", self.session_id, seconds, self.status.time_remaining_sec)
         return self.status.time_remaining_sec
+
+    def switch_to_manual_mode(self) -> int:
+        """Switch an active session to manual stop mode (infinite execution until killed)."""
+        if not self.status.state.is_active:
+            logger.warning("Cannot switch inactive session %s to manual mode", self.session_id)
+            return self.status.time_remaining_sec
+
+        self.config.timeout_sec = 0
+        self.config.manual_stop = True
+        self.status.is_manual_stop = True
+        self.status.time_remaining_sec = -1
+        self.status.duration_sec = -1
+        logger.info("Switched session %s to manual stop mode (infinite execution)", self.session_id)
+        return -1
 
     def _handle_guest_event(self, event: GuestEvent) -> None:
         """Handle incoming guest events, extracting strings, dropped artifacts, and telemetry."""
@@ -1756,7 +1781,12 @@ class HypervisorSession:
                 if self.status.is_paused:
                     continue
 
-                self.status.time_remaining_sec -= 1
+                is_manual_mode = (self.config.timeout_sec <= 0 or self.status.is_manual_stop)
+
+                if is_manual_mode:
+                    self.status.time_remaining_sec = -1
+                else:
+                    self.status.time_remaining_sec -= 1
 
                 # Periodically capture keyframe every 6 seconds
                 if tick_count % 6 == 0 and self.status.state.is_active:
@@ -1766,7 +1796,7 @@ class HypervisorSession:
                     except Exception:
                         pass
 
-                if self.status.time_remaining_sec <= 0:
+                if not is_manual_mode and self.status.time_remaining_sec <= 0:
                     logger.info("Session %s expired (timeout reached)", self.session_id)
                     await self.terminate(reason="timeout_expired")
                     break
@@ -1929,11 +1959,19 @@ class SessionManager:
     def list_sessions(self) -> list[SessionStatus]:
         return [sess.status for sess in self._sessions.values()]
 
-    def extend_session(self, session_id: str, seconds: int = 60) -> int:
+    def extend_session(self, session_id: str, seconds: int = 60, manual_stop: bool = False) -> int:
         session = self._sessions.get(session_id)
         if not session:
             raise KeyError(f"Session {session_id} not found")
+        if manual_stop or seconds <= 0:
+            return session.switch_to_manual_mode()
         return session.extend_time(seconds)
+
+    def switch_to_manual_stop(self, session_id: str) -> int:
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+        return session.switch_to_manual_mode()
 
     async def fast_forward_session(self, session_id: str, seconds: int = 60) -> bool:
         session = self._sessions.get(session_id)

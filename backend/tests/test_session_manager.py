@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from app.core.config import settings
 from app.hypervisor.models import SessionConfig, SessionState
 from app.hypervisor.overlay import enforce_base_image_readonly
 from app.hypervisor.session_manager import (
@@ -119,9 +120,9 @@ async def test_extend_time(temp_env):
     assert session.status.time_remaining_sec == 120
     assert session.status.duration_sec == 120
 
-    # Cannot extend beyond max cap (600s)
-    session.extend_time(1000)
-    assert session.status.time_remaining_sec <= 600
+    # Cannot extend beyond max cap (3600s)
+    session.extend_time(5000)
+    assert session.status.time_remaining_sec <= settings.MAX_SESSION_TIMEOUT_SEC
 
 
 @pytest.mark.asyncio

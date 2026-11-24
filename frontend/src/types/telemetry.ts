@@ -55,6 +55,7 @@ export interface SessionInfo {
   osProfile?: OSProfile;
   parent_session_id?: string | null;
   fork_metadata?: any | null;
+  isManualStop?: boolean;
 }
 
 export interface ActorInfo {

@@ -23,8 +23,11 @@ interface VncDeckProps {
   vncUrl: string;
   isAirGapped: boolean;
   timeRemainingSec: number;
-  onExtendTime: () => void;
+  onExtendTime: (seconds?: number) => void;
   onPanic?: () => void;
+  onTerminate?: () => void;
+  onSwitchToManualStop?: () => void;
+  isManualStop?: boolean;
   onFastForward?: () => void;
   onRestartTask?: () => void;
   onScreenshotTriggered?: (canvas: HTMLCanvasElement | null) => void;
@@ -122,6 +125,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   timeRemainingSec,
   onExtendTime,
   onPanic,
+  onTerminate,
+  onSwitchToManualStop,
+  isManualStop = false,
   onFastForward,
   onRestartTask,
   onScreenshotTriggered,
@@ -164,9 +170,24 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isHumanSimActive, setIsHumanSimActive] = useState<boolean>(false);
   const [showQuickCmdDrawer, setShowQuickCmdDrawer] = useState<boolean>(false);
 
-  const { setShowDetonateModal, switchSession, events = [], session } = useTelemetryContext();
+  const {
+    setShowDetonateModal,
+    switchSession,
+    events = [],
+    session,
+    terminateSession,
+    switchToManualStop: ctxSwitchToManual,
+  } = useTelemetryContext();
   const sampleName = session?.sample?.name || 'sample';
   const isWindows = Boolean(osProfile?.toLowerCase().includes('win'));
+
+  const isTimedSession = !isManualStop && !session?.isManualStop && (timeRemainingSec > 0 || (session?.timeRemainingSec !== undefined && session.timeRemainingSec > 0));
+  const showTeardownWarning =
+    isTimedSession &&
+    sessionId !== 'standby' &&
+    (session?.status === 'interacting' || session?.status === 'running') &&
+    timeRemainingSec <= 30 &&
+    timeRemainingSec > 0;
 
   const triageActions = useMemo(() => {
     if (isWindows) {
@@ -877,6 +898,68 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         </div>
       </div>
 
+      {/* In-Flight T-30s Auto-Teardown Warning Banner */}
+      {showTeardownWarning && (
+        <div
+          id="teardown-warning-banner"
+          className="absolute top-11 left-1/2 -translate-x-1/2 z-50 bg-amber-950/95 border-2 border-amber-500/90 shadow-[0_0_24px_rgba(245,158,11,0.5)] rounded-xl px-4 py-2 flex items-center gap-3 font-mono text-xs text-amber-200 animate-pulse backdrop-blur-md select-none"
+        >
+          <span className="text-base shrink-0">⚠️</span>
+          <div className="shrink-0">
+            <span className="font-bold text-amber-100">Warning:</span> Analysis session expires in{' '}
+            <strong className="text-amber-300 font-black text-sm">{timeRemainingSec}s</strong>! Click [+120s] to keep VM alive.
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              id="btn-extend-120s"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onExtendTime(120);
+              }}
+              className="px-2.5 py-1 rounded bg-amber-500/30 hover:bg-amber-500/50 border border-amber-400 text-amber-100 font-bold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+              title="Add +120s countdown extension"
+            >
+              <span>⏳ +120s</span>
+            </button>
+            <button
+              id="btn-switch-manual-stop"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onSwitchToManualStop) {
+                  onSwitchToManualStop();
+                } else if (ctxSwitchToManual) {
+                  ctxSwitchToManual();
+                }
+              }}
+              className="px-2.5 py-1 rounded bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500 text-emerald-300 font-bold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+              title="Disable auto-teardown and run indefinitely until killed"
+            >
+              <span>♾️ Switch to Manual Stop</span>
+            </button>
+            <button
+              id="btn-warning-terminate"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onTerminate) {
+                  onTerminate();
+                } else if (onPanic) {
+                  onPanic();
+                } else if (terminateSession) {
+                  terminateSession();
+                }
+              }}
+              className="px-2 py-1 rounded bg-rose-950/80 hover:bg-rose-900 border border-rose-500/60 text-rose-300 font-semibold text-[11px] transition-colors cursor-pointer"
+              title="Immediately terminate session"
+            >
+              <span>🛑 Terminate Now</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Interactive Guest Shell Panel (when Terminal tab active) */}
       {viewMode === 'terminal' && (
         <div className="relative flex-1 bg-[#050d17] text-slate-200 font-mono flex flex-col overflow-hidden">
@@ -1209,7 +1292,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               </div>
               <span className="w-px h-3 bg-slate-800" />
               <button
-                onClick={onExtendTime}
+                onClick={() => onExtendTime(60)}
                 className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
                 title="Add 60 seconds to detonation timeout"
               >

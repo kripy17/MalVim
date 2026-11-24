@@ -42,8 +42,8 @@ class Settings:
     DEFAULT_SMP_CORES: int = int(os.environ.get("MALVIM_SMP_CORES", "2"))
 
     # Session Timeouts (seconds)
-    DEFAULT_SESSION_TIMEOUT_SEC: int = 120
-    MAX_SESSION_TIMEOUT_SEC: int = 600
+    DEFAULT_SESSION_TIMEOUT_SEC: int = 300
+    MAX_SESSION_TIMEOUT_SEC: int = 3600
     EXTEND_INCREMENT_SEC: int = 60
     CLEANUP_GRACE_PERIOD_SEC: float = 3.0
 

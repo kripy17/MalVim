@@ -23,6 +23,7 @@ export interface PlaybackScrubberProps {
   keyframes?: KeyframeEntry[];
   searchQuery?: string;
   onExtendTime?: (seconds: number) => void;
+  isManualStop?: boolean;
 }
 
 function formatMmSs(seconds: number): string {
@@ -44,6 +45,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
   keyframes = [],
   searchQuery = '',
   onExtendTime,
+  isManualStop = false,
 }) => {
   const { extendTime } = useTelemetryContext();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -193,7 +195,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
     if (onExtendTime) {
       onExtendTime(sec);
     } else {
-      extendTime();
+      extendTime(sec);
     }
   };
 
@@ -311,15 +313,26 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = ({
         >
           {isPlaying ? '⏸' : '▶'}
         </button>
-        <div className="vm-time-display flex items-center gap-1 font-mono text-[11px] text-white">
-          <span id="vm-live-timer" style={{ color: '#00b4d8', fontWeight: 700 }}>
-            {formatMmSs(currentTime)}
-          </span>
-          <span style={{ color: '#557899' }}>/</span>
-          <span id="vm-total-timer" style={{ color: '#799ab8' }}>
-            {formatMmSs(duration)}
-          </span>
-        </div>
+        {isManualStop || totalDuration <= 0 ? (
+          <div className="vm-time-display flex items-center gap-1.5 font-mono text-[11px] text-emerald-400 font-bold">
+            <span id="vm-live-timer" className="text-emerald-300">
+              ⏱ {formatMmSs(currentTime)}
+            </span>
+            <span className="text-emerald-500/80 font-normal text-[10px]">
+              (Manual Stop / ∞)
+            </span>
+          </div>
+        ) : (
+          <div className="vm-time-display flex items-center gap-1 font-mono text-[11px] text-white">
+            <span id="vm-live-timer" style={{ color: '#00b4d8', fontWeight: 700 }}>
+              {formatMmSs(currentTime)}
+            </span>
+            <span style={{ color: '#557899' }}>/</span>
+            <span id="vm-total-timer" style={{ color: '#799ab8' }}>
+              {formatMmSs(duration)}
+            </span>
+          </div>
+        )}
         <div className={indicatorClass}>{indicatorLabel}</div>
       </div>
 

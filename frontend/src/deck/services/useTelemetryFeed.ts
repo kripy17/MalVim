@@ -39,14 +39,15 @@ const STANDBY_SESSION: SessionInfo = {
     architecture: '',
   },
   status: 'standby',
-  durationSec: 120,
-  timeRemainingSec: 120,
+  durationSec: 300,
+  timeRemainingSec: 300,
   isAirGapped: true,
   kvmAccelerated: true,
   vncUrl: '',
   eventsWsUrl: '',
   startedAt: new Date().toISOString(),
   osProfile: 'linux_alpine',
+  isManualStop: false,
 };
 
 export function useTelemetryFeed(initialSessionId?: string) {
@@ -96,6 +97,9 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
     const interval = window.setInterval(() => {
       setSession((prev) => {
+        if (prev.isManualStop || prev.timeRemainingSec <= 0 || prev.durationSec <= 0) {
+          return prev;
+        }
         if (prev.timeRemainingSec <= 1) {
           triggerNotification('Analysis timeout reached. Teardown initiated.');
           if (currentSessionId !== 'standby') {
@@ -169,12 +173,22 @@ export function useTelemetryFeed(initialSessionId?: string) {
             return;
           }
         }
+        const sessObj = data?.session || data;
+        const isManual = Boolean(
+          sessObj?.is_manual_stop ||
+          (sessObj?.time_remaining_sec !== undefined && sessObj.time_remaining_sec <= 0) ||
+          (sessObj?.timeout_sec !== undefined && sessObj.timeout_sec <= 0) ||
+          data?.manual_stop
+        );
         setSession((prev) => ({
           ...prev,
           vncUrl: prev.vncUrl || `ws://127.0.0.1:${data?.vnc_port || 6080}`,
           parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
           fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
           sample: data?.session?.sample_name ? { ...prev.sample, name: data.session.sample_name } : prev.sample,
+          isManualStop: isManual ? true : prev.isManualStop,
+          timeRemainingSec: isManual ? -1 : (sessObj?.time_remaining_sec ?? prev.timeRemainingSec),
+          durationSec: isManual ? -1 : (sessObj?.duration_sec ?? prev.durationSec),
         }));
         setIsLiveStreaming(true);
       })
@@ -298,7 +312,15 @@ export function useTelemetryFeed(initialSessionId?: string) {
 
   // Dynamic session dispatcher (upload new binary/URL)
   const switchSession = useCallback(
-    (newSessionId: string, sampleInfo?: any, vncPort?: number, osProfile?: any, parentSessionId?: string | null) => {
+    (
+      newSessionId: string,
+      sampleInfo?: any,
+      vncPort?: number,
+      osProfile?: any,
+      parentSessionId?: string | null,
+      timeoutSec?: number,
+      isManualStop?: boolean
+    ) => {
       if (sseRef.current) {
         sseRef.current.close();
         sseRef.current = null;
@@ -316,6 +338,9 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setLiveVerdict(null);
       setTimeTravelTime(null);
 
+      const manual = Boolean(isManualStop || (timeoutSec !== undefined && timeoutSec <= 0));
+      const effectiveSec = manual ? -1 : (timeoutSec || 300);
+
       setSession((prev) => ({
         ...prev,
         id: newSessionId,
@@ -331,8 +356,9 @@ export function useTelemetryFeed(initialSessionId?: string) {
             }
           : prev.sample,
         status: 'interacting',
-        timeRemainingSec: 120,
-        durationSec: 120,
+        isManualStop: manual,
+        timeRemainingSec: effectiveSec,
+        durationSec: effectiveSec,
         vncUrl: `ws://127.0.0.1:${vncPort || 6080}`,
         osProfile: osProfile || prev.osProfile || 'linux_alpine',
       }));
@@ -444,14 +470,21 @@ export function useTelemetryFeed(initialSessionId?: string) {
   );
 
   // Extend countdown
-  const extendTime = useCallback(() => {
+  const extendTime = useCallback((seconds: number = 60) => {
     if (currentSessionId !== 'standby') {
-      fetch(`/api/v1/sessions/${currentSessionId}/extend`, { method: 'POST' }).catch(() => {});
+      fetch(`/api/v1/sessions/${currentSessionId}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seconds }),
+      }).catch(() => {});
     }
     setSession((prev) => {
-      const nextRemaining = prev.timeRemainingSec + 60;
-      const nextDuration = prev.durationSec + 60;
-      triggerNotification('+60s added to analysis session');
+      if (prev.isManualStop || prev.timeRemainingSec <= 0) {
+        return prev;
+      }
+      const nextRemaining = prev.timeRemainingSec + seconds;
+      const nextDuration = prev.durationSec + seconds;
+      triggerNotification(`+${seconds}s added to analysis session`);
       return {
         ...prev,
         timeRemainingSec: nextRemaining,
@@ -459,6 +492,28 @@ export function useTelemetryFeed(initialSessionId?: string) {
         status: prev.status === 'terminating' ? 'interacting' : prev.status,
       };
     });
+  }, [currentSessionId, triggerNotification]);
+
+  // Switch session to manual stop mode (infinite duration)
+  const switchToManualStop = useCallback(async () => {
+    if (currentSessionId !== 'standby') {
+      try {
+        await fetch(`/api/v1/sessions/${currentSessionId}/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'manual_stop' }),
+        });
+      } catch {
+        // ignore
+      }
+    }
+    setSession((prev) => ({
+      ...prev,
+      isManualStop: true,
+      timeRemainingSec: -1,
+      durationSec: -1,
+    }));
+    triggerNotification('Switched to Manual Stop Mode (∞ Infinite)');
   }, [currentSessionId, triggerNotification]);
 
   // Terminate session
@@ -644,6 +699,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     verdict,
     showNotification,
     extendTime,
+    switchToManualStop,
     terminateSession,
     panicSession,
     restartScenario,

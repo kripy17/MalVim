@@ -56,7 +56,8 @@ def set_manager(manager: SessionManager) -> None:
 
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
-    timeout_sec: int = Field(default=120, ge=10, le=600)
+    timeout_sec: int = Field(default=300, ge=0, le=3600)
+    manual_stop: bool = False
     ram_mb: int = Field(default=2048, ge=512, le=16384)
     smp_cores: int = Field(default=2, ge=1, le=8)
     enable_kvm: bool = True
@@ -64,13 +65,20 @@ class CreateSessionRequest(BaseModel):
     enable_network: bool = True
 
 
+class ExtendSessionRequest(BaseModel):
+    seconds: int = Field(default=60, ge=0, le=3600)
+    manual_stop: bool = False
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
     """Create and spawn a disposable QEMU/KVM malware detonation session."""
     manager = get_manager()
+    effective_timeout = 0 if req.manual_stop else req.timeout_sec
     config = SessionConfig(
         session_id=req.session_id or f"sess_{int(asyncio.get_event_loop().time() * 1000):x}",
-        timeout_sec=req.timeout_sec,
+        timeout_sec=effective_timeout,
+        manual_stop=req.manual_stop or (effective_timeout <= 0),
         ram_mb=req.ram_mb,
         smp_cores=req.smp_cores,
         enable_kvm=req.enable_kvm,
@@ -92,7 +100,8 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
 @router.post("/detonate", status_code=status.HTTP_201_CREATED)
 async def detonate_sample(
     file: UploadFile = File(...),
-    timeout_sec: int = Form(120),
+    timeout_sec: int = Form(300),
+    manual_stop: bool = Form(False),
     ram_mb: int = Form(2048),
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
@@ -143,11 +152,13 @@ async def detonate_sample(
             pass
 
     # 2. Configure and spawn session
+    effective_timeout = 0 if manual_stop else max(0, timeout_sec)
     effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
     config = SessionConfig(
         session_id=session_id,
         sample_path=sample_path,
-        timeout_sec=timeout_sec,
+        timeout_sec=effective_timeout,
+        manual_stop=manual_stop or (effective_timeout <= 0),
         ram_mb=effective_ram,
         smp_cores=smp_cores,
         enable_network=enable_network,
@@ -196,6 +207,8 @@ async def detonate_sample(
             "status": "detonating",
             "session_id": session_id,
             "session": session.status,
+            "timeout_sec": effective_timeout,
+            "manual_stop": bool(manual_stop or effective_timeout <= 0),
             "os_profile": profile_enum.value,
             "preflight_report": preflight_report,
             "sample_metadata": {
@@ -227,7 +240,8 @@ async def detonate_sample(
 async def detonate_url_endpoint(
     url: str = Form(...),
     os_profile: str = Form("linux_alpine"),
-    timeout_sec: int = Form(120),
+    timeout_sec: int = Form(300),
+    manual_stop: bool = Form(False),
     enable_network: bool = Form(True),
     client_mode: str = Form("headless_curl"),
     ram_mb: int = Form(2048),
@@ -287,11 +301,13 @@ async def detonate_url_endpoint(
         tags=["url:target", "web:detonation", f"client:{client_mode}", "T1566.002"],
     )
 
+    effective_timeout = 0 if manual_stop else max(0, timeout_sec)
     effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
     config = SessionConfig(
         session_id=session_id,
         sample_path=launcher_path,
-        timeout_sec=timeout_sec,
+        timeout_sec=effective_timeout,
+        manual_stop=manual_stop or (effective_timeout <= 0),
         ram_mb=effective_ram,
         smp_cores=smp_cores,
         enable_network=enable_network,
@@ -311,6 +327,8 @@ async def detonate_url_endpoint(
             "status": "detonating",
             "session_id": session_id,
             "session": session.status,
+            "timeout_sec": effective_timeout,
+            "manual_stop": bool(manual_stop or effective_timeout <= 0),
             "os_profile": profile_enum.value,
             "target_url": clean_url,
             "client_mode": client_mode,
@@ -380,14 +398,29 @@ async def get_session(session_id: str) -> dict[str, Any]:
 
 
 @router.post("/{session_id}/extend")
-async def extend_session(session_id: str, seconds: int = 60) -> dict[str, Any]:
-    """Add +60s (or custom seconds) to session countdown."""
+async def extend_session(
+    session_id: str,
+    seconds: int = 60,
+    body: ExtendSessionRequest | None = None,
+) -> dict[str, Any]:
+    """Add time to session countdown or switch to manual stop mode."""
     manager = get_manager()
-    try:
-        remaining = manager.extend_session(session_id, seconds)
-        return {"session_id": session_id, "time_remaining_sec": remaining}
-    except KeyError:
+    session = manager.get_session(session_id)
+    if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    sec = body.seconds if (body and body.seconds is not None) else seconds
+    is_manual = bool((body and body.manual_stop) or (sec <= 0))
+
+    if is_manual:
+        session.switch_to_manual_mode()
+        return {"session_id": session_id, "status": "manual_stop", "time_remaining_sec": -1}
+
+    if session.config.timeout_sec <= 0 or session.status.is_manual_stop:
+        return {"session_id": session_id, "status": "manual_stop", "time_remaining_sec": -1}
+
+    remaining = manager.extend_session(session_id, sec)
+    return {"session_id": session_id, "status": "extended", "time_remaining_sec": remaining}
 
 
 @router.post("/{session_id}/terminate")
@@ -565,6 +598,30 @@ async def session_control_endpoint(
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     session = _require_live_session(session_id)
+
+    if action in ("manual_stop", "enable_manual_stop", "infinite"):
+        session.switch_to_manual_mode()
+        return {
+            "status": "manual_stop",
+            "session_id": session_id,
+            "time_remaining_sec": -1,
+        }
+
+    if action in ("extend", "extend_time"):
+        secs = body.seconds if body.seconds is not None else 60
+        if secs <= 0:
+            session.switch_to_manual_mode()
+            return {
+                "status": "manual_stop",
+                "session_id": session_id,
+                "time_remaining_sec": -1,
+            }
+        rem = session.extend_time(secs)
+        return {
+            "status": "extended",
+            "session_id": session_id,
+            "time_remaining_sec": rem,
+        }
 
     if action in ("pause", "stop"):
         try:
@@ -949,7 +1006,8 @@ async def get_secondary_payloads_endpoint(session_id: str) -> list[dict[str, Any
 async def detonate_secondary_payload_endpoint(
     session_id: str,
     payload_id: str,
-    timeout_sec: int = Form(120),
+    timeout_sec: int = Form(300),
+    manual_stop: bool = Form(False),
     ram_mb: int = Form(2048),
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
@@ -1000,11 +1058,13 @@ async def detonate_secondary_payload_endpoint(
     from ..analysis.triage import PreflightTriageEngine
     child_triage = PreflightTriageEngine.triage_sample(child_sample_path, filename=target_payload.name)
 
+    effective_timeout = 0 if manual_stop else max(0, timeout_sec)
     effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
     config = SessionConfig(
         session_id=child_session_id,
         sample_path=child_sample_path,
-        timeout_sec=timeout_sec,
+        timeout_sec=effective_timeout,
+        manual_stop=manual_stop or (effective_timeout <= 0),
         ram_mb=effective_ram,
         smp_cores=smp_cores,
         enable_network=enable_network,

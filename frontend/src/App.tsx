@@ -143,12 +143,24 @@ const AppLayout: React.FC = () => {
   const handleDetonateSuccess = (data: any) => {
     const sessId = data?.session_id || (data?.session && typeof data.session === 'object' ? data.session.id : undefined);
     const sample = data?.sample_metadata || data?.sample;
+    const isManual = Boolean(
+      data?.manual_stop ||
+      data?.session?.is_manual_stop ||
+      data?.timeout_sec === 0 ||
+      data?.session?.timeout_sec === 0 ||
+      (data?.session?.time_remaining_sec !== undefined && data.session.time_remaining_sec <= 0)
+    );
+    const timeoutVal = isManual ? -1 : (data?.session?.time_remaining_sec ?? data?.timeout_sec ?? 300);
+
     if (sessId) {
       switchSession(
         sessId,
         sample,
         data?.vnc_port || 6080,
-        data?.os_profile || 'linux_alpine'
+        data?.os_profile || 'linux_alpine',
+        null,
+        timeoutVal,
+        isManual
       );
       setShowDetonateModal(false);
       navigate(`/sandbox?session=${sessId}`);

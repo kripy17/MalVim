@@ -259,50 +259,61 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {/* Segment C (Clock & Micro-Actions) */}
-        <div className="flex items-center gap-1.5 px-2 py-0.5">
-          <Clock
-            className={`h-3 w-3 ${
-              isCriticalTime ? 'text-rose-400' : isLowTime ? 'text-amber-400' : 'text-cyan-400'
-            }`}
-          />
-          <span
-            className={`font-bold tracking-wider ${
-              isCriticalTime
-                ? 'text-rose-400 animate-pulse'
-                : isLowTime
-                ? 'text-amber-300'
-                : 'text-slate-200'
-            }`}
+        {/* Segment C (Clock & Micro-Actions / Manual Stop) */}
+        {session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby') ? (
+          <div
+            id="topbar-badge-manual-stop"
+            className="flex items-center gap-1.5 px-2 py-0.5 text-emerald-400 bg-emerald-950/40 border-l border-r border-emerald-800"
+            title="Manual Stop Mode: Countdown auto-termination is disabled. VM runs until manually terminated."
           >
-            {timeFormatted}
-          </span>
-
-          {/* Docked Micro-Button 1 (+60s) */}
-          <button
-            onClick={onExtendTime}
-            className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-cyan-400 text-[10px] font-bold transition-colors cursor-pointer"
-            title="Add 60 seconds"
-          >
-            +60s
-          </button>
-
-          {/* Docked Micro-Button 2 (Fast-Forward / Skip Sleep) */}
-          <button
-            onClick={handleFastForward}
-            disabled={isFastForwarding}
-            className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-amber-400 text-[10px] transition-colors cursor-pointer disabled:opacity-40"
-            title="Skip sleep loops & advance guest clock by 60s"
-          >
-            <FastForward className="h-3 w-3" />
-          </button>
-
-          {showFastForwardFlash && (
-            <span className="text-[10px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-1 py-0.2 rounded border border-amber-500/40">
-              ⏩ +60s
+            <span className="text-[11px]">♾️</span>
+            <span className="font-bold tracking-wider text-[10px]">MANUAL STOP</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 px-2 py-0.5">
+            <Clock
+              className={`h-3 w-3 ${
+                isCriticalTime ? 'text-rose-400' : isLowTime ? 'text-amber-400' : 'text-cyan-400'
+              }`}
+            />
+            <span
+              className={`font-bold tracking-wider ${
+                isCriticalTime
+                  ? 'text-rose-400 animate-pulse'
+                  : isLowTime
+                  ? 'text-amber-300'
+                  : 'text-slate-200'
+              }`}
+            >
+              {timeFormatted}
             </span>
-          )}
-        </div>
+
+            {/* Docked Micro-Button 1 (+60s) */}
+            <button
+              onClick={onExtendTime}
+              className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-cyan-400 text-[10px] font-bold transition-colors cursor-pointer"
+              title="Add 60 seconds"
+            >
+              +60s
+            </button>
+
+            {/* Docked Micro-Button 2 (Fast-Forward / Skip Sleep) */}
+            <button
+              onClick={handleFastForward}
+              disabled={isFastForwarding}
+              className="px-1.5 py-0.2 rounded hover:bg-slate-800 text-amber-400 text-[10px] transition-colors cursor-pointer disabled:opacity-40"
+              title="Skip sleep loops & advance guest clock by 60s"
+            >
+              <FastForward className="h-3 w-3" />
+            </button>
+
+            {showFastForwardFlash && (
+              <span className="text-[10px] font-mono font-bold text-amber-400 animate-pulse bg-amber-500/20 px-1 py-0.2 rounded border border-amber-500/40">
+                ⏩ +60s
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 3. Right Cluster: Action Toolbar & Utilities */}

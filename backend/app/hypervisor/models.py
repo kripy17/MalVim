@@ -60,7 +60,8 @@ class SessionConfig:
 
     session_id: str
     sample_path: Path | None = None
-    timeout_sec: int = 120
+    timeout_sec: int = 300
+    manual_stop: bool = False
     ram_mb: int = 2048
     smp_cores: int = 2
     enable_kvm: bool = True
@@ -121,8 +122,9 @@ class SessionStatus:
     vnc_port: int = 0
     ws_port: int = 0
     qemu_pid: int | None = None
-    time_remaining_sec: int = 120
-    duration_sec: int = 120
+    time_remaining_sec: int = 300
+    duration_sec: int = 300
+    is_manual_stop: bool = False
     created_at_epoch: float = field(default_factory=time.time)
     started_at_epoch: float | None = None
     terminated_at_epoch: float | None = None
