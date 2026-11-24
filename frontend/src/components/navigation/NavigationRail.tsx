@@ -12,6 +12,7 @@ import {
   SearchCode,
   Crosshair,
   Server,
+  Settings,
 } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 import { useBackendHealth } from '../../hooks/useBackendHealth';
@@ -91,6 +92,12 @@ export const NavigationRail: React.FC = () => {
       icon: FileText,
       title: 'Executive Forensic Dossier',
     },
+    {
+      label: 'Workbench Settings',
+      path: '/settings',
+      icon: Settings,
+      title: 'Workbench Preferences, Themes, Defaults & SIEM Integrations',
+    },
   ];
 
   const isActive = (path: string) => {
@@ -104,6 +111,7 @@ export const NavigationRail: React.FC = () => {
     if (path === '/tools/retro-hunt' && currentPath.startsWith('/tools/retro-hunt')) return true;
     if (path === '/tools/purple-team' && (currentPath.startsWith('/tools/purple-team') || currentPath.startsWith('/purple-team'))) return true;
     if (path === '/tools/cluster' && (currentPath.startsWith('/tools/cluster') || currentPath === '/cluster')) return true;
+    if (path === '/settings' && currentPath.startsWith('/settings')) return true;
     return false;
   };
 

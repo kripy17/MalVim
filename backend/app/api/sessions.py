@@ -2782,6 +2782,78 @@ async def triage_elf_session_alias(
     return arch_info.to_dict()
 
 
+@router.get("/{session_id}/connect/rdp")
+async def get_session_rdp_profile(session_id: str) -> Response:
+    """Download .rdp profile for direct high-performance Remote Desktop Connection to Windows guests."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found or not active")
+
+    rdp_port = getattr(session, "rdp_port", 0) or getattr(session.status, "rdp_port", 0)
+    if not rdp_port:
+        rdp_port = 33890 + getattr(session, "vnc_display", 0)
+
+    rdp_content = (
+        f"full address:s:127.0.0.1:{rdp_port}\r\n"
+        f"username:s:Administrator\r\n"
+        f"prompt for credentials:i:1\r\n"
+        f"administrative session:i:1\r\n"
+        f"screen mode id:i:2\r\n"
+        f"use multimon:i:0\r\n"
+        f"desktopwidth:i:1920\r\n"
+        f"desktopheight:i:1080\r\n"
+        f"session bpp:i:32\r\n"
+        f"compression:i:1\r\n"
+        f"keyboardhook:i:2\r\n"
+        f"audiomode:i:0\r\n"
+        f"redirectprinters:i:0\r\n"
+        f"redirectcomports:i:0\r\n"
+        f"redirectsmartcards:i:0\r\n"
+        f"redirectclipboard:i:1\r\n"
+        f"redirectposdevices:i:0\r\n"
+        f"displayconnectionbar:i:1\r\n"
+        f"autoreconnection enabled:i:1\r\n"
+        f"authentication level:i:2\r\n"
+        f"enablecredsspsupport:i:0\r\n"
+        f"negotiate security layer:i:1\r\n"
+        f"remoteapplicationmode:i:0\r\n"
+    )
+    return Response(
+        content=rdp_content,
+        media_type="application/x-rdp",
+        headers={
+            "Content-Disposition": f'attachment; filename="openware-{session_id}.rdp"',
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+@router.get("/{session_id}/connect/ssh")
+async def get_session_ssh_info(session_id: str) -> dict[str, Any]:
+    """Retrieve SSH direct connection command and port parameters for Linux guests."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found or not active")
+
+    ssh_port = getattr(session, "ssh_port", 0) or getattr(session.status, "ssh_port", 0)
+    if not ssh_port:
+        ssh_port = 2200 + getattr(session, "vnc_display", 0)
+
+    user = "root" if "alpine" in str(getattr(session, "os_profile", "")).lower() else "user"
+    return {
+        "session_id": session_id,
+        "host": "127.0.0.1",
+        "port": ssh_port,
+        "user": user,
+        "ssh_command": f"ssh -p {ssh_port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null {user}@127.0.0.1",
+        "state": getattr(session.status, "state", "running"),
+        "is_running": getattr(session, "is_running", True),
+    }
+
+
+
 
 
 

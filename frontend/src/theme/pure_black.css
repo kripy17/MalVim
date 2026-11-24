@@ -1,0 +1,89 @@
+/* MalVim Theme Engine: Pure OLED Black & Terminal Emerald Palette Overrides */
+
+/* --- PURE OLED BLACK THEME --- */
+[data-theme="oled_black"],
+[data-theme="pure_black"] {
+  --bg-base: #000000;
+  --bg-surface: #040404;
+  --bg-elevated: #090909;
+  --bg-inset: #000000;
+  --bg-overlay: #101010;
+  --border-subtle: #1c1c1c;
+  --border-strong: #2a2a2a;
+}
+
+[data-theme="oled_black"] body,
+[data-theme="oled_black"] #root,
+[data-theme="pure_black"] body,
+[data-theme="pure_black"] #root,
+[data-theme="oled_black"] .bg-\[\#060b13\],
+[data-theme="pure_black"] .bg-\[\#060b13\],
+[data-theme="oled_black"] .bg-\[\#071524\],
+[data-theme="pure_black"] .bg-\[\#071524\],
+[data-theme="oled_black"] .bg-\[\#081422\],
+[data-theme="pure_black"] .bg-\[\#081422\],
+[data-theme="oled_black"] .bg-\[\#0b1726\],
+[data-theme="pure_black"] .bg-\[\#0b1726\],
+[data-theme="oled_black"] .bg-\[\#091726\],
+[data-theme="pure_black"] .bg-\[\#091726\],
+[data-theme="oled_black"] .bg-\[\#06101e\],
+[data-theme="pure_black"] .bg-\[\#06101e\] {
+  background-color: #000000 !important;
+}
+
+[data-theme="oled_black"] .bg-\[\#0b1b2d\],
+[data-theme="pure_black"] .bg-\[\#0b1b2d\],
+[data-theme="oled_black"] .bg-\[\#0c1f33\],
+[data-theme="pure_black"] .bg-\[\#0c1f33\] {
+  background-color: #080808 !important;
+}
+
+[data-theme="oled_black"] .border-\[\#143554\],
+[data-theme="pure_black"] .border-\[\#143554\],
+[data-theme="oled_black"] .border-\[\#1a3654\],
+[data-theme="pure_black"] .border-\[\#1a3654\],
+[data-theme="oled_black"] .border-\[\#16385a\],
+[data-theme="pure_black"] .border-\[\#16385a\] {
+  border-color: #1e1e1e !important;
+}
+
+/* --- TERMINAL EMERALD THEME --- */
+[data-theme="terminal_emerald"] {
+  --bg-base: #020804;
+  --bg-surface: #051409;
+  --bg-elevated: #0a2612;
+  --bg-inset: #010502;
+  --bg-overlay: #0e3017;
+  --border-subtle: #134221;
+  --border-strong: #1b5e2f;
+  --signal: #10b981;
+  --accent: #059669;
+}
+
+[data-theme="terminal_emerald"] body,
+[data-theme="terminal_emerald"] #root,
+[data-theme="terminal_emerald"] .bg-\[\#060b13\] {
+  background-color: #020804 !important;
+}
+
+[data-theme="terminal_emerald"] .bg-\[\#071524\],
+[data-theme="terminal_emerald"] .bg-\[\#081422\],
+[data-theme="terminal_emerald"] .bg-\[\#091726\] {
+  background-color: #030f07 !important;
+}
+
+[data-theme="terminal_emerald"] .bg-\[\#0b1726\],
+[data-theme="terminal_emerald"] .bg-\[\#06101e\] {
+  background-color: #05190b !important;
+}
+
+[data-theme="terminal_emerald"] .bg-\[\#0b1b2d\],
+[data-theme="terminal_emerald"] .bg-\[\#0c1f33\] {
+  background-color: #082410 !important;
+}
+
+[data-theme="terminal_emerald"] .border-\[\#143554\],
+[data-theme="terminal_emerald"] .border-\[\#1a3654\],
+[data-theme="terminal_emerald"] .border-\[\#16385a\] {
+  border-color: #11421e !important;
+}

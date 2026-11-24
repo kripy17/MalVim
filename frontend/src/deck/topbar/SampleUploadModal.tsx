@@ -138,6 +138,34 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setDetonationMode(detonateModalInitialTab);
     }
   }, [isOpen, detonateModalInitialTab]);
+
+  // Load detonation defaults from workbench settings
+  useEffect(() => {
+    if (!isOpen) return;
+    try {
+      const saved = localStorage.getItem('malvim_settings_defaults');
+      if (saved) {
+        const d = JSON.parse(saved);
+        if (d.timeoutSec !== undefined) {
+          if (d.timeoutSec === 0) {
+            setIsManualStop(true);
+            setTimeoutSec(0);
+          } else {
+            setIsManualStop(false);
+            setTimeoutSec(d.timeoutSec);
+          }
+        }
+        if (d.osProfile) {
+          setOsProfile(d.osProfile as OSProfile);
+        }
+        if (d.networkPolicy) {
+          setEnableNetwork(d.networkPolicy !== 'airgap');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [isOpen]);
   const [targetUrl, setTargetUrl] = useState<string>('');
   const [clientMode, setClientMode] = useState<'headless_curl' | 'browser'>('headless_curl');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);

@@ -19,6 +19,7 @@ const DifferentialView = React.lazy(() => import('./views/DifferentialView').the
 const RetroHuntView = React.lazy(() => import('./views/RetroHuntView').then((m) => ({ default: m.RetroHuntView })));
 const PurpleTeamView = React.lazy(() => import('./views/PurpleTeamView').then((m) => ({ default: m.PurpleTeamView })));
 const ClusterDashboardView = React.lazy(() => import('./views/ClusterDashboardView').then((m) => ({ default: m.ClusterDashboardView })));
+const SettingsView = React.lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 
 const ViewLoadingFallback: React.FC = () => (
   <div className="h-full w-full flex flex-col items-center justify-center bg-[#060b13] text-[#00b4d8] font-mono text-xs gap-3 select-none">
@@ -87,6 +88,9 @@ const AppLayout: React.FC = () => {
         case 'submissions':
         case 'vault':
           navigate('/vault');
+          break;
+        case 'settings':
+          navigate('/settings');
           break;
         default:
           navigate('/welcome');
@@ -170,10 +174,12 @@ const AppLayout: React.FC = () => {
     }
   };
 
+  const isDetachedScreen = new URLSearchParams(location.search).get('detached') === 'screen';
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#060b13] text-slate-100 font-sans antialiased">
       {/* Navigation Rail (210px expanded / 56px collapsed) */}
-      <NavigationRail />
+      {!isDetachedScreen && <NavigationRail />}
 
       {/* Main View Area with Suspense Lazy-Loading Fallback */}
       <main className="flex-1 h-screen overflow-hidden flex flex-col relative bg-[#060b13]">
@@ -195,6 +201,7 @@ const AppLayout: React.FC = () => {
             <Route path="/purple-team" element={<Navigate to="/tools/purple-team" replace />} />
             <Route path="/tools/cluster" element={<ClusterDashboardView />} />
             <Route path="/cluster" element={<Navigate to="/tools/cluster" replace />} />
+            <Route path="/settings" element={<SettingsView />} />
             <Route path="*" element={<Navigate to="/welcome" replace />} />
           </Routes>
         </Suspense>

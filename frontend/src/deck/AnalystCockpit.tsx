@@ -107,6 +107,35 @@ export const AnalystCockpit: React.FC = () => {
     return 55;
   });
 
+  // In-Deck Layout Switcher State ('split' | 'max_vm' | 'max_data')
+  const [layoutMode, setLayoutMode] = useState<'split' | 'max_vm' | 'max_data'>('split');
+  const isDetachedScreen = searchParams.get('detached') === 'screen';
+
+  // BroadcastChannel for cross-window multi-monitor synchronization (<5ms sync)
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('openware_session_sync');
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'SESSION_SWITCH' && event.data.sessionId) {
+          if (event.data.sessionId !== session.id) {
+            loadSession(event.data.sessionId);
+          }
+        }
+      };
+    } catch {
+      // BroadcastChannel unsupported fallback
+    }
+    return () => {
+      channel?.close();
+    };
+  }, [session.id, loadSession]);
+
+  const handlePopOutScreen = () => {
+    const url = `/sandbox?session=${session.id}&detached=screen`;
+    window.open(url, `malvim_screen_${session.id}`, 'width=1280,height=800,menubar=no,toolbar=no,location=no');
+  };
+
   useEffect(() => {
     const querySessionId = searchParams.get('session');
     if (querySessionId && querySessionId !== 'standby' && querySessionId !== session.id) {
@@ -346,6 +375,59 @@ export const AnalystCockpit: React.FC = () => {
     return netCount + fileCount + droppedArtifacts.length;
   }, [networkSinks, events, droppedArtifacts]);
 
+  // Detached Multi-Monitor Display Handler
+  if (isDetachedScreen) {
+    return (
+      <div className="flex flex-col h-screen w-screen min-w-0 overflow-hidden bg-black text-slate-200 font-sans select-none">
+        <div className="h-8 min-h-[32px] max-h-8 bg-[#071524] border-b border-[#143554] px-3 flex items-center justify-between text-xs font-mono text-slate-300 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <strong className="text-white text-xs">MALVIM DETACHED VM DISPLAY</strong>
+            <span className="text-slate-600">·</span>
+            <span className="text-cyan-400 font-mono text-[11px]">{session.id}</span>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
+            <span className="px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-800 text-cyan-300">
+              ⚡ BroadcastChannel Synced
+            </span>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 relative">
+          <PanelErrorBoundary name="VNC Display">
+            <VncDeck
+              vncUrl={session.vncUrl}
+              isAirGapped={session.isAirGapped}
+              timeRemainingSec={session.timeRemainingSec}
+              onExtendTime={(sec) => extendTime(sec || 120)}
+              onPanic={panicSession}
+              onTerminate={terminateSession}
+              onSwitchToManualStop={switchToManualStop}
+              isManualStop={Boolean(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby'))}
+              onFastForward={() => {
+                if (session.id && session.id !== 'standby') {
+                  fetch(`/api/v1/sessions/${session.id}/control`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'fast_forward', seconds: 60 }),
+                  }).catch(() => {});
+                }
+                extendTime();
+              }}
+              sessionId={session.id}
+              connectionMode={isLiveStreaming ? 'live_ws' : 'demo'}
+              timeTravelTime={timeTravelTime}
+              keyframes={keyframes}
+              onReturnToLive={() => setTimeTravelTime(null)}
+              osProfile={session.osProfile}
+              isPaused={isVmPaused}
+              onPausedChange={setIsVmPaused}
+            />
+          </PanelErrorBoundary>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden bg-[#060b13] text-slate-200 font-sans select-none">
       {/* Invisible Full-Screen Drag Shield Overlay to prevent iframe/canvas pointer swallow */}
@@ -365,13 +447,51 @@ export const AnalystCockpit: React.FC = () => {
       >
         {/* Left Deck: In-Browser Interactive Desktop Viewport + Scrubber + Lower Telemetry Deck */}
         <div
-          style={{ width: `${leftWidthPct}%` }}
-          className={`h-full min-h-0 min-w-0 flex flex-col border-r border-[#1a3654] bg-black max-md:!w-full overflow-hidden ${
-            isDragging ? 'pointer-events-none select-none' : ''
-          }`}
+          style={layoutMode === 'split' ? { width: `${leftWidthPct}%` } : undefined}
+          className={`${
+            layoutMode === 'max_data'
+              ? 'hidden'
+              : layoutMode === 'max_vm'
+              ? 'w-full !w-full flex-1 h-full min-h-0 min-w-0 flex flex-col bg-black overflow-hidden relative'
+              : 'h-full min-h-0 min-w-0 flex flex-col border-r border-[#1a3654] bg-black max-md:!w-full overflow-hidden relative'
+          } ${isDragging ? 'pointer-events-none select-none' : ''}`}
         >
+          {/* Floating Layout Switcher Overlay in Max VM Mode */}
+          {layoutMode === 'max_vm' && (
+            <div className="absolute top-2.5 right-4 z-40 bg-[#071524]/90 border border-cyan-500/50 backdrop-blur-md rounded-lg p-1 shadow-2xl flex items-center gap-1 font-mono text-[9.5px]">
+              <span className="text-[10px] text-cyan-300 font-bold px-1 flex items-center gap-1">
+                🖥️ 100% VM
+              </span>
+              <button
+                type="button"
+                id="btn-max-vm-restore-split"
+                onClick={() => setLayoutMode('split')}
+                className="px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold transition-colors shadow cursor-pointer"
+                title="Restore Split Layout (55/45)"
+              >
+                ⊞ Restore Split
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('max_data')}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
+                title="Switch to Max Data"
+              >
+                📊 Data
+              </button>
+              <button
+                type="button"
+                onClick={handlePopOutScreen}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer"
+                title="Pop-out screen"
+              >
+                🪟 Pop-Out
+              </button>
+            </div>
+          )}
+
           {/* Top: VM Live Screen Display */}
-          <div className="flex-[58] min-h-0 flex flex-col overflow-hidden relative">
+          <div className={`${layoutMode === 'max_vm' ? 'flex-1 h-full' : 'flex-[58]'} min-h-0 flex flex-col overflow-hidden relative`}>
             <PanelErrorBoundary name="VNC Display">
               <VncDeck
                 vncUrl={session.vncUrl}
@@ -423,7 +543,7 @@ export const AnalystCockpit: React.FC = () => {
           </PanelErrorBoundary>
 
           {/* Bottom: Lower-Left Horizontal Telemetry Deck (NETWORK | FILES | DEBUG) */}
-          <div className="flex-[42] min-h-0 flex flex-col overflow-hidden">
+          <div className={`${layoutMode === 'max_vm' ? 'hidden' : 'flex-[42]'} min-h-0 flex flex-col overflow-hidden`}>
             <PanelErrorBoundary name="Telemetry Deck">
               <CockpitTelemetryDeck
                 events={events}
@@ -447,7 +567,7 @@ export const AnalystCockpit: React.FC = () => {
         <div
           onMouseDown={handleMouseDown}
           onDoubleClick={handleDoubleClickSplitter}
-          className="hidden md:flex w-2.5 -mx-1 relative z-20 cursor-col-resize items-center justify-center group shrink-0 transition-colors"
+          className={`${layoutMode !== 'split' ? 'hidden' : 'hidden md:flex'} w-2.5 -mx-1 relative z-20 cursor-col-resize items-center justify-center group shrink-0 transition-colors`}
           title="Drag to resize decks (30% - 70%) • Double-click to reset (55/45)"
         >
           <div
@@ -461,10 +581,10 @@ export const AnalystCockpit: React.FC = () => {
 
         {/* Right Deck: Consolidated Sleek Analysis Header + Live Causality DAG */}
         <div
-          style={{ width: `${100 - leftWidthPct}%`, maxWidth: `calc(100% - ${leftWidthPct}%)` }}
-          className={`cockpit-right-deck h-full min-h-0 min-w-0 flex-shrink-0 flex flex-col bg-[#0b1726] relative max-md:!w-full overflow-hidden ${
-            isDragging ? 'pointer-events-none select-none' : ''
-          }`}
+          style={layoutMode === 'split' ? { width: `${100 - leftWidthPct}%`, maxWidth: `calc(100% - ${leftWidthPct}%)` } : undefined}
+          className={`cockpit-right-deck h-full min-h-0 min-w-0 flex-shrink-0 flex flex-col bg-[#0b1726] relative overflow-hidden ${
+            layoutMode === 'max_vm' ? 'hidden' : layoutMode === 'max_data' ? 'w-full !w-full flex-1 max-w-full' : 'max-md:!w-full'
+          } ${isDragging ? 'pointer-events-none select-none' : ''}`}
         >
           {/* Consolidated Sleek 42px Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
           <div className="h-[42px] min-h-[42px] max-h-[42px] bg-[#091726] border-b border-[#1a3654] px-3 flex items-center justify-between gap-2 text-xs flex-shrink-0 z-20">
@@ -594,6 +714,58 @@ export const AnalystCockpit: React.FC = () => {
 
             {/* Right: Consolidated Action Toolbar (Primary buttons + 2xl responsive More dropdown) */}
             <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+              {/* In-Deck Layout Switcher */}
+              <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0 mr-1">
+                <button
+                  type="button"
+                  id="btn-layout-split"
+                  onClick={() => setLayoutMode('split')}
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                    layoutMode === 'split'
+                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Split Screen (55/45 balanced view)"
+                >
+                  ⊞ Split
+                </button>
+                <button
+                  type="button"
+                  id="btn-layout-max-vm"
+                  onClick={() => setLayoutMode('max_vm')}
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                    layoutMode === 'max_vm'
+                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Maximize VM (100% viewport)"
+                >
+                  🖥️ Max VM
+                </button>
+                <button
+                  type="button"
+                  id="btn-layout-max-data"
+                  onClick={() => setLayoutMode('max_data')}
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                    layoutMode === 'max_data'
+                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Maximize Telemetry Data (100% width)"
+                >
+                  📊 Max Data
+                </button>
+                <button
+                  type="button"
+                  id="btn-layout-popout"
+                  onClick={handlePopOutScreen}
+                  className="px-1.5 py-0.5 rounded text-slate-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer"
+                  title="Pop-Out VM to separate secondary monitor window"
+                >
+                  <span>🪟 Pop-Out</span>
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}

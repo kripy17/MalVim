@@ -121,6 +121,8 @@ class SessionStatus:
     vnc_display: int = 0
     vnc_port: int = 0
     ws_port: int = 0
+    ssh_port: int = 0
+    rdp_port: int = 0
     qemu_pid: int | None = None
     time_remaining_sec: int = 300
     duration_sec: int = 300

@@ -76,6 +76,8 @@ class HypervisorSession:
         self.vnc_display = vnc_display
         self.vnc_port = 5900 + vnc_display
         self.ws_port = ws_port
+        self.ssh_port = 2200 + vnc_display
+        self.rdp_port = 33890 + vnc_display
 
         root_sessions_dir = config.custom_sessions_dir or base_sessions_dir or settings.SESSIONS_DIR
         self.session_dir = root_sessions_dir / self.session_id
@@ -104,6 +106,8 @@ class HypervisorSession:
             vnc_display=self.vnc_display,
             vnc_port=self.vnc_port,
             ws_port=self.ws_port,
+            ssh_port=self.ssh_port,
+            rdp_port=self.rdp_port,
             time_remaining_sec=-1 if is_manual else config.timeout_sec,
             duration_sec=-1 if is_manual else config.timeout_sec,
             is_manual_stop=is_manual,
@@ -230,7 +234,8 @@ class HypervisorSession:
                 ])
 
         # Optional 9p guest directory share for Linux guest agent injection
-        if "linux" in self.config.os_profile.value:
+        os_prof_str = getattr(self.config.os_profile, "value", str(self.config.os_profile))
+        if "linux" in os_prof_str.lower():
             guest_dir = settings.PROJECT_ROOT / "guest"
             if guest_dir.exists():
                 args.extend([
@@ -315,9 +320,16 @@ class HypervisorSession:
                 f",guestfwd=tcp:192.168.100.2:6667-tcp:127.0.0.1:{self.irc_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:445-tcp:127.0.0.1:{self.smb_sink_port}"
             )
+            # Direct Guest Access Bridge (SSH & RDP) strictly on host loopback 127.0.0.1
+            is_win = "win" in str(self.os_profile).lower()
+            direct_bridge_rule = (
+                f",hostfwd=tcp:127.0.0.1:{self.rdp_port}-:3389"
+                if is_win
+                else f",hostfwd=tcp:127.0.0.1:{self.ssh_port}-:22"
+            )
             args.extend([
                 "-netdev",
-                f"user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}",
+                f"user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}",
                 "-device",
                 f"virtio-net-pci,netdev=net0,mac={self.mac_address}",
                 "-object",
