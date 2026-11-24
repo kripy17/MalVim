@@ -96,6 +96,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [cmdInput, setCmdInput] = useState<string>('');
   const [isExecRunning, setIsExecRunning] = useState<boolean>(false);
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
+  const [isHumanSimActive, setIsHumanSimActive] = useState<boolean>(false);
 
   const { setShowDetonateModal, switchSession } = useTelemetryContext();
 
@@ -166,7 +167,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     sessionId !== 'standby' &&
     (connectionMode === 'demo' || timeTravelTime !== null || (connectionStatus === 'disconnected' && Boolean(keyframes && keyframes.length > 0)));
 
-  const injectFile = async (file: File) => {
+  const injectFile = async (file: File, autoExecute = true) => {
     setIsInjecting(true);
     const isWindows = osProfile && osProfile.toLowerCase().includes('win');
     const defaultDest = isWindows
@@ -177,7 +178,8 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         const formData = new FormData();
         formData.append('file', file);
         formData.append('dest_path', defaultDest);
-        const res = await fetch(`/api/v1/sessions/${sessionId}/inject_file`, {
+        formData.append('auto_execute', autoExecute ? 'true' : 'false');
+        const res = await fetch(`/api/v1/sessions/${sessionId}/drop`, {
           method: 'POST',
           body: formData,
         });
@@ -185,10 +187,10 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           throw new Error(`Upload failed HTTP ${res.status}`);
         }
       }
-      setToastMessage(`File injected to ${defaultDest}`);
+      setToastMessage(`Payload ${file.name} injected & staged at ${defaultDest}`);
       setTimeout(() => setToastMessage(null), 3500);
     } catch (err: any) {
-      setToastMessage(`Failed injecting ${file.name}`);
+      setToastMessage(`Failed dropping ${file.name}`);
       setTimeout(() => setToastMessage(null), 3500);
     } finally {
       setIsInjecting(false);
@@ -416,6 +418,45 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     setToastMessage(msg);
     window.setTimeout(() => setToastMessage(null), ms);
   }, []);
+
+  useEffect(() => {
+    if (!sessionId || sessionId === 'standby' || connectionMode !== 'live_ws') {
+      setIsHumanSimActive(false);
+      return;
+    }
+    let isMounted = true;
+    fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/simulation/status`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data && typeof data.human_simulation === 'boolean') {
+          setIsHumanSimActive(data.human_simulation);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [sessionId, connectionMode]);
+
+  const handleToggleHumanSimulation = async () => {
+    if (!sessionId || sessionId === 'standby' || !isLiveMode) return;
+    try {
+      const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/simulation/toggle`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setIsHumanSimActive(Boolean(data.human_simulation));
+        showToast(
+          data.human_simulation
+            ? '🤖 Anti-evasion human simulation enabled (mouse jitter & clicks via QMP)'
+            : '🤖 Anti-evasion human simulation disabled'
+        );
+      }
+    } catch {
+      showToast('Failed to toggle human simulation', 3000);
+    }
+  };
 
   const postSessionControl = async (action: string, payload?: Record<string, unknown>) => {
     if (!sessionId || sessionId === 'standby') {
@@ -752,8 +793,8 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               <UploadCloud className="h-10 w-10" />
             </div>
             <div className="text-center font-mono">
-              <div className="text-base font-bold text-slate-100">Drop to Inject File</div>
-              <div className="text-xs text-indigo-300 mt-1">Destination: /tmp/&lt;filename&gt; (chmod 0755)</div>
+              <div className="text-base font-bold text-white">Drop to Inject & Detonate Secondary Payload</div>
+              <div className="text-xs text-indigo-300 mt-1">Direct VirtIO Injection → /tmp/&lt;filename&gt; (Auto-execute: ON)</div>
             </div>
           </div>
         )}
@@ -1015,6 +1056,26 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             title={isLiveMode ? 'Fast-forward active sleep delays (+60s)' : 'Available only during live VM detonation'}
           >
             ⚡ Skip
+          </button>
+          <button
+            type="button"
+            disabled={!isLiveMode}
+            className={`vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+              isHumanSimActive && isLiveMode
+                ? 'border-emerald-500/60 text-emerald-300 bg-emerald-500/20 shadow-sm shadow-emerald-500/30 font-bold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+            onClick={handleToggleHumanSimulation}
+            title={
+              !isLiveMode
+                ? 'Available only during live VM detonation'
+                : isHumanSimActive
+                ? 'Disable automated anti-evasion human activity simulation'
+                : 'Enable automated anti-evasion human activity simulation (mouse jitter & clicks via QMP)'
+            }
+          >
+            <span className={isHumanSimActive && isLiveMode ? 'animate-pulse text-emerald-400' : ''}>🤖</span>{' '}
+            Sim: {isHumanSimActive && isLiveMode ? 'ON' : 'OFF'}
           </button>
         </div>
 

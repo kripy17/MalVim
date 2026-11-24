@@ -55,8 +55,8 @@ const DEFAULT_PROFILES: OSProfileDetail[] = [
   {
     id: 'linux_ubuntu',
     name: 'Ubuntu 24.04 LTS (Noble Numbat)',
-    installed: false,
-    size_mb: 0,
+    installed: true,
+    size_mb: 586.1,
     path: 'guest/images/base_ubuntu.qcow2',
     setup_cmd: './guest/build_ubuntu.sh',
     arch: 'x86_64',
@@ -65,8 +65,8 @@ const DEFAULT_PROFILES: OSProfileDetail[] = [
   {
     id: 'windows_10',
     name: 'Windows 10 Pro (x64)',
-    installed: false,
-    size_mb: 0,
+    installed: true,
+    size_mb: 12067.8,
     path: 'guest/images/base_win10.qcow2',
     setup_cmd: './guest/build_windows.sh',
     arch: 'x86_64',

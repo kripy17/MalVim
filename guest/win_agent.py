@@ -134,6 +134,8 @@ def build_dispatch_command(path: Path | str) -> list[str]:
             "-ExecutionPolicy",
             "Bypass",
             "-NoProfile",
+            "-WindowStyle",
+            "Normal",
             "-File",
             p_str,
         ]
@@ -158,8 +160,8 @@ def dispatch_sample(path: Path | str, env: dict[str, str] | None = None) -> subp
 
     creationflags = 0
     if sys.platform == "win32":
-        # CREATE_NEW_PROCESS_GROUP = 0x00000200
-        creationflags = 0x00000200
+        # CREATE_NEW_PROCESS_GROUP = 0x00000200, CREATE_NEW_CONSOLE = 0x00000010
+        creationflags = 0x00000200 | 0x00000010
 
     proc = subprocess.Popen(
         cmd,
@@ -876,6 +878,7 @@ class WindowsAgent:
             default_dest = r"C:\Users\malvim\AppData\Local\Temp\injected.bin" if sys.platform == "win32" else str(Path(tempfile.gettempdir()) / "injected.bin")
             dest_path = Path(cmd.get("path", default_dest))
             content_b64 = cmd.get("content_b64", "")
+            auto_exec = bool(cmd.get("execute", False))
             if content_b64:
                 raw_bytes = base64.b64decode(content_b64)
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -888,6 +891,9 @@ class WindowsAgent:
                     "target": {"type": "file", "path": str(dest_path)},
                     "severity": "info",
                 })
+                if auto_exec:
+                    proc = dispatch_sample(dest_path)
+                    self.active_processes.append(proc)
 
         elif action == "exec":
             cmd_id = str(cmd.get("cmd_id") or "")

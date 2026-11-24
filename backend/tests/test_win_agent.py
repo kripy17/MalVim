@@ -279,7 +279,7 @@ def test_multi_format_dispatcher_commands():
 
     # .ps1
     cmd_ps1 = build_dispatch_command(r"C:\Temp\script.ps1")
-    assert cmd_ps1 == ["powershell.exe", "-ExecutionPolicy", "Bypass", "-NoProfile", "-File", r"C:\Temp\script.ps1"]
+    assert cmd_ps1 == ["powershell.exe", "-ExecutionPolicy", "Bypass", "-NoProfile", "-WindowStyle", "Normal", "-File", r"C:\Temp\script.ps1"]
 
     # .vbs
     cmd_vbs = build_dispatch_command(r"C:\Temp\payload.vbs")

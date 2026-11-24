@@ -993,6 +993,44 @@ async def fast_forward_session(session_id: str, seconds: int = 60) -> dict[str, 
     }
 
 
+@router.post("/{session_id}/simulation/toggle")
+async def toggle_human_simulation(session_id: str) -> dict[str, Any]:
+    """Toggle automated anti-evasion human activity simulation (mouse jitter & clicks via QMP)."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if not session.status.state.is_active:
+        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
+
+    if session.is_human_sim_active:
+        await session.stop_human_simulation()
+    else:
+        await session.start_human_simulation()
+
+    return {
+        "status": "ok",
+        "session_id": session_id,
+        "human_simulation": session.is_human_sim_active,
+    }
+
+
+@router.get("/{session_id}/simulation/status")
+async def get_human_simulation_status(session_id: str) -> dict[str, Any]:
+    """Get active anti-evasion human activity simulation status."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    return {
+        "status": "ok",
+        "session_id": session_id,
+        "human_simulation": getattr(session, "is_human_sim_active", False),
+    }
+
+
 @router.post("/{session_id}/inject_file")
 async def inject_session_file(
     session_id: str,
@@ -1026,6 +1064,32 @@ async def inject_session_file(
         "size_bytes": len(content),
         "delivered": success,
     }
+
+
+@router.post("/{session_id}/drop")
+async def drop_session_payload(
+    session_id: str,
+    file: UploadFile = File(...),
+    dest_path: str | None = Form(None),
+    auto_execute: bool = Form(False),
+) -> dict[str, Any]:
+    """Drop in-flight secondary payload into guest VM filesystem and optionally execute."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    if not session.status.state.is_active:
+        raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
+
+    content = await file.read()
+    filename = file.filename or "secondary_payload.bin"
+    return await session.drop_guest_payload(
+        filename=filename,
+        content=content,
+        dest_path=dest_path,
+        auto_execute=auto_execute,
+    )
 
 
 @router.get("/{session_id}/screenshot")

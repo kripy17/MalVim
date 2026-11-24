@@ -446,22 +446,49 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-            # 1. Identify shell scripts and Python files
-            cmd = [str(self.sample_path)]
-            if self.sample_path.suffix in (".sh", ".bash"):
-                wrapped = f"/bin/bash '{self.sample_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
-                cmd = ["/bin/bash", "-c", wrapped]
-            elif self.sample_path.suffix == ".py":
-                wrapped = f"{sys.executable} '{self.sample_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
-                cmd = ["/bin/bash", "-c", wrapped]
+            # 1. Build interactive execution wrapper (ANY.RUN style)
+            sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+            ext = self.sample_path.suffix.lower()
+            if ext in (".sh", ".bash"):
+                exec_part = f"{sh_bin} '{self.sample_path}'"
+            elif ext == ".py":
+                exec_part = f"{sys.executable} '{self.sample_path}'"
+            else:
+                exec_part = f"'{self.sample_path}'"
 
-            # 2. Stream output directly to visible screen (ANY.RUN style)
-            time.sleep(1.0)
+            banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
+            if Path("/dev/tty0").exists():
+                interactive_shell = f"exec {sh_bin} -i < /dev/tty0 > /dev/tty0 2>&1"
+            elif Path("/dev/console").exists():
+                interactive_shell = f"exec {sh_bin} -i < /dev/console > /dev/console 2>&1"
+            else:
+                interactive_shell = f"exec {sh_bin} -i"
+
+            wrapped_script = f"{exec_part}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
+            cmd = [sh_bin, "-c", wrapped_script]
+
+            # 2. Acquire active visual console (tty0 -> console -> tty1)
             tty_out = None
-            try:
-                tty_out = open("/dev/tty1", "w")
-            except Exception:
-                pass
+            for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
+                try:
+                    tty_out = open(dev, "w")
+                    break
+                except Exception:
+                    continue
+
+            # Write ANY.RUN banner BEFORE spawning process so canvas displays it immediately
+            if tty_out:
+                try:
+                    tty_out.write(
+                        "\033[2J\033[H"
+                        "\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} <<<\033[0m\n"
+                        "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+                        "\033[1;36m===================================================================\033[0m\n\n"
+                    )
+                    tty_out.flush()
+                except Exception:
+                    pass
 
             # Spawn sample
             proc = subprocess.Popen(
@@ -472,18 +499,6 @@ class InGuestAgent:
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated sample PID: %d", proc.pid)
-
-            if tty_out:
-                try:
-                    tty_out.write(
-                        "\033[2J\033[H"
-                        "\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} (PID: {proc.pid}) <<<\033[0m\n"
-                        "\033[1;36m===================================================================\033[0m\n\n"
-                    )
-                    tty_out.flush()
-                except Exception:
-                    pass
 
             self.channel.emit({
                 "category": "process",
@@ -533,22 +548,49 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-            # 1. Identify shell scripts and Python files
-            cmd = [str(target_path)]
-            if target_path.suffix in (".sh", ".bash"):
-                wrapped = f"/bin/bash '{target_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
-                cmd = ["/bin/bash", "-c", wrapped]
-            elif target_path.suffix == ".py":
-                wrapped = f"{sys.executable} '{target_path}'; echo -e '\n\033[1;32m[+] [OPENWARE] Execution complete (Exit: '$?'). Console held for analysis.\033[0m'"
-                cmd = ["/bin/bash", "-c", wrapped]
+            # 1. Build interactive execution wrapper (ANY.RUN style)
+            sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+            ext = target_path.suffix.lower()
+            if ext in (".sh", ".bash"):
+                exec_part = f"{sh_bin} '{target_path}'"
+            elif ext == ".py":
+                exec_part = f"{sys.executable} '{target_path}'"
+            else:
+                exec_part = f"'{target_path}'"
 
-            # 2. Stream output directly to visible screen (ANY.RUN style)
-            time.sleep(1.0)
+            banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
+            if Path("/dev/tty0").exists():
+                interactive_shell = f"exec {sh_bin} -i < /dev/tty0 > /dev/tty0 2>&1"
+            elif Path("/dev/console").exists():
+                interactive_shell = f"exec {sh_bin} -i < /dev/console > /dev/console 2>&1"
+            else:
+                interactive_shell = f"exec {sh_bin} -i"
+
+            wrapped_script = f"{exec_part}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
+            cmd = [sh_bin, "-c", wrapped_script]
+
+            # 2. Acquire active visual console (tty0 -> console -> tty1)
             tty_out = None
-            try:
-                tty_out = open("/dev/tty1", "w")
-            except Exception:
-                pass
+            for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
+                try:
+                    tty_out = open(dev, "w")
+                    break
+                except Exception:
+                    continue
+
+            # Write ANY.RUN banner BEFORE spawning process
+            if tty_out:
+                try:
+                    tty_out.write(
+                        "\033[2J\033[H"
+                        "\033[1;36m===================================================================\033[0m\n"
+                        f"\033[1;32m>>> [OPENWARE] DETONATING: {name} <<<\033[0m\n"
+                        "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+                        "\033[1;36m===================================================================\033[0m\n\n"
+                    )
+                    tty_out.flush()
+                except Exception:
+                    pass
 
             proc = subprocess.Popen(
                 cmd,
@@ -558,18 +600,6 @@ class InGuestAgent:
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated pushed sample PID: %d", proc.pid)
-
-            if tty_out:
-                try:
-                    tty_out.write(
-                        "\033[2J\033[H"
-                        "\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING: {name} (PID: {proc.pid}) <<<\033[0m\n"
-                        "\033[1;36m===================================================================\033[0m\n\n"
-                    )
-                    tty_out.flush()
-                except Exception:
-                    pass
 
             self.channel.emit({
                 "category": "process",
@@ -953,7 +983,10 @@ class InGuestAgent:
                             target_path = cmd_data.get("path") or f"/tmp/{cmd_data.get('name', 'injected.bin')}"
                             b64 = cmd_data.get("content_b64") or cmd_data.get("content", "")
                             chmod_val = cmd_data.get("chmod", "0755")
-                            self.inject_file(target_path, b64, chmod_val)
+                            auto_exec = bool(cmd_data.get("execute", False))
+                            ok = self.inject_file(target_path, b64, chmod_val)
+                            if ok and auto_exec:
+                                self.detonate_payload(Path(target_path).name, b64)
                         elif action == "exec":
                             cmd_id = str(cmd_data.get("cmd_id") or "")
                             command_str = str(cmd_data.get("command") or "")

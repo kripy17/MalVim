@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -169,6 +170,8 @@ class HypervisorSession:
         self._process: asyncio.subprocess.Process | None = None
         self._supervisor_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._is_human_sim_active: bool = False
+        self._human_sim_task: asyncio.Task[None] | None = None
 
     @property
     def is_kvm_available(self) -> bool:
@@ -214,7 +217,7 @@ class HypervisorSession:
                     "-initrd",
                     str(initrd_path.resolve()),
                     "-append",
-                    "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200 ds=nocloud;s=/dev/null",
+                    "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=ttyS0,115200 console=tty0 ds=nocloud;s=/dev/null",
                 ])
 
         # Optional 9p guest directory share for Linux guest agent injection
@@ -651,6 +654,94 @@ class HypervisorSession:
             return False
         return await self._virtio_reader.send_command({"action": "fast_forward", "seconds": seconds})
 
+    @property
+    def is_human_sim_active(self) -> bool:
+        """Whether anti-evasion human simulation is currently enabled."""
+        return self._is_human_sim_active
+
+    async def start_human_simulation(self) -> bool:
+        """Launch background anti-evasion human activity simulation via QMP input-send-event."""
+        if self._is_human_sim_active:
+            return True
+        if self.status.state.is_terminal:
+            return False
+        self._is_human_sim_active = True
+        self._human_sim_task = asyncio.create_task(self._human_simulation_loop())
+        logger.info("Started anti-evasion human simulation for session %s", self.session_id)
+        return True
+
+    async def stop_human_simulation(self) -> bool:
+        """Halt background anti-evasion human activity simulation."""
+        self._is_human_sim_active = False
+        if self._human_sim_task and not self._human_sim_task.done():
+            self._human_sim_task.cancel()
+            try:
+                await self._human_sim_task
+            except asyncio.CancelledError:
+                pass
+        self._human_sim_task = None
+        logger.info("Stopped anti-evasion human simulation for session %s", self.session_id)
+        return True
+
+    async def _human_simulation_loop(self) -> None:
+        """Asynchronously send subtle, realistic mouse jitter and occasional clicks."""
+        try:
+            while self._is_human_sim_active and not self._stop_event.is_set():
+                if not self.qmp_socket_path.exists():
+                    await asyncio.sleep(1.0)
+                    continue
+
+                dx = random.randint(-35, 35)
+                dy = random.randint(-25, 25)
+                try:
+                    await self._send_qmp(
+                        "input-send-event",
+                        {
+                            "events": [
+                                {"type": "rel", "data": {"axis": "x", "value": dx}},
+                                {"type": "rel", "data": {"axis": "y", "value": dy}},
+                            ]
+                        },
+                        timeout=1.0,
+                    )
+                except Exception as exc:
+                    logger.debug("Human sim motion failed: %s", exc)
+
+                # 20% probability of mouse wheel or subtle click
+                r = random.random()
+                if r < 0.15:
+                    try:
+                        await self._send_qmp(
+                            "input-send-event",
+                            {"events": [{"type": "btn", "data": {"button": "left", "down": True}}]},
+                            timeout=1.0,
+                        )
+                        await asyncio.sleep(0.06)
+                        await self._send_qmp(
+                            "input-send-event",
+                            {"events": [{"type": "btn", "data": {"button": "left", "down": False}}]},
+                            timeout=1.0,
+                        )
+                    except Exception:
+                        pass
+                elif r < 0.25:
+                    try:
+                        wheel_dir = random.choice([1, -1])
+                        await self._send_qmp(
+                            "input-send-event",
+                            {"events": [{"type": "rel", "data": {"axis": "wheel", "value": wheel_dir}}]},
+                            timeout=1.0,
+                        )
+                    except Exception:
+                        pass
+
+                await asyncio.sleep(random.uniform(0.7, 2.2))
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.warning("Human simulation loop error in session %s: %s", self.session_id, e)
+            self._is_human_sim_active = False
+
     async def get_process_memory_map(self, pid: int) -> list[dict[str, Any]]:
         """Request live virtual memory map from in-guest agent or local proc."""
         if pid in self.process_memory_maps and self.process_memory_maps[pid]:
@@ -714,6 +805,72 @@ class HypervisorSession:
             "content_b64": content_b64,
             "chmod": chmod,
         })
+
+    async def drop_guest_payload(
+        self,
+        filename: str,
+        content: bytes,
+        dest_path: str | None = None,
+        auto_execute: bool = False,
+    ) -> dict[str, Any]:
+        """Inject secondary payload to guest VM filesystem over VirtIO serial socket,
+        optionally detonate immediately, and track as a secondary dropped payload artifact."""
+        if self.os_profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+            target_path = dest_path or f"C:\\Users\\malvim\\AppData\\Local\\Temp\\{filename}"
+        else:
+            target_path = dest_path or f"/tmp/{filename}"
+
+        content_b64 = base64.b64encode(content).decode("ascii")
+        delivered = False
+        if self._virtio_reader:
+            delivered = await self._virtio_reader.send_command({
+                "action": "drop_file",
+                "name": filename,
+                "path": target_path,
+                "content_b64": content_b64,
+                "execute": auto_execute,
+                "chmod": "0755",
+            })
+
+        sha256_hash = hashlib.sha256(content).hexdigest()
+        payload_id = f"payload_{uuid.uuid4().hex[:8]}"
+
+        ext = Path(filename).suffix.lower()
+        mime = "application/octet-stream"
+        if ext in (".sh", ".bash"):
+            mime = "application/x-sh"
+        elif ext == ".py":
+            mime = "text/x-python"
+        elif ext in (".exe", ".dll"):
+            mime = "application/x-dosexec"
+        elif ext in (".elf", ".bin"):
+            mime = "application/x-executable"
+        elif ext in (".ps1", ".bat", ".cmd"):
+            mime = "text/plain"
+
+        art = DroppedArtifact(
+            name=filename,
+            path=target_path,
+            size_bytes=len(content),
+            sha256=sha256_hash,
+            mime_type=mime,
+            architecture="x86_64",
+            threat_verdict="suspicious",
+            tags=["dropped_payload", "analyst_injected"] + (["auto_executed"] if auto_execute else []),
+        )
+        self.secondary_payloads[payload_id] = art
+
+        return {
+            "status": "ok" if delivered else "staged",
+            "session_id": self.session_id,
+            "payload_id": payload_id,
+            "filename": filename,
+            "dest_path": target_path,
+            "size_bytes": len(content),
+            "sha256": sha256_hash,
+            "delivered": delivered,
+            "auto_execute": auto_execute,
+        }
 
     async def _send_qmp(
         self,
@@ -1115,6 +1272,16 @@ class HypervisorSession:
                 await self._supervisor_task
             except asyncio.CancelledError:
                 pass
+
+        # Stop anti-evasion human simulation
+        self._is_human_sim_active = False
+        if self._human_sim_task and not self._human_sim_task.done():
+            self._human_sim_task.cancel()
+            try:
+                await self._human_sim_task
+            except asyncio.CancelledError:
+                pass
+        self._human_sim_task = None
 
         # Cancel PCAP poller task
         if self._pcap_poller_task and not self._pcap_poller_task.done():

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   GitBranch,
   Terminal,
@@ -333,10 +333,39 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   const [isLoadingMemoryMap, setIsLoadingMemoryMap] = useState(false);
   const [dumpedSegments, setDumpedSegments] = useState<Set<string>>(new Set());
 
+  // Real-time pulse animation for newly spawned processes
+  const [recentPids, setRecentPids] = useState<Set<number>>(new Set());
+  const prevPidsRef = useRef<Set<number>>(new Set());
+
   const effectiveTree = useMemo(() => {
     if (tree && tree.length > 0) return tree;
     return [];
   }, [tree]);
+
+  useEffect(() => {
+    const allFlattened = flattenProcessTree(effectiveTree);
+    const currentPids = new Set(allFlattened.map(({ node }) => node.pid));
+    if (prevPidsRef.current.size > 0) {
+      const newlySpawned = new Set<number>();
+      for (const pid of currentPids) {
+        if (!prevPidsRef.current.has(pid)) {
+          newlySpawned.add(pid);
+        }
+      }
+      if (newlySpawned.size > 0) {
+        setRecentPids((prev) => new Set([...prev, ...newlySpawned]));
+        const timer = setTimeout(() => {
+          setRecentPids((prev) => {
+            const next = new Set(prev);
+            for (const pid of newlySpawned) next.delete(pid);
+            return next;
+          });
+        }, 3500);
+        return () => clearTimeout(timer);
+      }
+    }
+    prevPidsRef.current = currentPids;
+  }, [effectiveTree]);
 
   const effectivePid = selectedPid;
 
@@ -744,7 +773,11 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             const isSelected = effectivePid === node.pid;
             const isMalicious = node.risk === 'malicious';
             const isSuspicious = node.risk === 'suspicious';
+            const isRecentlySpawned = recentPids.has(node.pid);
             const counts = getArtifactCounts(node, events, networkSinks);
+            const procEventsCount = (events || []).filter(
+              (e) => (e.actor?.pid === node.pid) || ((e as any).pid === node.pid)
+            ).length;
             const binBadge = getBinaryTypeBadge(node, osProfile);
             const isSampleRoot = sampleRootNode && sampleRootNode.pid === node.pid;
 
@@ -754,9 +787,11 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                 data-pid={node.pid}
                 onClick={() => onSelectPid(isSelected ? null : node.pid)}
                 style={{ paddingLeft: `${Math.max(6, depth * 14)}px` }}
-                className={`tree-row h-[26px] min-h-[26px] max-h-[26px] px-2 flex items-center justify-between cursor-pointer select-none transition-colors ${
+                className={`tree-row h-[26px] min-h-[26px] max-h-[26px] px-2 flex items-center justify-between cursor-pointer select-none transition-all duration-300 ${
                   isSelected ? 'selected' : ''
-                } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''}`}
+                } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''} ${
+                  isRecentlySpawned ? 'ring-1 ring-emerald-400 bg-emerald-500/20 animate-pulse' : ''
+                }`}
               >
                 {/* Left: Branch symbol + Sample Root Badge + PID Badge + Process Name + Type Badge + Cmdline */}
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-2">
@@ -774,6 +809,11 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                         {node.risk === 'malicious' ? 'MALICIOUS 100' : 'SUSPICIOUS 60'}
                       </span>
                     </>
+                  )}
+                  {isRecentlySpawned && (
+                    <span className="px-1 py-0.2 rounded bg-emerald-500/30 text-emerald-300 font-mono text-[8.5px] font-bold border border-emerald-400/50 animate-pulse shrink-0 mr-1">
+                      NEW
+                    </span>
                   )}
                   <span className="tree-pid-badge bg-slate-800 text-slate-300 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
                     {node.pid}
@@ -800,11 +840,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   </span>
                 </div>
 
-                {/* Right: Artifact counters */}
+                {/* Right: Artifact & Telemetry counters */}
                 <div className="tree-counters flex items-center gap-2 font-mono text-[10px] shrink-0 ml-2">
+                  <span className="text-emerald-400" title="Intercepted Telemetry Events Count">⚡ {procEventsCount}</span>
                   <span className="text-cyan-400" title="File Artifacts">📁 {counts.files}</span>
                   <span className="text-amber-400" title="Registry Artifacts">🔑 {counts.reg}</span>
-                  <span className="text-rose-400" title="Network/API Sinks">⚙️ {counts.net}</span>
+                  <span className="text-rose-400" title="Network/API Sinks">🌐 {counts.net}</span>
                 </div>
               </div>
             );
