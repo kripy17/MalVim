@@ -316,7 +316,7 @@ async def test_qmp_lifecycle_and_virtio_exec_end_to_end():
 
             win_agent = guest_win.WindowsAgent(channel=_WinChannel(), tools_dir=base_dir, dumps_dir=base_dir)
             win_agent.handle_command({"action": "exec", "cmd_id": "wcmd_1", "command": "echo win_agent_ok"})
-            assert len(emitted_win) == 1
+            assert len(emitted_win) >= 1
             assert emitted_win[0]["type"] == "system:command_output"
             assert emitted_win[0]["target"]["details"]["cmd_id"] == "wcmd_1"
             assert emitted_win[0]["target"]["details"]["exit_code"] == 0

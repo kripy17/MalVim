@@ -489,6 +489,31 @@ while ($running) {
                         $proc = Start-Process -FilePath $targetPath -PassThru
                     }
 
+                    $banner = "`e[1;36m===================================================================`e[0m`n" +
+                              "`e[1;32m>>> [OPENWARE] DETONATING: $name (PID: $(if ($proc) { $proc.Id } else { 0 })) <<<`e[0m`n" +
+                              "`e[1;33m>>> Windows Sysmon & Telemetry Active. Interactive command ready. <<<`e[0m`n" +
+                              "`e[1;36m===================================================================`e[0m`n`n"
+                    $termEv = @{
+                        type = "terminal:output"
+                        category = "terminal"
+                        action = "output"
+                        actor = @{
+                            pid = if ($proc) { $proc.Id } else { 0 }
+                            exe = $targetPath
+                        }
+                        target = @{ type = "stream"; path = $targetPath }
+                        details = @{
+                            stdout = $banner
+                            stderr = ""
+                            exit_code = $null
+                            command = $name
+                        }
+                        severity = "info"
+                        source = "win_agent_ps1"
+                        timestamp_ns = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 1000000)
+                    }
+                    Send-EventLine $transport (ConvertTo-Json -InputObject $termEv -Compress)
+
                     $execEv = @{
                         type = "process:execve"
                         category = "process"
@@ -603,6 +628,25 @@ while ($running) {
                         timestamp_ns = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 1000000)
                     }
                     Send-EventLine $transport (ConvertTo-Json -InputObject $cmdEv -Compress)
+
+                    $termOutEv = @{
+                        type = "terminal:output"
+                        category = "terminal"
+                        action = "output"
+                        actor = @{ pid = $PID; exe = "powershell.exe"; cmdline = $commandStr }
+                        target = @{ type = "stream"; path = $commandStr }
+                        details = @{
+                            cmd_id = $cmdId
+                            command = $commandStr
+                            exit_code = $exitCode
+                            stdout = $stdout
+                            stderr = $stderr
+                        }
+                        severity = "info"
+                        source = "win_agent_ps1"
+                        timestamp_ns = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 1000000)
+                    }
+                    Send-EventLine $transport (ConvertTo-Json -InputObject $termOutEv -Compress)
 
                 } elseif ($action -eq "terminate") {
                     $termEv = @{

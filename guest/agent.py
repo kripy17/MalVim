@@ -426,6 +426,66 @@ class InGuestAgent:
                         "source": "virtio_serial",
                     })
 
+    def _stream_process_output(
+        self,
+        proc: subprocess.Popen,
+        target_path: Path,
+        tty_out: Any,
+        command_name: str,
+    ) -> None:
+        """Stream sample stdout/stderr to tty_out and emit terminal:output over VirtIO."""
+        try:
+            if proc.stdout:
+                while True:
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    text = line.decode("utf-8", errors="replace")
+                    if tty_out:
+                        try:
+                            tty_out.write(text)
+                            tty_out.flush()
+                        except Exception:
+                            pass
+                    self.channel.emit({
+                        "category": "terminal",
+                        "action": "output",
+                        "timestamp_ns": time.time_ns(),
+                        "actor": {"pid": proc.pid, "exe": str(target_path)},
+                        "target": {"type": "stream", "path": str(target_path)},
+                        "details": {
+                            "stdout": text,
+                            "stderr": "",
+                            "exit_code": None,
+                            "command": command_name,
+                        },
+                        "severity": "info",
+                        "source": "in_guest_runtime",
+                    })
+        except Exception as err:
+            logger.debug("Error streaming process output: %s", err)
+        finally:
+            try:
+                proc.poll()
+                exit_code = proc.returncode if proc.returncode is not None else 0
+            except Exception:
+                exit_code = 0
+            self.channel.emit({
+                "category": "terminal",
+                "action": "output",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": proc.pid, "exe": str(target_path)},
+                "target": {"type": "stream", "path": str(target_path)},
+                "details": {
+                    "stdout": "",
+                    "stderr": "",
+                    "exit_code": exit_code,
+                    "command": command_name,
+                },
+                "severity": "info",
+                "source": "in_guest_runtime",
+            })
+
     def detonate_sample(self) -> None:
         """Stage and detonate target sample if present."""
         if not self.sample_path.exists():
@@ -476,29 +536,56 @@ class InGuestAgent:
                 except Exception:
                     continue
 
+            banner = (
+                "\033[1;36m===================================================================\033[0m\n"
+                f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} <<<\033[0m\n"
+                "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+                "\033[1;36m===================================================================\033[0m\n\n"
+            )
+
             # Write ANY.RUN banner BEFORE spawning process so canvas displays it immediately
             if tty_out:
                 try:
-                    tty_out.write(
-                        "\033[2J\033[H"
-                        "\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} <<<\033[0m\n"
-                        "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
-                        "\033[1;36m===================================================================\033[0m\n\n"
-                    )
+                    tty_out.write("\033[2J\033[H" + banner)
                     tty_out.flush()
                 except Exception:
                     pass
 
-            # Spawn sample
+            # Spawn sample with piped output for live VirtIO terminal streaming
             proc = subprocess.Popen(
                 cmd,
-                stdout=tty_out or subprocess.DEVNULL,
-                stderr=tty_out or subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 cwd="/tmp",
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated sample PID: %d", proc.pid)
+
+            # Emit initial banner as terminal output
+            self.channel.emit({
+                "category": "terminal",
+                "action": "output",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": proc.pid, "exe": str(self.sample_path)},
+                "target": {"type": "stream", "path": str(self.sample_path)},
+                "details": {
+                    "stdout": banner,
+                    "stderr": "",
+                    "exit_code": None,
+                    "command": self.sample_path.name,
+                },
+                "severity": "info",
+                "source": "in_guest_runtime",
+            })
+
+            # Start background stdout/stderr streaming thread
+            stream_thread = threading.Thread(
+                target=self._stream_process_output,
+                args=(proc, self.sample_path, tty_out, self.sample_path.name),
+                daemon=True,
+                name="term_streamer",
+            )
+            stream_thread.start()
 
             self.channel.emit({
                 "category": "process",
@@ -579,27 +666,53 @@ class InGuestAgent:
                     continue
 
             # Write ANY.RUN banner BEFORE spawning process
+            banner = (
+                "\033[1;36m===================================================================\033[0m\n"
+                f"\033[1;32m>>> [OPENWARE] DETONATING: {name} <<<\033[0m\n"
+                "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+                "\033[1;36m===================================================================\033[0m\n\n"
+            )
             if tty_out:
                 try:
-                    tty_out.write(
-                        "\033[2J\033[H"
-                        "\033[1;36m===================================================================\033[0m\n"
-                        f"\033[1;32m>>> [OPENWARE] DETONATING: {name} <<<\033[0m\n"
-                        "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
-                        "\033[1;36m===================================================================\033[0m\n\n"
-                    )
+                    tty_out.write("\033[2J\033[H" + banner)
                     tty_out.flush()
                 except Exception:
                     pass
 
             proc = subprocess.Popen(
                 cmd,
-                stdout=tty_out or subprocess.DEVNULL,
-                stderr=tty_out or subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 cwd="/tmp",
             )
             self.tracked_pids.add(proc.pid)
             logger.info("Detonated pushed sample PID: %d", proc.pid)
+
+            # Emit initial banner as terminal output
+            self.channel.emit({
+                "category": "terminal",
+                "action": "output",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": proc.pid, "exe": str(target_path)},
+                "target": {"type": "stream", "path": str(target_path)},
+                "details": {
+                    "stdout": banner,
+                    "stderr": "",
+                    "exit_code": None,
+                    "command": name,
+                },
+                "severity": "info",
+                "source": "in_guest_runtime",
+            })
+
+            # Start background stdout/stderr streaming thread
+            stream_thread = threading.Thread(
+                target=self._stream_process_output,
+                args=(proc, target_path, tty_out, name),
+                daemon=True,
+                name="term_streamer",
+            )
+            stream_thread.start()
 
             self.channel.emit({
                 "category": "process",
@@ -943,6 +1056,33 @@ class InGuestAgent:
             },
             "severity": "info",
             "source": "virtio_serial",
+        })
+
+        # Also emit terminal:output for interactive analyst shell synchronization
+        self.channel.emit({
+            "type": "terminal:output",
+            "category": "terminal",
+            "action": "output",
+            "timestamp_ns": time.time_ns(),
+            "actor": {
+                "pid": os.getpid(),
+                "comm": "agent",
+                "exe": "/bin/sh",
+                "cmdline": command,
+            },
+            "target": {
+                "type": "stream",
+                "path": command,
+            },
+            "details": {
+                "cmd_id": cmd_id,
+                "command": command,
+                "exit_code": exit_code,
+                "stdout": stdout,
+                "stderr": stderr,
+            },
+            "severity": "info",
+            "source": "in_guest_runtime",
         })
 
     def run_proc_poll_loop(self, poll_interval: float = 0.5) -> None:

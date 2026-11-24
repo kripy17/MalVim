@@ -54,6 +54,68 @@ interface TerminalEntry {
   timestamp: string;
 }
 
+/**
+ * Lightweight ANSI terminal escape sequence parser.
+ * Converts ANSI color codes (\033[1;36m, \033[32m, \e[1;32m, etc.) to React colored spans.
+ */
+function renderAnsiText(rawText: string): React.ReactNode {
+  if (!rawText) return null;
+  const text = rawText.replace(/\x1b\[[0-9;]*[HJ]/g, '').replace(/\\033\[[0-9;]*[HJ]/g, '');
+  const regex = /(\x1b\[[0-9;]*m|\\033\[[0-9;]*m|\\e\[[0-9;]*m)/g;
+  const parts = text.split(regex);
+  if (parts.length <= 1) return rawText;
+
+  let currentClass = '';
+  let isBold = false;
+  const result: React.ReactNode[] = [];
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const match = part.match(/(?:\x1b|\\033|\\e)\[([0-9;]*)m/);
+    if (match) {
+      const codes = match[1] ? match[1].split(';').map(Number) : [0];
+      for (const code of codes) {
+        if (code === 0) {
+          currentClass = '';
+          isBold = false;
+        } else if (code === 1) {
+          isBold = true;
+        } else if (code === 30) {
+          currentClass = 'text-slate-500';
+        } else if (code === 31 || code === 91) {
+          currentClass = 'text-rose-400';
+        } else if (code === 32 || code === 92) {
+          currentClass = 'text-emerald-400';
+        } else if (code === 33 || code === 93) {
+          currentClass = 'text-amber-400';
+        } else if (code === 34 || code === 94) {
+          currentClass = 'text-blue-400';
+        } else if (code === 35 || code === 95) {
+          currentClass = 'text-purple-400';
+        } else if (code === 36 || code === 96) {
+          currentClass = 'text-cyan-400';
+        } else if (code === 37 || code === 97) {
+          currentClass = 'text-slate-200';
+        } else if (code === 90) {
+          currentClass = 'text-slate-400';
+        }
+      }
+    } else if (part) {
+      const combinedClass = `${currentClass} ${isBold ? 'font-bold' : ''}`.trim();
+      result.push(
+        combinedClass ? (
+          <span key={i} className={combinedClass}>
+            {part}
+          </span>
+        ) : (
+          part
+        )
+      );
+    }
+  }
+  return result;
+}
+
 export const VncDeck: React.FC<VncDeckProps> = ({
   vncUrl,
   isAirGapped,
@@ -74,9 +136,12 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalEndRef = useRef<HTMLDivElement>(null);
+  const drawerTerminalEndRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<any>(null);
   const retryTimeoutRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const ingestedEventSeqsRef = useRef<Set<string>>(new Set());
+  const hasAutoSwitchedRef = useRef<string | null>(null);
 
   const [connectionStatus, setConnectionStatus] = useState<
     'disconnected' | 'connecting' | 'connected'
@@ -97,8 +162,31 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isExecRunning, setIsExecRunning] = useState<boolean>(false);
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
   const [isHumanSimActive, setIsHumanSimActive] = useState<boolean>(false);
+  const [showQuickCmdDrawer, setShowQuickCmdDrawer] = useState<boolean>(false);
 
-  const { setShowDetonateModal, switchSession } = useTelemetryContext();
+  const { setShowDetonateModal, switchSession, events = [], session } = useTelemetryContext();
+  const sampleName = session?.sample?.name || 'sample';
+  const isWindows = Boolean(osProfile?.toLowerCase().includes('win'));
+
+  const triageActions = useMemo(() => {
+    if (isWindows) {
+      return [
+        { label: '📁 Temp Files', cmd: 'dir $env:TEMP' },
+        { label: '⚙️ Processes', cmd: 'Get-Process | Select-Object -First 25 Id,ProcessName,CPU' },
+        { label: '🌐 TCP Sockets', cmd: 'Get-NetTCPConnection -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess' },
+        { label: '🔑 Run Keys', cmd: 'Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' },
+        { label: '🛑 Kill Sample', cmd: `Stop-Process -Name "${sampleName.replace(/\\.[^/.]+$/, '')}" -Force -ErrorAction SilentlyContinue` },
+      ];
+    }
+    return [
+      { label: '📁 /tmp Files', cmd: 'ls -la /tmp' },
+      { label: '⚙️ Processes', cmd: 'ps aux' },
+      { label: '🌐 Open Sockets', cmd: 'netstat -tlpn 2>/dev/null || ss -tulpn' },
+      { label: '👤 Accounts', cmd: 'head -n 20 /etc/passwd' },
+      { label: '🔑 Cron & Sched', cmd: 'ls -la /etc/cron* /var/spool/cron/crontabs 2>/dev/null' },
+      { label: '🛑 Kill Sample', cmd: `pkill -9 -f "${sampleName}"` },
+    ];
+  }, [isWindows, sampleName]);
 
   const handleLaunchSample = async (sampleType: 'stealer' | 'miner' | 'eicar', targetOs: string) => {
     let name = 'credential_stealer.sh';
@@ -408,11 +496,73 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     setCheckpoints([]);
     setTerminalEntries([]);
     setCmdInput('');
+    ingestedEventSeqsRef.current.clear();
   }, [sessionId]);
 
   useEffect(() => {
     terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [terminalEntries, viewMode]);
+    drawerTerminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [terminalEntries, viewMode, showQuickCmdDrawer]);
+
+  // Auto-switch viewMode on initial session profile detection
+  useEffect(() => {
+    if (!sessionId || sessionId === 'standby') return;
+    if (hasAutoSwitchedRef.current === sessionId) return;
+    hasAutoSwitchedRef.current = sessionId;
+
+    const lowerProfile = (osProfile || '').toLowerCase();
+    if (lowerProfile.includes('win')) {
+      setViewMode('screen');
+    } else if (
+      lowerProfile.includes('linux') ||
+      lowerProfile.includes('arm') ||
+      lowerProfile.includes('mips') ||
+      lowerProfile.includes('alpine') ||
+      lowerProfile.includes('ubuntu')
+    ) {
+      setViewMode('terminal');
+    }
+  }, [sessionId, osProfile]);
+
+  // Ingest real-time terminal:output telemetry stream
+  useEffect(() => {
+    if (!events || events.length === 0) return;
+    const newEntries: TerminalEntry[] = [];
+    for (const ev of events) {
+      const isTerminalEvent =
+        ev.category === 'terminal' ||
+        ev.type === 'terminal:output' ||
+        (ev.action === 'output' && Boolean((ev as any).details?.stdout || (ev.target?.details as any)?.stdout));
+      if (!isTerminalEvent) continue;
+
+      const eventKey = ev.seq ? `seq_${ev.seq}` : `${ev.timestamp_ns}_${ev.action}`;
+      if (ingestedEventSeqsRef.current.has(eventKey)) continue;
+      ingestedEventSeqsRef.current.add(eventKey);
+
+      const details = ((ev.target?.details || (ev as any).details || {}) as Record<string, any>);
+      const stdout = String(details.stdout ?? '');
+      const stderr = String(details.stderr ?? '');
+      const exitCode = typeof details.exit_code === 'number' ? details.exit_code : null;
+      const command = String(details.command || ev.actor?.cmdline || ev.actor?.exe || sampleName);
+
+      if (!stdout && !stderr && exitCode === null) continue;
+
+      newEntries.push({
+        id: `term_ev_${eventKey}`,
+        command,
+        exitCode,
+        stdout,
+        stderr,
+        timestamp: ev.timestamp_iso
+          ? new Date(ev.timestamp_iso).toLocaleTimeString()
+          : new Date().toLocaleTimeString(),
+      });
+    }
+
+    if (newEntries.length > 0) {
+      setTerminalEntries((prev) => [...prev, ...newEntries]);
+    }
+  }, [events, sampleName]);
 
   const showToast = useCallback((msg: string, ms = 2800) => {
     setToastMessage(msg);
@@ -584,6 +734,42 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     }
   };
 
+  const handleQuickTriage = async (command: string) => {
+    if (!command || !isLiveMode || isExecRunning || !sessionId) return;
+    setIsExecRunning(true);
+    const id = `triage_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+    const timestamp = new Date().toLocaleTimeString();
+    try {
+      const data = await postSessionControl('exec', { command, timeout_sec: 15 });
+      setTerminalEntries((prev) => [
+        ...prev,
+        {
+          id,
+          command,
+          exitCode: typeof data?.exit_code === 'number' ? data.exit_code : 0,
+          stdout: data?.stdout || '',
+          stderr: data?.stderr || '',
+          timestamp,
+        },
+      ]);
+    } catch (err: any) {
+      setTerminalEntries((prev) => [
+        ...prev,
+        {
+          id,
+          command,
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          error: err?.message || 'Quick triage command failed',
+          timestamp,
+        },
+      ]);
+    } finally {
+      setIsExecRunning(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Deck Header */}
@@ -638,6 +824,21 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
         {/* Viewport Meta & Status */}
         <div className="flex items-center gap-2.5 text-xs font-mono shrink-0">
+          {viewMode === 'screen' && isLiveMode && (
+            <button
+              type="button"
+              onClick={() => setShowQuickCmdDrawer((prev) => !prev)}
+              className={`px-2 py-0.5 text-[10px] font-mono rounded flex items-center gap-1 transition-colors cursor-pointer ${
+                showQuickCmdDrawer
+                  ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400 font-bold shadow-sm shadow-cyan-500/20'
+                  : 'bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600'
+              }`}
+              title="Toggle in-screen interactive quick command drawer"
+            >
+              <Keyboard className="w-3 h-3 text-cyan-400" />
+              <span>Quick Command</span>
+            </button>
+          )}
           <div className="flex items-center gap-1.5 text-faint">
             <span
               className={`w-2 h-2 rounded-full ${
@@ -721,22 +922,41 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                     </span>
                   </div>
                   {entry.stdout && (
-                    <pre className="text-emerald-200 whitespace-pre-wrap break-all text-[11px]">
-                      {entry.stdout}
+                    <pre className="text-emerald-200 whitespace-pre-wrap break-all text-[11px] font-mono">
+                      {renderAnsiText(entry.stdout)}
                     </pre>
                   )}
                   {entry.stderr && (
-                    <pre className="text-rose-300 whitespace-pre-wrap break-all text-[11px]">
-                      {entry.stderr}
+                    <pre className="text-rose-300 whitespace-pre-wrap break-all text-[11px] font-mono">
+                      {renderAnsiText(entry.stderr)}
                     </pre>
                   )}
                   {entry.error && (
-                    <div className="text-rose-400 text-[11px]">{entry.error}</div>
+                    <div className="text-rose-400 text-[11px] font-mono">{entry.error}</div>
                   )}
                 </div>
               ))
             )}
             <div ref={terminalEndRef} />
+          </div>
+
+          {/* Quick Triage Actions Bar */}
+          <div className="px-2.5 py-1.5 bg-[#081523] border-t border-[#143554] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+            <span className="text-[10px] text-slate-400 uppercase font-semibold shrink-0 mr-1 flex items-center gap-1">
+              ⚡ Triage:
+            </span>
+            {triageActions.map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                disabled={!isLiveMode || isExecRunning}
+                onClick={() => handleQuickTriage(action.cmd)}
+                title={`Execute: ${action.cmd}`}
+                className="px-2 py-0.5 text-[10.5px] font-mono rounded bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-cyan-300 border border-slate-700 hover:border-cyan-500/50 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              >
+                {action.label}
+              </button>
+            ))}
           </div>
 
           <form
@@ -751,7 +971,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               disabled={!isLiveMode || isExecRunning}
               placeholder={
                 isLiveMode
-                  ? osProfile?.toLowerCase().includes('windows')
+                  ? isWindows
                     ? 'Enter PowerShell command (e.g. Get-Process)...'
                     : 'Enter guest shell command (e.g. ps aux, id, netstat -tunap)...'
                   : 'Read-only (unavailable without a live VM session)'
@@ -998,6 +1218,121 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               </button>
             </div>
           </>
+        )}
+
+        {/* In-Screen Quick Command Drawer (bottom 38% overlay in screen mode) */}
+        {showQuickCmdDrawer && (
+          <div className="absolute inset-x-0 bottom-0 h-[38%] min-h-[190px] max-h-[340px] z-30 bg-[#050d17]/95 backdrop-blur-md border-t-2 border-cyan-500/50 shadow-2xl flex flex-col font-mono text-slate-200 animate-in slide-in-from-bottom-5 duration-150">
+            {/* Drawer Header */}
+            <div className="px-3 py-1 bg-[#071524] border-b border-[#143554] flex items-center justify-between text-[10.5px] text-cyan-300 shrink-0">
+              <div className="flex items-center gap-2">
+                <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="font-semibold">Quick Forensic Terminal ({osProfile || 'guest'})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTerminalEntries([])}
+                  className="text-slate-400 hover:text-white cursor-pointer text-[10px]"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickCmdDrawer(false)}
+                  className="text-slate-400 hover:text-rose-400 cursor-pointer p-0.5 text-xs font-bold leading-none"
+                  title="Close quick command drawer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Drawer Output Scroll */}
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs leading-relaxed">
+              {terminalEntries.length === 0 ? (
+                <div className="text-slate-500 text-[11px] py-2 text-center">
+                  Execute quick triage commands or custom shell queries below.
+                </div>
+              ) : (
+                terminalEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="bg-[#081523] border border-[#143554]/80 rounded p-1.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <span className="text-cyan-300 font-bold">$ {entry.command}</span>
+                      <span className="text-[9.5px] text-slate-400">
+                        {entry.error
+                          ? 'ERROR'
+                          : `exit ${entry.exitCode ?? 0} · ${entry.timestamp}`}
+                      </span>
+                    </div>
+                    {entry.stdout && (
+                      <pre className="text-emerald-200 whitespace-pre-wrap break-all text-[10.5px] font-mono">
+                        {renderAnsiText(entry.stdout)}
+                      </pre>
+                    )}
+                    {entry.stderr && (
+                      <pre className="text-rose-300 whitespace-pre-wrap break-all text-[10.5px] font-mono">
+                        {renderAnsiText(entry.stderr)}
+                      </pre>
+                    )}
+                    {entry.error && (
+                      <div className="text-rose-400 text-[10.5px] font-mono">{entry.error}</div>
+                    )}
+                  </div>
+                ))
+              )}
+              <div ref={drawerTerminalEndRef} />
+            </div>
+
+            {/* Quick Triage Buttons */}
+            <div className="px-2 py-1 bg-[#081523] border-t border-[#143554] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              <span className="text-[9.5px] text-slate-400 uppercase font-semibold shrink-0 mr-0.5">
+                ⚡ Triage:
+              </span>
+              {triageActions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  disabled={!isLiveMode || isExecRunning}
+                  onClick={() => handleQuickTriage(action.cmd)}
+                  title={`Execute: ${action.cmd}`}
+                  className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-cyan-300 border border-slate-700 hover:border-cyan-500/50 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Drawer Input Form */}
+            <form
+              onSubmit={handleExecCommand}
+              className="p-1.5 bg-[#071524] border-t border-[#143554] flex items-center gap-2 shrink-0"
+            >
+              <span className="text-cyan-400 font-bold text-xs">$</span>
+              <input
+                type="text"
+                value={cmdInput}
+                onChange={(e) => setCmdInput(e.target.value)}
+                disabled={!isLiveMode || isExecRunning}
+                placeholder={
+                  isWindows
+                    ? 'PowerShell command...'
+                    : 'Guest shell command...'
+                }
+                className="flex-1 bg-[#040c14] border border-[#143554] focus:border-cyan-500 rounded px-2 py-0.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+              />
+              <button
+                type="submit"
+                disabled={!isLiveMode || isExecRunning || !cmdInput.trim()}
+                className="px-2.5 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-[10.5px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isExecRunning ? '...' : 'Run'}
+              </button>
+            </form>
+          </div>
         )}
       </div>
 

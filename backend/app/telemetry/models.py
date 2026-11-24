@@ -159,6 +159,14 @@ class GuestEvent:
         # Drop None target values for clean wire serialization
         if self.target is None:
             d["target"] = None
+        else:
+            target_details = (
+                self.target.get("details")
+                if isinstance(self.target, dict)
+                else getattr(self.target, "details", None)
+            )
+            if target_details:
+                d["details"] = target_details
         return d
 
     def to_json(self) -> str:
@@ -173,6 +181,12 @@ class GuestEvent:
 
         target_data = data.get("target")
         target = EventTarget.from_dict(target_data) if isinstance(target_data, dict) else None
+        if target is None and isinstance(data.get("details"), dict):
+            target = EventTarget(type="system", details=dict(data["details"]))
+        elif target is not None and isinstance(data.get("details"), dict):
+            for k, v in data["details"].items():
+                if k not in target.details:
+                    target.details[k] = v
 
         category = str(data.get("category", ""))
         action = str(data.get("action", ""))

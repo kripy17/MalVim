@@ -27,7 +27,8 @@ export type EventCategory =
   | 'syscall'
   | 'registry'
   | 'memory'
-  | 'system';
+  | 'system'
+  | 'terminal';
 
 export type EventSeverity = 'clean' | 'info' | 'suspicious' | 'malicious';
 
@@ -62,7 +63,7 @@ export interface ActorInfo {
 }
 
 export interface EventTarget {
-  type: 'file' | 'socket' | 'dns' | 'process' | 'signature' | 'registry' | 'memory' | 'system';
+  type: 'file' | 'socket' | 'dns' | 'process' | 'signature' | 'registry' | 'memory' | 'system' | 'stream' | string;
   path?: string;
   addr?: string;
   port?: number;

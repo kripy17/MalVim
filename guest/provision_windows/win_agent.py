@@ -924,6 +924,30 @@ class WindowsAgent:
 
             proc = dispatch_sample(target_file)
             self.active_processes.append(proc)
+
+            banner = (
+                "\033[1;36m===================================================================\033[0m\n"
+                f"\033[1;32m>>> [OPENWARE] DETONATING: {name} (PID: {proc.pid}) <<<\033[0m\n"
+                "\033[1;33m>>> Windows Sysmon & Telemetry Active. Interactive command ready. <<<\033[0m\n"
+                "\033[1;36m===================================================================\033[0m\n\n"
+            )
+            self.channel.emit({
+                "type": "terminal:output",
+                "category": "terminal",
+                "action": "output",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": proc.pid, "exe": str(target_file)},
+                "target": {"type": "stream", "path": str(target_file)},
+                "details": {
+                    "stdout": banner,
+                    "stderr": "",
+                    "exit_code": None,
+                    "command": name,
+                },
+                "severity": "info",
+                "source": "win_agent",
+            })
+
             self.channel.emit({
                 "type": "process:execve",
                 "category": "process",
@@ -1049,6 +1073,32 @@ class WindowsAgent:
                         },
                     },
                     "severity": "info",
+                })
+
+                self.channel.emit({
+                    "type": "terminal:output",
+                    "category": "terminal",
+                    "action": "output",
+                    "timestamp_ns": time.time_ns(),
+                    "actor": {
+                        "pid": os.getpid(),
+                        "comm": "agent",
+                        "exe": shell_argv[0],
+                        "cmdline": command_str,
+                    },
+                    "target": {
+                        "type": "stream",
+                        "path": command_str,
+                    },
+                    "details": {
+                        "cmd_id": cmd_id,
+                        "command": command_str,
+                        "exit_code": exit_code,
+                        "stdout": stdout,
+                        "stderr": stderr,
+                    },
+                    "severity": "info",
+                    "source": "win_agent",
                 })
 
         elif action == "terminate":
