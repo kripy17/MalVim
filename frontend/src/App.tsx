@@ -20,6 +20,7 @@ const RetroHuntView = React.lazy(() => import('./views/RetroHuntView').then((m) 
 const PurpleTeamView = React.lazy(() => import('./views/PurpleTeamView').then((m) => ({ default: m.PurpleTeamView })));
 const ClusterDashboardView = React.lazy(() => import('./views/ClusterDashboardView').then((m) => ({ default: m.ClusterDashboardView })));
 const SettingsView = React.lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ThreatIntelView = React.lazy(() => import('./views/ThreatIntelView').then((m) => ({ default: m.ThreatIntelView })));
 
 const ViewLoadingFallback: React.FC = () => (
   <div className="h-full w-full flex flex-col items-center justify-center bg-[#060b13] text-[#00b4d8] font-mono text-xs gap-3 select-none">
@@ -88,6 +89,11 @@ const AppLayout: React.FC = () => {
         case 'submissions':
         case 'vault':
           navigate('/vault');
+          break;
+        case 'intel':
+        case 'threat-intel':
+        case 'threat_intel':
+          navigate('/intel');
           break;
         case 'settings':
           navigate('/settings');
@@ -201,6 +207,7 @@ const AppLayout: React.FC = () => {
             <Route path="/purple-team" element={<Navigate to="/tools/purple-team" replace />} />
             <Route path="/tools/cluster" element={<ClusterDashboardView />} />
             <Route path="/cluster" element={<Navigate to="/tools/cluster" replace />} />
+            <Route path="/intel" element={<ThreatIntelView />} />
             <Route path="/settings" element={<SettingsView />} />
             <Route path="*" element={<Navigate to="/welcome" replace />} />
           </Routes>

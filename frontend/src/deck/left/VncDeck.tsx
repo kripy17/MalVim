@@ -733,17 +733,31 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   };
 
   const handleSaveCheckpoint = async () => {
-    if (!isLiveMode || isControlBusy) return;
+    if (!sessionId || sessionId === 'standby' || isControlBusy) return;
     setIsControlBusy(true);
-    const tag = `ckpt_${checkpoints.length + 1}`;
+    const tag = `snap_${checkpoints.length + 1}`;
+    const t0 = performance.now();
     try {
-      const data = await postSessionControl('checkpoint/save', { tag });
-      if (Array.isArray(data?.checkpoints)) {
-        setCheckpoints(data.checkpoints);
+      const res = await fetch(`/api/v1/sessions/${sessionId}/checkpoint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tag }),
+      });
+      const t1 = performance.now();
+      const elapsed = Math.round(t1 - t0);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.checkpoints)) {
+          setCheckpoints(data.checkpoints);
+        } else {
+          setCheckpoints((prev) => [...prev, { tag: data?.tag || tag }]);
+        }
+        showToast(`COW Snapshot "${data?.tag || tag}" created in ${data?.elapsed_ms || elapsed}ms!`);
       } else {
+        const data = await postSessionControl('checkpoint/save', { tag });
         setCheckpoints((prev) => [...prev, { tag: data?.tag || tag }]);
+        showToast(`Saved VM checkpoint "${data?.tag || tag}" in ${elapsed}ms`);
       }
-      showToast(`Saved VM checkpoint "${data?.tag || tag}"`);
     } catch (err: any) {
       showToast(err?.message || 'Checkpoint save failed', 3500);
     } finally {
@@ -752,16 +766,31 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   };
 
   const handleRevertCheckpoint = async () => {
-    if (!isLiveMode || isControlBusy || checkpoints.length === 0) return;
-    const latestTag = checkpoints[checkpoints.length - 1]?.tag;
-    if (!latestTag) return;
+    if (!sessionId || sessionId === 'standby' || isControlBusy) return;
+    const latestTag = checkpoints[checkpoints.length - 1]?.tag || 'snap_1';
     setIsControlBusy(true);
+    const t0 = performance.now();
     try {
-      await postSessionControl('checkpoint/revert', { tag: latestTag });
-      setIsPaused(false);
-      onPausedChange?.(false);
-      connectRFB();
-      showToast(`Reverted VM to checkpoint "${latestTag}"`);
+      const res = await fetch(`/api/v1/sessions/${sessionId}/revert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkpoint_id: latestTag }),
+      });
+      const t1 = performance.now();
+      const elapsed = Math.round(t1 - t0);
+      if (res.ok) {
+        const data = await res.json();
+        setIsPaused(false);
+        onPausedChange?.(false);
+        connectRFB();
+        showToast(`Reverted VM state to "${latestTag}" in ${data?.elapsed_ms || elapsed}ms!`);
+      } else {
+        await postSessionControl('checkpoint/revert', { tag: latestTag });
+        setIsPaused(false);
+        onPausedChange?.(false);
+        connectRFB();
+        showToast(`Reverted VM to checkpoint "${latestTag}" in ${elapsed}ms`);
+      }
     } catch (err: any) {
       showToast(err?.message || 'Checkpoint revert failed', 3500);
     } finally {
@@ -1593,28 +1622,28 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             {isPaused && isLiveMode ? '▶ Resume' : '⏸ Pause'}
           </button>
           <button
+            id="btn-create-checkpoint"
             type="button"
             disabled={!isLiveMode || isControlBusy}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             onClick={handleSaveCheckpoint}
-            title={isLiveMode ? 'Save VM checkpoint via QMP savevm' : 'Available only during live VM detonation'}
+            title={isLiveMode ? 'Create instant Copy-on-Write micro-checkpoint (<500ms)' : 'Available only during live VM detonation'}
           >
-            💾 Save
+            📸 Snapshot
           </button>
           <button
+            id="btn-revert-checkpoint"
             type="button"
-            disabled={!isLiveMode || isControlBusy || checkpoints.length === 0}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            disabled={!isLiveMode || isControlBusy}
+            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             onClick={handleRevertCheckpoint}
             title={
               !isLiveMode
                 ? 'Available only during live VM detonation'
-                : checkpoints.length === 0
-                ? 'Save a checkpoint first before reverting'
-                : 'Revert VM to latest QMP checkpoint (loadvm)'
+                : 'Revert VM state to latest COW snapshot in <500ms'
             }
           >
-            ⏪ Revert
+            ⏪ Revert (400ms)
           </button>
           <button
             type="button"

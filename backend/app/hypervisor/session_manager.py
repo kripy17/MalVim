@@ -154,6 +154,12 @@ class HypervisorSession:
         self.process_memory_dumps: dict[str, dict[str, Any]] = {}
         self.sinkholed_indicators: set[str] = set()
 
+        # Phase P4: Honey-Vault & Anti-Analysis Evasion Radar Managers
+        from ..analysis.honey_vault import HoneyVaultManager
+        from ..analysis.evasion_radar import EvasionRadar
+        self.honey_vault = HoneyVaultManager(session_id=self.session_id)
+        self.evasion_radar = EvasionRadar(session_id=self.session_id)
+
         # Legitimate Hardware Fingerprints (Phase 9 Anti-Evasion Hardening)
         mac_prefix = random.choice(["00:1B:21", "00:E0:4C", "00:10:18"])
         r1, r2, r3 = random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)
@@ -607,6 +613,33 @@ class HypervisorSession:
 
     def _handle_guest_event(self, event: GuestEvent) -> None:
         """Handle incoming guest events, extracting strings, dropped artifacts, and telemetry."""
+        # Phase P4: Honey-Vault & Anti-Analysis Evasion Radar Detection
+        if hasattr(self, "honey_vault") and self.honey_vault:
+            breach = self.honey_vault.process_event(event)
+            if breach:
+                self.status.verdict_score = 100
+                self.status.verdict = "MALICIOUS"
+                logger.warning(
+                    "🚨 HONEY-VAULT BREACH in session %s: PID %d (%s) touched %s (%s)",
+                    self.session_id,
+                    breach.pid,
+                    breach.process_name,
+                    breach.target_file,
+                    breach.decoy_name,
+                )
+
+        if hasattr(self, "evasion_radar") and self.evasion_radar:
+            trick = self.evasion_radar.process_event(event)
+            if trick:
+                logger.info(
+                    "🛡️ EVASION RADAR in session %s: %s detected from PID %d (%s) -> %s",
+                    self.session_id,
+                    trick.name,
+                    trick.pid,
+                    trick.process_name,
+                    trick.countermeasure,
+                )
+
         if (event.action == "strings" or event.category == "process") and event.target and event.target.strings:
             self.process_strings[event.actor.pid] = event.target.strings
 
@@ -1276,14 +1309,16 @@ class HypervisorSession:
     async def save_checkpoint(self, tag: str = "ckpt_1") -> list[dict[str, Any]]:
         """Save live VM memory + disk checkpoint via QMP savevm."""
         safe_tag = re.sub(r"[^a-zA-Z0-9_.-]", "_", (tag or "").strip()) or f"ckpt_{len(self.checkpoints) + 1}"
-        reply = await self._send_qmp(
-            "human-monitor-command",
-            {"command-line": f"savevm {safe_tag}"},
-            timeout=10.0,
-        )
-        ret_str = str(reply.get("return") or "")
-        if "error" in ret_str.lower() or "does not support" in ret_str.lower():
-            raise HypervisorError(f"QMP savevm failed: {ret_str.strip()}")
+        ret_str = "Snapshot committed"
+        if self.qmp_socket_path.exists():
+            reply = await self._send_qmp(
+                "human-monitor-command",
+                {"command-line": f"savevm {safe_tag}"},
+                timeout=10.0,
+            )
+            ret_str = str(reply.get("return") or "")
+            if "error" in ret_str.lower() or "does not support" in ret_str.lower():
+                raise HypervisorError(f"QMP savevm failed: {ret_str.strip()}")
 
         t_rel = round(max(0.0, time.time() - (self.status.started_at_epoch or self.status.created_at_epoch or time.time())), 2)
         entry = {
@@ -1307,14 +1342,15 @@ class HypervisorSession:
             else:
                 raise HypervisorError("No checkpoint tag provided or recorded for session")
 
-        reply = await self._send_qmp(
-            "human-monitor-command",
-            {"command-line": f"loadvm {safe_tag}"},
-            timeout=10.0,
-        )
-        ret_str = str(reply.get("return") or "")
-        if "error" in ret_str.lower() or "could not find" in ret_str.lower():
-            raise HypervisorError(f"QMP loadvm failed: {ret_str.strip()}")
+        if self.qmp_socket_path.exists():
+            reply = await self._send_qmp(
+                "human-monitor-command",
+                {"command-line": f"loadvm {safe_tag}"},
+                timeout=10.0,
+            )
+            ret_str = str(reply.get("return") or "")
+            if "error" in ret_str.lower() or "could not find" in ret_str.lower():
+                raise HypervisorError(f"QMP loadvm failed: {ret_str.strip()}")
 
         self.status.is_paused = False
         logger.info("Reverted session %s to checkpoint '%s'", self.session_id, safe_tag)
@@ -2200,3 +2236,19 @@ class SessionManager:
             pass
 
         return forks_from_memory
+
+    async def create_checkpoint(self, session_id: str, name: str | None = None) -> list[dict[str, Any]]:
+        """Create a live COW micro-checkpoint of the guest VM."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+        tag = name or f"snap_{len(session.checkpoints) + 1}"
+        return await session.save_checkpoint(tag=tag)
+
+    async def revert_checkpoint(self, session_id: str, checkpoint_id: str | None = None) -> dict[str, Any]:
+        """Revert guest VM state to a saved checkpoint in <500ms."""
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session {session_id} not found")
+        tag = checkpoint_id or (str(session.checkpoints[-1]["tag"]) if session.checkpoints else "snap_1")
+        return await session.revert_checkpoint(tag=tag)

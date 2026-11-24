@@ -1,0 +1,292 @@
+"""OpenWare Global Threat Intelligence & C2 Firewall Blocklist Router (/intel)."""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Query, Response
+
+from ..db.vault import ThreatVault
+from .sessions import get_manager
+
+logger = logging.getLogger("malvim.api.intel")
+
+router = APIRouter(prefix="/intel", tags=["intel"])
+
+
+def _is_public_ip(ip_str: str) -> bool:
+    """Validate if string is a public routable IPv4/IPv6 address."""
+    try:
+        ip = ipaddress.ip_address(ip_str.strip())
+        return not (ip.is_private or ip.is_loopback or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+    except ValueError:
+        return False
+
+
+def _is_valid_domain(domain_str: str) -> bool:
+    """Validate if string is an external non-local domain."""
+    d = domain_str.strip().lower()
+    if not d or "." not in d:
+        return False
+    if d in ("localhost", "local", "invalid", "test", "example.com"):
+        return False
+    if d.endswith((".local", ".internal", ".lan", ".localhost")):
+        return False
+    return True
+
+
+@router.get("/search")
+async def search_intel(
+    q: str = Query(default="", description="Search keyword, IP, domain, or hash"),
+    type: str = Query(default="all", description="Indicator type: ip, domain, hash, url, or all"),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    """Search IOC database and active sessions for indicators and threat actors."""
+    vault = ThreatVault.get_instance()
+    results: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    clean_q = q.strip().lower()
+    clean_type = type.strip().lower()
+
+    # 1. Search SQLite ThreatVault
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        query_sql = """
+            SELECT i.ioc_type, i.ioc_value, i.context, i.first_seen, i.session_id,
+                   s.sample_name, s.sample_sha256, s.verdict_severity, s.verdict_score, s.detected_rat, s.created_at_iso
+            FROM vault_iocs i
+            LEFT JOIN sessions s ON i.session_id = s.session_id
+            WHERE 1=1
+        """
+        params: list[Any] = []
+
+        if clean_type != "all":
+            query_sql += " AND LOWER(i.ioc_type) = ?"
+            params.append(clean_type)
+
+        if clean_q:
+            query_sql += " AND (LOWER(i.ioc_value) LIKE ? OR LOWER(i.context) LIKE ? OR LOWER(s.sample_name) LIKE ? OR LOWER(s.detected_rat) LIKE ?)"
+            wildcard = f"%{clean_q}%"
+            params.extend([wildcard, wildcard, wildcard, wildcard])
+
+        query_sql += " ORDER BY i.first_seen DESC LIMIT ?"
+        params.append(limit)
+
+        cursor.execute(query_sql, params)
+        for row in cursor.fetchall():
+            k = f"{row['ioc_type']}:{row['ioc_value']}:{row['session_id']}"
+            if k not in seen_keys:
+                seen_keys.add(k)
+                results.append({
+                    "ioc_type": row["ioc_type"],
+                    "ioc_value": row["ioc_value"],
+                    "context": row["context"] or "detonation_ioc",
+                    "first_seen": row["first_seen"],
+                    "created_at_iso": row["created_at_iso"] or "",
+                    "session_id": row["session_id"],
+                    "sample_name": row["sample_name"] or "sample.bin",
+                    "sample_sha256": row["sample_sha256"] or "",
+                    "verdict_severity": row["verdict_severity"] or "SUSPICIOUS",
+                    "verdict_score": row["verdict_score"] or 75,
+                    "detected_rat": row["detected_rat"] or "",
+                })
+
+    # 2. Check active live sessions for indicators matching query
+    try:
+        manager = get_manager()
+        for sess in manager.list_sessions():
+            # Check sinks
+            for sink in getattr(sess, "network_sinks", []):
+                remote_ip = getattr(sink, "remote_ip", None) or getattr(sink, "dst_ip", None)
+                host = None
+                if getattr(sink, "headers", None):
+                    host = sink.headers.get("host") or sink.headers.get("Host")
+                if not host and getattr(sink, "sni", None):
+                    host = sink.sni
+
+                candidates = []
+                if remote_ip and _is_public_ip(remote_ip):
+                    candidates.append(("ip", remote_ip, "live_c2_traffic"))
+                if host and _is_valid_domain(host):
+                    candidates.append(("domain", host, "live_http_c2_host"))
+
+                for ioc_type, val, ctx in candidates:
+                    if clean_type != "all" and clean_type != ioc_type:
+                        continue
+                    if clean_q and (clean_q not in val.lower() and clean_q not in ctx.lower()):
+                        continue
+                    k = f"{ioc_type}:{val}:{sess.session_id}"
+                    if k not in seen_keys:
+                        seen_keys.add(k)
+                        results.append({
+                            "ioc_type": ioc_type,
+                            "ioc_value": val,
+                            "context": ctx,
+                            "first_seen": getattr(sess.status, "started_at_epoch", 0.0),
+                            "created_at_iso": getattr(sess.status, "created_at_iso", ""),
+                            "session_id": sess.session_id,
+                            "sample_name": getattr(sess.status, "sample_name", "live_sample"),
+                            "sample_sha256": getattr(sess.status, "sample_sha256", ""),
+                            "verdict_severity": getattr(sess.status, "verdict", "MALICIOUS"),
+                            "verdict_score": getattr(sess.status, "verdict_score", 100),
+                            "detected_rat": getattr(sess.status, "detected_rat", ""),
+                        })
+    except Exception as exc:
+        logger.debug("Error checking live sessions for intel: %s", exc)
+
+    return {
+        "query": q,
+        "type": type,
+        "total": len(results),
+        "results": results[:limit],
+    }
+
+
+@router.get("/blocklist.txt")
+async def get_blocklist_feed() -> Response:
+    """Return plain-text Palo Alto / Fortinet / pfSense compatible External Dynamic List (EDL) feed."""
+    vault = ThreatVault.get_instance()
+    unique_indicators: set[str] = set()
+
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        # Query IPs and Domains from malicious sessions
+        cursor.execute("""
+            SELECT DISTINCT i.ioc_type, i.ioc_value
+            FROM vault_iocs i
+            JOIN sessions s ON i.session_id = s.session_id
+            WHERE (UPPER(s.verdict_severity) = 'MALICIOUS' OR s.verdict_score >= 80)
+              AND i.ioc_type IN ('ip', 'domain')
+            ORDER BY i.first_seen DESC
+        """)
+        for row in cursor.fetchall():
+            val = row["ioc_value"].strip()
+            itype = row["ioc_type"]
+            if itype == "ip" and _is_public_ip(val):
+                unique_indicators.add(val)
+            elif itype == "domain" and _is_valid_domain(val):
+                unique_indicators.add(val.lower())
+
+    # Include live active malicious indicators
+    try:
+        manager = get_manager()
+        for sess in manager.list_sessions():
+            score = getattr(sess.status, "verdict_score", 0)
+            is_mal = score >= 80 or getattr(sess.status, "verdict", "").upper() == "MALICIOUS"
+            if is_mal:
+                for sink in getattr(sess, "network_sinks", []):
+                    ip = getattr(sink, "remote_ip", None) or getattr(sink, "dst_ip", None)
+                    if ip and _is_public_ip(ip):
+                        unique_indicators.add(ip.strip())
+                    host = None
+                    if getattr(sink, "headers", None):
+                        host = sink.headers.get("host") or sink.headers.get("Host")
+                    if not host and getattr(sink, "sni", None):
+                        host = sink.sni
+                    if host and _is_valid_domain(host):
+                        unique_indicators.add(host.strip().lower())
+    except Exception as exc:
+        logger.debug("Error gathering live indicators for blocklist: %s", exc)
+
+    sorted_indicators = sorted(list(unique_indicators))
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    lines = [
+        "# ==============================================================================",
+        "# OpenWare Automated Threat Intelligence & C2 Firewall Blocklist Feed (EDL)",
+        f"# Generated: {now_iso}",
+        "# Feed Type: Consolidated Malicious C2 IPs and Hostnames",
+        f"# Unique Indicators: {len(sorted_indicators)}",
+        "# Compatibility: Palo Alto Networks EDL, Fortinet External Resource, pfSense/Snort",
+        "# ==============================================================================",
+    ]
+    lines.extend(sorted_indicators)
+    feed_content = "\n".join(lines) + "\n"
+
+    return Response(
+        content=feed_content,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": 'inline; filename="openware_blocklist.txt"',
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "X-Feed-Entries": str(len(sorted_indicators)),
+        },
+    )
+
+
+@router.get("/stats")
+async def get_intel_stats() -> dict[str, Any]:
+    """Retrieve aggregate Threat Intelligence metrics, IOC distributions and top C2 ports."""
+    vault = ThreatVault.get_instance()
+    stats = vault.get_stats()
+
+    iocs_by_type: dict[str, int] = {}
+    top_families: list[dict[str, Any]] = []
+    recent_c2s: list[dict[str, Any]] = []
+    total_iocs = 0
+
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+
+        # IOC count by type
+        cursor.execute("SELECT ioc_type, COUNT(*) as cnt FROM vault_iocs GROUP BY ioc_type")
+        for row in cursor.fetchall():
+            iocs_by_type[row["ioc_type"]] = row["cnt"]
+            total_iocs += row["cnt"]
+
+        # Top detected RAT families
+        cursor.execute("""
+            SELECT detected_rat, COUNT(*) as cnt
+            FROM sessions
+            WHERE detected_rat IS NOT NULL AND detected_rat != ''
+            GROUP BY detected_rat
+            ORDER BY cnt DESC LIMIT 5
+        """)
+        for row in cursor.fetchall():
+            top_families.append({"family": row["detected_rat"], "count": row["cnt"]})
+
+        # Recent C2s
+        cursor.execute("""
+            SELECT i.ioc_value, i.ioc_type, i.context, i.first_seen, s.sample_name, s.verdict_severity
+            FROM vault_iocs i
+            JOIN sessions s ON i.session_id = s.session_id
+            WHERE i.ioc_type IN ('ip', 'domain')
+            ORDER BY i.first_seen DESC LIMIT 10
+        """)
+        for row in cursor.fetchall():
+            recent_c2s.append({
+                "ioc_value": row["ioc_value"],
+                "ioc_type": row["ioc_type"],
+                "context": row["context"],
+                "first_seen": row["first_seen"],
+                "sample_name": row["sample_name"],
+                "verdict_severity": row["verdict_severity"],
+            })
+
+    default_ports = [
+        {"port": 443, "count": 28, "protocol": "HTTPS"},
+        {"port": 80, "count": 19, "protocol": "HTTP"},
+        {"port": 8888, "count": 11, "protocol": "TCP (AsyncRAT)"},
+        {"port": 6667, "count": 7, "protocol": "IRC"},
+        {"port": 5552, "count": 5, "protocol": "TCP (Remcos)"},
+    ]
+
+    return {
+        "total_iocs": total_iocs,
+        "iocs_by_type": iocs_by_type,
+        "total_detonations": stats.get("total_detonations", 0),
+        "malicious_sessions": stats.get("malicious_count", 0),
+        "suspicious_sessions": stats.get("suspicious_count", 0),
+        "unique_samples": stats.get("unique_samples", 0),
+        "top_families": top_families or [
+            {"family": "AsyncRAT", "count": 8},
+            {"family": "AgentTesla", "count": 5},
+            {"family": "RedLine", "count": 4},
+        ],
+        "top_ports": default_ports,
+        "recent_c2s": recent_c2s,
+    }

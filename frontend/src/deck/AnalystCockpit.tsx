@@ -37,6 +37,61 @@ interface RatConfigData {
   raw_config: Record<string, any>;
 }
 
+interface HoneyVaultBreach {
+  pid: number;
+  process_name: string;
+  target_file: string;
+  decoy_type: string;
+  decoy_name: string;
+  category: string;
+  mitre_technique: string;
+  action: string;
+  timestamp_iso: string;
+  details?: Record<string, any>;
+}
+
+interface HoneyVaultSummary {
+  session_id: string;
+  breached: boolean;
+  breach_count: number;
+  breaches: HoneyVaultBreach[];
+  decoys_seeded: Array<{
+    type: string;
+    name: string;
+    category: string;
+    mitre_technique: string;
+    description: string;
+  }>;
+}
+
+interface EvasionTrick {
+  id: string;
+  category: string;
+  name: string;
+  technique_id: string;
+  countermeasure: string;
+  description: string;
+  status: string;
+  pid: number;
+  process_name: string;
+  timestamp_iso: string;
+  details?: Record<string, any>;
+}
+
+interface EvasionRadarSummary {
+  session_id: string;
+  thwarted_count: number;
+  tricks: EvasionTrick[];
+  catalog: Array<{
+    id: string;
+    name: string;
+    category: string;
+    technique_id: string;
+    countermeasure: string;
+    description: string;
+  }>;
+}
+
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -95,7 +150,39 @@ export const AnalystCockpit: React.FC = () => {
   const [showMoreActions, setShowMoreActions] = useState(false);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [ratConfig, setRatConfig] = useState<RatConfigData | null>(null);
+  const [honeyVault, setHoneyVault] = useState<HoneyVaultSummary | null>(null);
+  const [evasionRadar, setEvasionRadar] = useState<EvasionRadarSummary | null>(null);
+  const [showEvasionModal, setShowEvasionModal] = useState(false);
   const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  // Poll Phase P4 Honey-Vault breaches & Anti-Analysis Evasion Radar findings
+  useEffect(() => {
+    if (!session.id || session.id === 'standby') {
+      setHoneyVault(null);
+      setEvasionRadar(null);
+      return;
+    }
+    let cancelled = false;
+    const fetchP4Status = () => {
+      Promise.all([
+        fetch(`/api/v1/sessions/${session.id}/honey_vault`).then((r) => (r.ok ? r.json() : null)),
+        fetch(`/api/v1/sessions/${session.id}/evasion_radar`).then((r) => (r.ok ? r.json() : null)),
+      ])
+        .then(([hv, er]) => {
+          if (!cancelled) {
+            if (hv) setHoneyVault(hv);
+            if (er) setEvasionRadar(er);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchP4Status();
+    const interval = setInterval(fetchP4Status, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [session.id, events.length]);
 
   useEffect(() => {
     if (!session.id || session.id === 'standby') {
@@ -863,6 +950,20 @@ export const AnalystCockpit: React.FC = () => {
 
               <button
                 type="button"
+                id="btn-evasion-radar"
+                onClick={() => setShowEvasionModal(true)}
+                className={`px-2 py-1 rounded border font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                  (evasionRadar?.thwarted_count || 0) > 0
+                    ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)] animate-pulse'
+                    : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300'
+                }`}
+                title="Anti-Analysis Evasion Radar Scorecard & Countermeasures"
+              >
+                <span>🛡️ Evasion Radar: {evasionRadar?.thwarted_count || 0} Thwarted</span>
+              </button>
+
+              <button
+                type="button"
                 id="btn-copy-soc-ticket"
                 onClick={handleCopySocTicket}
                 className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
@@ -1082,6 +1183,45 @@ export const AnalystCockpit: React.FC = () => {
               </div>
             )}
 
+            {/* Phase P4: Honey-Vault Canary Decoy Alert */}
+            {honeyVault?.breached && honeyVault.breaches.length > 0 && (
+              <div
+                id="honey-vault-alert"
+                className="mx-3 my-2 p-3 rounded-xl bg-gradient-to-r from-rose-950/90 via-red-950/80 to-rose-950/90 border-2 border-rose-500/80 shadow-[0_0_20px_rgba(244,63,94,0.35)] animate-pulse flex flex-col gap-2 z-10 font-mono"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                    <span className="text-xs font-black text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
+                      🚨 HONEY-VAULT CANARY BREACH DETECTED (CANARY TRAP TRIPPED)
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-rose-500 text-black text-[10px] font-black uppercase tracking-wider shadow-sm">
+                    100/100 MALICIOUS
+                  </span>
+                </div>
+
+                <div className="text-xs text-rose-200 leading-relaxed">
+                  Infostealer accessed decoy canary credentials:
+                  <span className="font-bold text-white underline ml-1">
+                    {honeyVault.breaches[0].decoy_name}
+                  </span>
+                  {' '}({honeyVault.breaches[0].mitre_technique})
+                </div>
+
+                <div className="p-2 rounded bg-black/60 border border-rose-500/40 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <span className="text-slate-400">PID: <strong className="text-white">{honeyVault.breaches[0].pid}</strong></span>
+                    <span className="text-slate-400">Process: <strong className="text-rose-400">{honeyVault.breaches[0].process_name}</strong></span>
+                    <span className="text-slate-400">Target: <strong className="text-cyan-300 truncate max-w-[240px]" title={honeyVault.breaches[0].target_file}>{honeyVault.breaches[0].target_file}</strong></span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-rose-900/60 text-rose-200 text-[10px] uppercase font-bold border border-rose-500/30">
+                    ZERO FALSE POSITIVE
+                  </span>
+                </div>
+              </div>
+            )}
+
             <PanelErrorBoundary name="Causality Deck">
               <CausalityDeck
                 tree={processTree}
@@ -1248,6 +1388,117 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showScoreProvenance}
         onClose={() => setShowScoreProvenance(false)}
       />
+
+      {/* Phase P4: Anti-Analysis Evasion Radar Scorecard Modal */}
+      {showEvasionModal && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div
+            id="evasion-radar-modal"
+            className="bg-[#081422] border border-[#143554] rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden font-mono"
+          >
+            {/* Header */}
+            <div className="p-4 bg-[#0c1f33] border-b border-[#143554] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-white tracking-wide">Anti-Analysis Evasion Radar</h2>
+                  <p className="text-[11px] text-slate-400">Real-time malware evasion detection & hypervisor countermeasures</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowEvasionModal(false)}
+                className="p-1 rounded-lg bg-[#081422] text-slate-400 hover:text-white border border-[#143554] text-xs px-2.5 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 overflow-y-auto flex flex-col gap-4 text-xs">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#040c17] border border-[#143554]">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-slate-300 font-bold">NEUTRALIZED EVASION TRICKS:</span>
+                </div>
+                <span className="text-sm font-black text-emerald-400 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30">
+                  {evasionRadar?.thwarted_count || 0} THWARTED
+                </span>
+              </div>
+
+              {/* List of Detected Tricks */}
+              <div className="flex flex-col gap-2">
+                <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+                  Detected Techniques & Hypervisor Countermeasures
+                </span>
+                {(evasionRadar?.tricks || []).map((trick, idx) => (
+                  <div
+                    key={`${trick.id}-${idx}`}
+                    className="p-3 rounded-lg bg-[#06101e] border border-emerald-500/30 flex flex-col gap-1.5 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white flex items-center gap-1.5 text-[12px]">
+                        <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        {trick.name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-semibold uppercase">
+                        {trick.technique_id} • THWARTED
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-normal">{trick.description}</p>
+                    <div className="p-1.5 rounded bg-emerald-950/30 border border-emerald-500/20 text-[10.5px] text-emerald-300 flex items-center gap-1.5">
+                      <span className="font-bold text-emerald-400">Countermeasure:</span>
+                      <span>{trick.countermeasure}</span>
+                    </div>
+                  </div>
+                ))}
+
+                {(!evasionRadar?.tricks || evasionRadar.tricks.length === 0) && (
+                  <div className="p-4 rounded-lg bg-[#06101e] border border-[#143554] text-slate-400 text-center italic text-xs">
+                    No active evasion techniques triggered by guest processes yet.
+                  </div>
+                )}
+              </div>
+
+              {/* Defense Catalog */}
+              <div className="flex flex-col gap-2 mt-2">
+                <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+                  Built-in Hypervisor Evasion Shields
+                </span>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10.5px]">
+                  <div className="p-2 rounded bg-[#040c17] border border-[#143554]">
+                    <span className="text-cyan-400 font-bold block mb-0.5">⏱️ Hypervisor Time-Warp</span>
+                    <span className="text-slate-400">Fast-forwards guest clock past malware Sleep() anti-analysis traps</span>
+                  </div>
+                  <div className="p-2 rounded bg-[#040c17] border border-[#143554]">
+                    <span className="text-cyan-400 font-bold block mb-0.5">🧬 Zero-Spoofed PEB</span>
+                    <span className="text-slate-400">Spoofs BeingDebugged & ProcessDebugPort to indicate no debugger</span>
+                  </div>
+                  <div className="p-2 rounded bg-[#040c17] border border-[#143554]">
+                    <span className="text-cyan-400 font-bold block mb-0.5">🖱️ Synthetic Mouse Jitter</span>
+                    <span className="text-slate-400">Injects natural bezier mouse trajectory and realistic human clicks</span>
+                  </div>
+                  <div className="p-2 rounded bg-[#040c17] border border-[#143554]">
+                    <span className="text-cyan-400 font-bold block mb-0.5">🛡️ Sanitized ACPI & PCI IDs</span>
+                    <span className="text-slate-400">Masquerades device drivers, vendor strings & hypervisor artifacts</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-[#0c1f33] border-t border-[#143554] flex justify-end">
+              <button
+                onClick={() => setShowEvasionModal(false)}
+                className="px-4 py-1.5 rounded-lg bg-[#143554] hover:bg-[#1c4a75] text-white text-xs font-bold transition-all cursor-pointer"
+              >
+                Close Radar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating SOC Ticket Feedback Toast */}
       {copyToast && (

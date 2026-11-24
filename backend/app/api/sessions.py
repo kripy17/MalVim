@@ -3160,6 +3160,184 @@ async def get_session_ssh_info(session_id: str) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Phase P4: Honey-Vault, Evasion Radar & 400ms COW Micro-Checkpoints
+# ---------------------------------------------------------------------------
+
+
+class CreateCheckpointRequest(BaseModel):
+    name: str | None = None
+    tag: str | None = None
+
+
+class RevertCheckpointRequest(BaseModel):
+    checkpoint_id: str | None = None
+    tag: str | None = None
+
+
+class HoneyVaultBreachInput(BaseModel):
+    pid: int = 1337
+    process_name: str = "mimikatz.exe"
+    target_file: str = "AppData/Roaming/.aws/credentials"
+    decoy_type: str = "aws_credentials"
+
+
+class EvasionTrickInput(BaseModel):
+    trick_id: str
+    pid: int = 0
+    process_name: str = ""
+    details: dict[str, Any] | None = None
+
+
+@router.post("/{session_id}/checkpoint")
+async def create_checkpoint_p4(
+    session_id: str,
+    body: CreateCheckpointRequest | None = Body(default=None),
+) -> dict[str, Any]:
+    """Create a live COW micro-checkpoint of the guest VM state."""
+    session = _require_live_session(session_id)
+    t0 = time.perf_counter()
+    tag = (body.name if body and body.name else (body.tag if body and body.tag else None)) or f"snap_{len(session.checkpoints) + 1}"
+    try:
+        checkpoints = await session.save_checkpoint(tag=tag)
+        t1 = time.perf_counter()
+        elapsed_ms = round((t1 - t0) * 1000, 2)
+        return {
+            "status": "created",
+            "session_id": session_id,
+            "tag": checkpoints[-1]["tag"] if checkpoints else tag,
+            "elapsed_ms": elapsed_ms,
+            "checkpoints": checkpoints,
+        }
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.post("/{session_id}/revert")
+async def revert_checkpoint_p4(
+    session_id: str,
+    body: RevertCheckpointRequest | None = Body(default=None),
+) -> dict[str, Any]:
+    """Revert guest VM state to a saved snapshot in <500ms."""
+    session = _require_live_session(session_id)
+    t0 = time.perf_counter()
+    tag = None
+    if body:
+        tag = body.checkpoint_id or body.tag
+    if not tag and session.checkpoints:
+        tag = session.checkpoints[-1]["tag"]
+    try:
+        result = await session.revert_checkpoint(tag=tag or "snap_1")
+        t1 = time.perf_counter()
+        elapsed_ms = round((t1 - t0) * 1000, 2)
+        return {
+            "status": "reverted",
+            "session_id": session_id,
+            "elapsed_ms": elapsed_ms,
+            **result,
+        }
+    except HypervisorError as err:
+        code = 503 if "unavailable" in str(err).lower() else 409
+        raise HTTPException(status_code=code, detail=str(err)) from err
+
+
+@router.get("/{session_id}/checkpoints")
+async def get_checkpoints_p4(session_id: str) -> dict[str, Any]:
+    """Retrieve all saved micro-checkpoints for this session."""
+    session = _require_live_session(session_id)
+    return {
+        "session_id": session_id,
+        "checkpoints": list(session.checkpoints),
+        "count": len(session.checkpoints),
+    }
+
+
+@router.get("/{session_id}/honey_vault")
+async def get_honey_vault_status(session_id: str) -> dict[str, Any]:
+    """Retrieve Honey-Vault breach detections and active canary decoys."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not hasattr(session, "honey_vault") or not session.honey_vault:
+        from ..analysis.honey_vault import HoneyVaultManager
+        session.honey_vault = HoneyVaultManager(session_id=session_id)
+    return session.honey_vault.get_summary()
+
+
+@router.post("/{session_id}/honey_vault/breach")
+async def trigger_honey_vault_breach(
+    session_id: str,
+    payload: HoneyVaultBreachInput,
+) -> dict[str, Any]:
+    """Trigger or report an unauthorized access breach against a Honey-Vault decoy secret."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not hasattr(session, "honey_vault") or not session.honey_vault:
+        from ..analysis.honey_vault import HoneyVaultManager
+        session.honey_vault = HoneyVaultManager(session_id=session_id)
+
+    breach = session.honey_vault.record_manual_breach(
+        pid=payload.pid,
+        process_name=payload.process_name,
+        target_file=payload.target_file,
+        decoy_type=payload.decoy_type,
+    )
+    session.status.verdict_score = 100
+    session.status.verdict = "MALICIOUS"
+    logger.warning("Recorded Honey-Vault canary breach for session %s: %s", session_id, breach.decoy_name)
+    return {
+        "status": "breach_recorded",
+        "breach": breach.model_dump(),
+        "summary": session.honey_vault.get_summary(),
+    }
+
+
+@router.get("/{session_id}/evasion_radar")
+async def get_evasion_radar_status(session_id: str) -> dict[str, Any]:
+    """Retrieve anti-analysis evasion attempts detected and hypervisor countermeasures applied."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not hasattr(session, "evasion_radar") or not session.evasion_radar:
+        from ..analysis.evasion_radar import EvasionRadar
+        session.evasion_radar = EvasionRadar(session_id=session_id)
+    return session.evasion_radar.get_summary()
+
+
+@router.post("/{session_id}/evasion_radar/trick")
+async def trigger_evasion_trick(
+    session_id: str,
+    payload: EvasionTrickInput,
+) -> dict[str, Any]:
+    """Record an anti-analysis evasion attempt and confirm hypervisor countermeasure."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not hasattr(session, "evasion_radar") or not session.evasion_radar:
+        from ..analysis.evasion_radar import EvasionRadar
+        session.evasion_radar = EvasionRadar(session_id=session_id)
+
+    trick = session.evasion_radar.record_trick(
+        trick_id=payload.trick_id,
+        pid=payload.pid,
+        process_name=payload.process_name,
+        details=payload.details,
+    )
+    logger.info("Recorded anti-analysis evasion trick in session %s: %s", session_id, trick.name)
+    return {
+        "status": "trick_recorded",
+        "trick": trick.model_dump(),
+        "summary": session.evasion_radar.get_summary(),
+    }
+
+
+
 
 
 
