@@ -106,13 +106,25 @@ interface SinksSummary {
 }
 
 export const C2SinksView: React.FC<C2SinksViewProps> = ({ sessionId, networkSinks, events }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'listeners' | 'rules' | 'activity' | 'fingerprints'>('listeners');
+  const [activeSubTab, setActiveSubTab] = useState<'listeners' | 'rules' | 'activity' | 'fingerprints' | 'ghost_c2'>('listeners');
   const [sinksSummary, setSinksSummary] = useState<SinksSummary | null>(null);
   const [rules, setRules] = useState<C2Rule[]>([]);
   const [activity, setActivity] = useState<C2Activity[]>([]);
   const [templates, setTemplates] = useState<Record<string, any>>({});
+  const [ghostC2, setGhostC2] = useState<{ active: boolean; sinkholed_count: number; sinkholed_indicators: string[]; rules_count: number } | null>(null);
+  const [sinkholeIndicator, setSinkholeIndicator] = useState('');
+  const [mockBody, setMockBody] = useState('{"status":"active","cmd":"sleep 60"}');
+  const [mockStatusCode, setMockStatusCode] = useState(200);
+  const [mockContentType, setMockContentType] = useState('application/json');
+  const [mockStreamId, setMockStreamId] = useState('');
   const [loading, setLoading] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [ghostToast, setGhostToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setGhostToast(msg);
+    setTimeout(() => setGhostToast(null), 3000);
+  };
 
   // New Rule Form State
   const [formName, setFormName] = useState('');
@@ -128,21 +140,69 @@ export const C2SinksView: React.FC<C2SinksViewProps> = ({ sessionId, networkSink
     if (!sessionId) return;
     setLoading(true);
     try {
-      const [sinksRes, rulesRes, actRes, tplRes] = await Promise.all([
+      const [sinksRes, rulesRes, actRes, tplRes, ghostRes] = await Promise.all([
         fetch(`/api/v1/sessions/${sessionId}/c2/sinks`).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/v1/sessions/${sessionId}/c2/rules`).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/v1/sessions/${sessionId}/c2/activity`).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/v1/sessions/${sessionId}/c2/templates`).then((r) => (r.ok ? r.json() : null)),
+        fetch(`/api/v1/sessions/${sessionId}/network/ghost_c2`).then((r) => (r.ok ? r.json() : null)),
       ]);
 
       if (sinksRes) setSinksSummary(sinksRes);
       if (rulesRes && rulesRes.rules) setRules(rulesRes.rules);
       if (actRes && actRes.activity) setActivity(actRes.activity);
       if (tplRes && tplRes.templates) setTemplates(tplRes.templates);
+      if (ghostRes) setGhostC2(ghostRes);
     } catch (err) {
       console.error('Failed fetching C2 sink data:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSinkholeAction = async (targetIndicator?: string, action: 'sinkhole' | 'release' = 'sinkhole') => {
+    const indicator = targetIndicator || sinkholeIndicator.trim();
+    if (!indicator || !sessionId) return;
+    try {
+      const res = await fetch(`/api/v1/sessions/${sessionId}/network/sinkhole`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indicator, action }),
+      });
+      if (res.ok) {
+        showToast(`🔀 ${action === 'sinkhole' ? 'Sinkholed' : 'Released'} ${indicator}`);
+        setSinkholeIndicator('');
+        fetchC2Data();
+      } else {
+        showToast(`Failed to ${action} indicator`);
+      }
+    } catch {
+      showToast('Error modifying sinkhole indicator');
+    }
+  };
+
+  const handleSendMockResponse = async () => {
+    if (!sessionId) return;
+    try {
+      const res = await fetch(`/api/v1/sessions/${sessionId}/network/mock_response`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stream_id: mockStreamId || 'stream_custom',
+          body_text: mockBody,
+          content_type: mockContentType,
+          status_code: mockStatusCode,
+          delay_ms: 0,
+        }),
+      });
+      if (res.ok) {
+        showToast('🚀 Mock C2 response dispatched to socket');
+        fetchC2Data();
+      } else {
+        showToast('Failed to queue mock response');
+      }
+    } catch {
+      showToast('Error sending mock response');
     }
   };
 
@@ -334,6 +394,24 @@ export const C2SinksView: React.FC<C2SinksViewProps> = ({ sessionId, networkSink
         >
           <Activity className="w-3.5 h-3.5" />
           <span>Intercepted C2 Log ({activity.length})</span>
+        </button>
+
+        <button
+          id="tab-sub-ghost-c2"
+          onClick={() => setActiveSubTab('ghost_c2')}
+          className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1.5 ${
+            activeSubTab === 'ghost_c2'
+              ? 'bg-amber-950 text-amber-300 font-medium border border-amber-700/50'
+              : 'text-amber-400/80 hover:text-amber-200 hover:bg-slate-800/50'
+          }`}
+        >
+          <span>👻</span>
+          <span>Ghost C2 Mirage Engine</span>
+          {ghostC2 && ghostC2.sinkholed_count > 0 && (
+            <span className="px-1 py-0.2 rounded text-[10px] bg-amber-900 text-amber-200 border border-amber-600">
+              {ghostC2.sinkholed_count}
+            </span>
+          )}
         </button>
       </div>
 
@@ -688,6 +766,170 @@ export const C2SinksView: React.FC<C2SinksViewProps> = ({ sessionId, networkSink
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* SUBTAB 5: GHOST C2 MIRAGE ENGINE */}
+        {activeSubTab === 'ghost_c2' && (
+          <div className="space-y-4 font-mono text-xs">
+            {ghostToast && (
+              <div className="p-2 rounded bg-cyan-950 border border-cyan-500/60 text-cyan-200 text-xs">
+                {ghostToast}
+              </div>
+            )}
+
+            {/* Mirage Engine Status Card */}
+            <div className="p-3.5 rounded-lg bg-[#071322] border border-amber-500/40 shadow-lg flex flex-col gap-2.5">
+              <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+                  <span className="text-amber-400 font-bold text-xs uppercase tracking-wider">
+                    Ghost C2 Mirage Engine (Autonomous C2 Responder)
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/50 text-[10px] font-bold">
+                  AUTONOMOUS DISPATCH ACTIVE
+                </span>
+              </div>
+              <p className="text-slate-400 text-[11px] leading-relaxed font-sans">
+                Resurrects dead malware whose external C2 infrastructure is offline or returning NXDOMAIN.
+                Dynamically overrides DNS resolution in QEMU guestfwd and synthetic MitM proxy to deliver HTTP 200/TLS responses and craft custom C2 taskings.
+              </p>
+              <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                <div className="bg-[#040c17] p-2 rounded border border-[#143554]">
+                  <span className="text-slate-400 text-[10px] block font-bold">SINKHOLED INDICATORS</span>
+                  <span className="text-cyan-300 font-bold text-sm">{ghostC2?.sinkholed_count || 0}</span>
+                </div>
+                <div className="bg-[#040c17] p-2 rounded border border-[#143554]">
+                  <span className="text-slate-400 text-[10px] block font-bold">ACTIVE C2 RULES</span>
+                  <span className="text-amber-300 font-bold text-sm">{ghostC2?.rules_count || rules.length}</span>
+                </div>
+                <div className="bg-[#040c17] p-2 rounded border border-[#143554]">
+                  <span className="text-slate-400 text-[10px] block font-bold">MIRAGE DAEMON</span>
+                  <span className="text-emerald-400 font-bold text-sm">127.0.0.1:8080</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Dynamic Sinkhole Management */}
+            <div className="p-3.5 rounded-lg bg-[#0c121e] border border-slate-800 space-y-3">
+              <div className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                <span>🔀 Active Sinkhole Overrides</span>
+                <span className="text-[10px] text-slate-500 font-normal">Redirects outbound guest packets to synthetic daemon</span>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={sinkholeIndicator}
+                  onChange={(e) => setSinkholeIndicator(e.target.value)}
+                  placeholder="Enter C2 domain or IP (e.g. evil-c2-dead.org or 198.51.100.23)..."
+                  className="flex-1 px-3 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-amber-500 font-mono"
+                />
+                <button
+                  type="button"
+                  id="btn-sinkhole-c2"
+                  onClick={() => handleSinkholeAction()}
+                  className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-xs cursor-pointer transition-colors flex items-center gap-1.5 shadow"
+                >
+                  <span>🔀</span>
+                  <span>Sinkhole to Ghost C2</span>
+                </button>
+              </div>
+
+              {ghostC2?.sinkholed_indicators && ghostC2.sinkholed_indicators.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {ghostC2.sinkholed_indicators.map((ind) => (
+                    <span
+                      key={ind}
+                      className="px-2 py-1 rounded bg-[#071728] border border-amber-500/40 text-amber-200 text-[11px] flex items-center gap-2"
+                    >
+                      <span className="font-bold">{ind}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleSinkholeAction(ind, 'release')}
+                        className="text-slate-400 hover:text-rose-400 text-[10px] cursor-pointer"
+                        title="Release sinkhole"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-slate-500 text-[11px] italic">
+                  No manual overrides configured. Traffic falling back to default air-gapped simulation sinks.
+                </div>
+              )}
+            </div>
+
+            {/* Interactive Mock C2 Responder Form */}
+            <div className="p-3.5 rounded-lg bg-[#0c121e] border border-slate-800 space-y-3">
+              <div className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                <span>🚀 Interactive Mock C2 Responder (Mirage Injector)</span>
+                <span className="text-[10px] text-slate-500 font-normal">Push custom server payload into active malware socket</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Target Stream / Host</label>
+                  <input
+                    type="text"
+                    value={mockStreamId}
+                    onChange={(e) => setMockStreamId(e.target.value)}
+                    placeholder="stream_id or default"
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Status Code</label>
+                  <select
+                    value={mockStatusCode}
+                    onChange={(e) => setMockStatusCode(Number(e.target.value))}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs font-mono"
+                  >
+                    <option value={200}>200 OK</option>
+                    <option value={201}>201 Created</option>
+                    <option value={404}>404 Not Found</option>
+                    <option value={500}>500 Internal Error</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Content-Type</label>
+                  <select
+                    value={mockContentType}
+                    onChange={(e) => setMockContentType(e.target.value)}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs font-mono"
+                  >
+                    <option value="application/json">application/json</option>
+                    <option value="text/plain">text/plain</option>
+                    <option value="application/octet-stream">application/octet-stream</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-1">Payload Body (Echoed to Malware)</label>
+                <textarea
+                  value={mockBody}
+                  onChange={(e) => setMockBody(e.target.value)}
+                  rows={4}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-emerald-400 text-xs font-mono focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  id="btn-send-mock-c2"
+                  onClick={handleSendMockResponse}
+                  className="px-3 py-1.5 rounded bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black font-bold text-xs cursor-pointer transition-all shadow-[0_0_12px_rgba(245,158,11,0.4)] flex items-center gap-1.5"
+                >
+                  <span>🚀</span>
+                  <span>Send to Guest Socket</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

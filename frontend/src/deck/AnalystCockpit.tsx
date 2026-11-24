@@ -20,8 +20,22 @@ import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { AlertCircle, CheckCircle, ChevronDown } from 'lucide-react';
-import { generateSocTicketMarkdown } from '../utils/defang';
+import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, ShieldAlert } from 'lucide-react';
+import { generateSocTicketMarkdown, defangIndicator } from '../utils/defang';
+
+interface RatConfigData {
+  detected: boolean;
+  family?: string;
+  c2_servers: string[];
+  ports: number[];
+  campaign_id?: string;
+  version?: string;
+  mutex?: string;
+  encryption_key?: string;
+  salt?: string;
+  install_name?: string;
+  raw_config: Record<string, any>;
+}
 
 export const AnalystCockpit: React.FC = () => {
   const navigate = useNavigate();
@@ -80,7 +94,46 @@ export const AnalystCockpit: React.FC = () => {
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
   const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [ratConfig, setRatConfig] = useState<RatConfigData | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!session.id || session.id === 'standby') {
+      setRatConfig(null);
+      return;
+    }
+    let cancelled = false;
+    const fetchRatConfig = () => {
+      fetch(`/api/v1/sessions/${session.id}/rat_config`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!cancelled && data && data.detected) {
+            setRatConfig(data);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchRatConfig();
+    const interval = setInterval(fetchRatConfig, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [session.id]);
+
+  const handleCopyRatConfigJson = () => {
+    if (!ratConfig) return;
+    navigator.clipboard.writeText(JSON.stringify(ratConfig, null, 2));
+    setCopyToast('📋 Copied Complete RAT Config JSON');
+    setTimeout(() => setCopyToast(null), 2500);
+  };
+
+  const handleCopyDefanged = (c2: string) => {
+    const defanged = defangIndicator(c2);
+    navigator.clipboard.writeText(defanged);
+    setCopyToast(`📋 Copied defanged C2: ${defanged}`);
+    setTimeout(() => setCopyToast(null), 2500);
+  };
 
   useEffect(() => {
     if (!showMoreActions) return;
@@ -940,6 +993,95 @@ export const AnalystCockpit: React.FC = () => {
 
           {/* Live Causality Deck Body */}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col relative">
+            {/* Pinned Glowing RAT Config Card if extracted */}
+            {ratConfig && ratConfig.detected && (
+              <div
+                id="rat-config-card"
+                className="mx-3 mt-2 mb-1 p-2.5 rounded-lg bg-[#071322] border border-amber-500/60 shadow-[0_0_15px_rgba(245,158,11,0.25)] flex flex-col gap-2 shrink-0 z-10"
+              >
+                <div className="flex items-center justify-between border-b border-amber-500/30 pb-1.5 flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                    <span className="text-amber-400 font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 font-mono">
+                      <span>🎯</span>
+                      <span>Automated RAT Config Extracted: {ratConfig.family}</span>
+                    </span>
+                    {ratConfig.version && (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono border border-amber-500/40">
+                        v{ratConfig.version}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      id="btn-copy-rat-config"
+                      onClick={handleCopyRatConfigJson}
+                      className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 hover:text-white font-mono text-[10px] cursor-pointer transition-colors flex items-center gap-1"
+                      title="Copy Complete RAT Config JSON"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy Config JSON</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px] font-mono">
+                  {/* C2 Servers */}
+                  <div className="col-span-2 bg-[#040c17] p-1.5 rounded border border-[#143554]">
+                    <span className="text-slate-400 text-[10px] block font-bold mb-0.5">C2 SERVERS (DEFANGED)</span>
+                    <div className="flex flex-wrap gap-1">
+                      {ratConfig.c2_servers && ratConfig.c2_servers.length > 0 ? (
+                        ratConfig.c2_servers.map((c2, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => handleCopyDefanged(c2)}
+                            className="px-1.5 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900 border border-rose-700/50 text-rose-300 hover:text-white text-[10px] cursor-pointer transition-colors flex items-center gap-1"
+                            title="Click to copy defanged C2 server"
+                          >
+                            <span>{defangIndicator(c2)}</span>
+                            <Copy className="w-2.5 h-2.5 opacity-60" />
+                          </button>
+                        ))
+                      ) : (
+                        <span className="text-slate-500 text-[10px] italic">None detected</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Ports */}
+                  <div className="bg-[#040c17] p-1.5 rounded border border-[#143554]">
+                    <span className="text-slate-400 text-[10px] block font-bold mb-0.5">PORTS</span>
+                    <span className="text-cyan-300 font-bold">{ratConfig.ports?.join(', ') || 'N/A'}</span>
+                  </div>
+
+                  {/* Campaign ID */}
+                  <div className="bg-[#040c17] p-1.5 rounded border border-[#143554]">
+                    <span className="text-slate-400 text-[10px] block font-bold mb-0.5">CAMPAIGN ID</span>
+                    <span className="text-slate-200 truncate block" title={ratConfig.campaign_id || 'Default'}>
+                      {ratConfig.campaign_id || 'Default'}
+                    </span>
+                  </div>
+
+                  {/* Mutex */}
+                  <div className="col-span-2 bg-[#040c17] p-1.5 rounded border border-[#143554]">
+                    <span className="text-slate-400 text-[10px] block font-bold mb-0.5">MUTEX</span>
+                    <span className="text-amber-300 truncate block select-all">{ratConfig.mutex || 'None'}</span>
+                  </div>
+
+                  {/* Encryption Key / Salt */}
+                  <div className="col-span-2 bg-[#040c17] p-1.5 rounded border border-[#143554]">
+                    <span className="text-slate-400 text-[10px] block font-bold mb-0.5">ENCRYPTION KEY / SALT</span>
+                    <span className="text-emerald-300 truncate block select-all" title={ratConfig.encryption_key || ''}>
+                      {ratConfig.encryption_key ? `${ratConfig.encryption_key}${ratConfig.salt ? ` (Salt: ${ratConfig.salt})` : ''}` : 'N/A'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <PanelErrorBoundary name="Causality Deck">
               <CausalityDeck
                 tree={processTree}

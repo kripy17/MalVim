@@ -20,6 +20,14 @@ export function defangIp(ip: string): string {
   return ip.replace(/\./g, '[.]');
 }
 
+export function defangIndicator(indicator: string): string {
+  if (!indicator) return '';
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(indicator)) {
+    return defangIp(indicator);
+  }
+  return defangUrl(indicator);
+}
+
 export function refangUrl(url: string): string {
   if (!url) return '';
   return url

@@ -991,6 +991,67 @@ async def dump_session_process_memory(
     )
 
 
+@router.get("/{session_id}/processes/{pid}/carve_pe")
+async def carve_session_process_pe(
+    session_id: str,
+    pid: int,
+    address: str = Query(default="0x00400000", description="Memory start address containing PE (e.g. 0x00400000)"),
+) -> Response:
+    """Un-map and carve in-memory PE into a valid, disk-aligned runnable .exe for Ghidra/IDA."""
+    import base64
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..forensics.pe_unhollower import PEUnhollower, is_pe_buffer
+
+    # Dump memory region up to 64KB (or available segment size)
+    dump_res = await session.dump_process_memory(
+        pid=pid,
+        start_addr=address,
+        size_bytes=65536,
+    )
+    raw_b64 = dump_res.get("raw_b64") or ""
+    raw_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+
+    # If the requested address doesn't start with MZ/PE, search cached memory dumps or sample
+    if not is_pe_buffer(raw_bytes):
+        found_pe = False
+        for dump_key, dump_val in getattr(session, "process_memory_dumps", {}).items():
+            if dump_key.startswith(f"{pid}:"):
+                cand = base64.b64decode(dump_val.get("content_b64", ""))
+                if is_pe_buffer(cand):
+                    raw_bytes = cand
+                    found_pe = True
+                    break
+        if not found_pe and session.sample_bytes and is_pe_buffer(session.sample_bytes):
+            raw_bytes = session.sample_bytes
+
+    try:
+        reconstructed_pe, metadata = PEUnhollower.reconstruct_pe(raw_bytes)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to un-hollow PE at address {address}: {e}",
+        )
+
+    clean_addr = address.replace("0x", "").replace(":", "_")
+    filename = f"unpacked_hollowed_{pid}_{clean_addr}.exe"
+
+    return Response(
+        content=reconstructed_pe,
+        media_type="application/vnd.microsoft.portable-executable",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-PE-Architecture": metadata["architecture"],
+            "X-PE-Sections": str(metadata["num_sections"]),
+            "X-PE-Original-Size": str(metadata["original_dump_size"]),
+            "X-PE-Reconstructed-Size": str(metadata["reconstructed_size"]),
+        },
+    )
+
+
 @router.get("/{session_id}/secondary_payloads")
 async def get_secondary_payloads_endpoint(session_id: str) -> list[dict[str, Any]]:
     """Retrieve list of captured executable / script secondary dropped payloads."""
@@ -1873,6 +1934,249 @@ async def get_session_c2_sinks(session_id: str) -> dict[str, Any]:
         "dns_tunneling_count": len(dns_engine.interaction_history),
         "dns_tunneling_history": [m.to_dict() for m in dns_engine.interaction_history[-10:]],
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase P3: Ghost C2 Autonomous Responder, Sinkhole Router & RAT Config Extractor
+# ---------------------------------------------------------------------------
+
+
+class SinkholeRequest(BaseModel):
+    indicator: str = Field(..., description="Target domain or IP address to sinkhole or release")
+    action: str = Field(default="sinkhole", description="'sinkhole' to redirect to Ghost C2, 'release' to restore")
+
+
+class MockResponseRequest(BaseModel):
+    stream_id: str | None = Field(default=None, description="Stream ID or destination domain")
+    body_b64: str | None = Field(default=None, description="Base64 encoded response body")
+    body_text: str | None = Field(default=None, description="Raw text response body")
+    content_type: str = Field(default="text/plain", description="MIME content type")
+    status_code: int = Field(default=200, ge=100, le=599)
+    delay_ms: int = Field(default=0, ge=0, le=30000)
+
+
+@router.post("/{session_id}/network/sinkhole")
+async def toggle_session_sinkhole(session_id: str, payload: SinkholeRequest) -> dict[str, Any]:
+    """Redirect an outbound C2 domain or IP to the Ghost C2 autonomous synthetic responder."""
+    import base64
+    from datetime import datetime
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..network.c2_responder import C2Rule, get_c2_responder
+    responder = get_c2_responder(session_id)
+
+    indicator_clean = payload.indicator.strip().lower()
+    action = payload.action.strip().lower()
+    rule_id = f"ghost_sinkhole_{indicator_clean.replace('.', '_')}"
+
+    if not hasattr(session, "sinkholed_indicators"):
+        session.sinkholed_indicators = set()
+
+    if action == "sinkhole":
+        session.sinkholed_indicators.add(indicator_clean)
+        rule = C2Rule(
+            id=rule_id,
+            name=f"Ghost C2 Synthetic ({indicator_clean})",
+            protocol="all",
+            method="*",
+            path_pattern=r"^/.*$",
+            status_code=200,
+            response_headers={
+                "Server": "nginx/1.24.0 (Ghost C2)",
+                "Content-Type": "application/octet-stream",
+                "X-Ghost-C2-Sinkhole": "Active",
+            },
+            response_body=base64.b64encode(b"OK\r\n").decode("ascii"),
+            is_base64=True,
+            delay_ms=20,
+            enabled=True,
+        )
+        responder.add_rule(rule)
+
+        from ..telemetry.models import GuestEvent, EventTarget
+        session.events_history.append(
+            GuestEvent(
+                session_id=session_id,
+                seq=len(session.events_history) + 1,
+                relative_sec=getattr(session, "duration_sec", 0.0),
+                category="network",
+                action="sinkhole",
+                severity="suspicious",
+                source="ghost_c2",
+                target=EventTarget(
+                    domain=indicator_clean,
+                    description=f"Ghost C2: Redirected {indicator_clean} to synthetic 200 OK responder",
+                    details={"indicator": indicator_clean, "action": "sinkhole", "status": "active"},
+                ),
+            )
+        )
+
+        return {
+            "success": True,
+            "indicator": indicator_clean,
+            "status": "sinkholed",
+            "active_sinkholes": sorted(list(session.sinkholed_indicators)),
+        }
+    else:
+        session.sinkholed_indicators.discard(indicator_clean)
+        responder.delete_rule(rule_id)
+        return {
+            "success": True,
+            "indicator": indicator_clean,
+            "status": "released",
+            "active_sinkholes": sorted(list(session.sinkholed_indicators)),
+        }
+
+
+@router.post("/{session_id}/network/mock_response")
+async def inject_mock_c2_response(session_id: str, payload: MockResponseRequest) -> dict[str, Any]:
+    """Inject a simulated adversary response to test malware behavior under specific command inputs."""
+    import base64
+    import uuid
+    from datetime import datetime
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..network.c2_responder import C2Rule, get_c2_responder
+    responder = get_c2_responder(session_id)
+
+    raw_body_bytes = b""
+    if payload.body_b64:
+        try:
+            raw_body_bytes = base64.b64decode(payload.body_b64)
+        except Exception:
+            raw_body_bytes = payload.body_b64.encode()
+    elif payload.body_text is not None:
+        raw_body_bytes = payload.body_text.encode()
+
+    rule_id = f"mock_{payload.stream_id or str(uuid.uuid4())[:8]}"
+    rule = C2Rule(
+        id=rule_id,
+        name=f"Mock Response ({payload.stream_id or 'Ad-hoc'})",
+        protocol="all",
+        method="*",
+        path_pattern=r"^/.*$",
+        status_code=payload.status_code,
+        response_headers={
+            "Content-Type": payload.content_type,
+            "Server": "nginx/1.24.0 (Ghost C2)",
+            "X-Ghost-Mock": "True",
+        },
+        response_body=base64.b64encode(raw_body_bytes).decode("ascii"),
+        is_base64=True,
+        delay_ms=payload.delay_ms,
+        enabled=True,
+    )
+    responder.add_rule(rule)
+
+    from datetime import datetime, timezone
+    sink_entry = NetworkSinkEntry(
+        id=f"ghost_resp_{int(time.time()*1000)}",
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        relative_sec=getattr(session, "duration_sec", 0.0),
+        type="http",
+        request=f"GHOST_C2_DISPATCH -> {payload.stream_id or 'all'}",
+        response=f"HTTP/1.1 {payload.status_code} OK (Ghost C2 Mock)",
+        pid=0,
+        bytes=len(raw_body_bytes),
+        status="synthetic_mock",
+        response_body=raw_body_bytes.decode("latin-1", errors="replace"),
+        headers={"Content-Type": payload.content_type, "X-Ghost-C2": "Synthetic"},
+    )
+    session.network_sinks.append(sink_entry)
+
+    return {
+        "success": True,
+        "rule_id": rule_id,
+        "stream_id": payload.stream_id,
+        "status_code": payload.status_code,
+        "bytes_sent": len(raw_body_bytes),
+    }
+
+
+@router.get("/{session_id}/network/ghost_c2")
+async def get_session_ghost_c2_status(session_id: str) -> dict[str, Any]:
+    """Retrieve Ghost C2 sinkhole status and active synthetic rules."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..network.c2_responder import get_c2_responder
+    responder = get_c2_responder(session_id)
+
+    return {
+        "session_id": session_id,
+        "enabled": True,
+        "active_sinkholes": sorted(list(getattr(session, "sinkholed_indicators", set()))),
+        "rules_count": len(responder.rules),
+        "interactions_count": len(responder.activity_log),
+    }
+
+
+@router.get("/{session_id}/rat_config")
+async def get_session_rat_config(session_id: str) -> dict[str, Any]:
+    """Automatically extract C2 servers, ports, encryption keys, and campaign IDs for top RAT/stealer families."""
+    import base64
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    from ..analysis.rat_config import RatConfigExtractor
+
+    # 1. Check sample bytes
+    if session.sample_bytes:
+        cfg = RatConfigExtractor.scan_data(session.sample_bytes)
+        if cfg:
+            return cfg.model_dump()
+
+    # 2. Check process memory dumps
+    for dump_key, dump_val in getattr(session, "process_memory_dumps", {}).items():
+        if isinstance(dump_val, dict) and "content_b64" in dump_val:
+            data = base64.b64decode(dump_val["content_b64"])
+            cfg = RatConfigExtractor.scan_data(data)
+            if cfg:
+                return cfg.model_dump()
+
+    # 3. Check process strings
+    for pid, strings_list in getattr(session, "process_strings", {}).items():
+        blob = "\n".join(strings_list)
+        cfg = RatConfigExtractor.scan_data(blob)
+        if cfg:
+            return cfg.model_dump()
+
+    # 4. Check dropped artifacts
+    for art_path, art in getattr(session, "dropped_artifacts", {}).items():
+        if hasattr(art, "sample_bytes") and art.sample_bytes:
+            cfg = RatConfigExtractor.scan_data(art.sample_bytes)
+            if cfg:
+                return cfg.model_dump()
+
+    # 5. Check network sinks
+    net_text = "\n".join(
+        f"{s.request} {s.response} {s.response_body or ''}" for s in getattr(session, "network_sinks", [])
+    )
+    if net_text:
+        cfg = RatConfigExtractor.scan_data(net_text)
+        if cfg:
+            return cfg.model_dump()
+
+    # 6. Check events history descriptions/details
+    events_text = "\n".join(
+        f"{e.description} {e.details or ''}" for e in getattr(session, "events_history", [])
+    )
+    if events_text:
+        cfg = RatConfigExtractor.scan_data(events_text)
+        if cfg:
+            return cfg.model_dump()
+
+    return {"detected": False}
 
 
 # ---------------------------------------------------------------------------

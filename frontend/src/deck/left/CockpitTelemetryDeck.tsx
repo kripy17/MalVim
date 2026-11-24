@@ -66,11 +66,77 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   const [activeNetTab, setActiveNetTab] = useState<NetSubTab>('http');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedSink, setSelectedSink] = useState<NetworkSinkEntry | null>(null);
-  const [sinkDrawerTab, setSinkDrawerTab] = useState<'request' | 'response' | 'ids'>('request');
+  const [sinkDrawerTab, setSinkDrawerTab] = useState<'request' | 'response' | 'ids' | 'mock_c2'>('request');
   const [sinkSubTab, setSinkSubTab] = useState<'headers' | 'body' | 'raw'>('headers');
   const [sinkRespSubTab, setSinkRespSubTab] = useState<'headers' | 'body'>('headers');
   const [bodyFormat, setBodyFormat] = useState<'pretty' | 'raw' | 'hex'>('pretty');
+  const [mockStatusCode, setMockStatusCode] = useState<number>(200);
+  const [mockContentType, setMockContentType] = useState<string>('application/octet-stream');
+  const [mockBody, setMockBody] = useState<string>('OK\n');
+  const [isSendingMock, setIsSendingMock] = useState<boolean>(false);
   const debugScrollRef = useRef<HTMLDivElement>(null);
+
+  const handleSinkholeIndicator = async (indicator?: string) => {
+    const target =
+      indicator ||
+      (selectedSink
+        ? selectedSink.headers?.['host'] ||
+          selectedSink.headers?.['Host'] ||
+          selectedSink.sni ||
+          selectedSink.request.split(' ')[1] ||
+          selectedSink.request
+        : '');
+    if (!target) {
+      showToast('No target indicator found to sinkhole');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/v1/sessions/${session.id}/network/sinkhole`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indicator: target, action: 'sinkhole' }),
+      });
+      if (res.ok) {
+        showToast(`🔀 Sinkholed ${target} into Ghost C2`);
+      } else {
+        showToast(`Failed to sinkhole ${target}`);
+      }
+    } catch {
+      showToast(`Error sinkholing ${target}`);
+    }
+  };
+
+  const handleSendMockC2 = async () => {
+    if (!selectedSink) return;
+    setIsSendingMock(true);
+    const hostTarget =
+      selectedSink.headers?.['host'] ||
+      selectedSink.headers?.['Host'] ||
+      selectedSink.sni ||
+      selectedSink.request;
+    try {
+      const res = await fetch(`/api/v1/sessions/${session.id}/network/mock_response`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stream_id: selectedSink.id,
+          body_text: mockBody,
+          content_type: mockContentType,
+          status_code: mockStatusCode,
+          delay_ms: 0,
+        }),
+      });
+      if (res.ok) {
+        showToast(`🚀 Sent synthetic mock response to ${hostTarget}`);
+      } else {
+        showToast('Failed to queue mock response');
+      }
+    } catch {
+      showToast('Error sending mock response');
+    } finally {
+      setIsSendingMock(false);
+    }
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1183,6 +1249,21 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       </span>
                     </button>
 
+                    <button
+                      id="tab-drawer-mock-c2"
+                      onClick={() => setSinkDrawerTab('mock_c2')}
+                      className={`flex items-center gap-1.5 px-3 py-1 font-semibold rounded text-xs transition cursor-pointer ${
+                        sinkDrawerTab === 'mock_c2'
+                          ? 'bg-amber-950/60 text-amber-300 border border-amber-500/50'
+                          : 'text-amber-400/80 hover:text-amber-200'
+                      }`}
+                    >
+                      <span>👻 Mock C2</span>
+                      <span className="text-[10px] font-mono bg-amber-500/20 px-1 rounded">
+                        Active
+                      </span>
+                    </button>
+
                     {selectedSink.ids_alerts && selectedSink.ids_alerts.length > 0 && (
                       <button
                         id="tab-drawer-ids"
@@ -1203,6 +1284,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
 
                   {/* Actions Toolbar */}
                   <div className="flex items-center gap-2">
+                    <button
+                      id="btn-sinkhole-c2"
+                      onClick={() => handleSinkholeIndicator()}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-900/60 hover:bg-amber-800/80 text-amber-300 border border-amber-600/50 text-xs font-mono font-medium transition cursor-pointer"
+                      title="Sinkhole this C2 domain/IP into Ghost C2 synthetic responder"
+                    >
+                      <span>🔀</span>
+                      <span>Sinkhole to Ghost C2</span>
+                    </button>
                     {sinkDrawerTab === 'request' && (
                       <>
                         <button
@@ -1586,6 +1676,89 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       ) : (
                         <div className="text-center p-8 text-slate-400">No IDS alerts triggered for this transaction.</div>
                       )}
+                    </div>
+                  )}
+
+                  {/* MOCK C2 RESPONDER TAB */}
+                  {sinkDrawerTab === 'mock_c2' && (
+                    <div className="flex flex-col gap-3 p-1">
+                      <div className="bg-[#050e18] border border-amber-500/30 rounded p-3 flex flex-col gap-3">
+                        <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-amber-400 font-bold text-xs flex items-center gap-1 font-mono">
+                              <span>👻</span>
+                              <span>Ghost C2 Autonomous Mirage Engine</span>
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono">
+                              Stream: {selectedSink.id}
+                            </span>
+                          </div>
+                          <span className="text-slate-400 text-[11px] font-mono">
+                            Target: <span className="text-white font-bold">{selectedSink.headers?.['host'] || selectedSink.headers?.['Host'] || selectedSink.sni || selectedSink.request}</span>
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 text-xs">
+                          <div>
+                            <label className="text-slate-400 text-[11px] block mb-1 font-mono">HTTP Status Code</label>
+                            <select
+                              value={mockStatusCode}
+                              onChange={(e) => setMockStatusCode(Number(e.target.value))}
+                              className="w-full bg-[#0a1827] border border-[#1b3d62] text-slate-200 rounded px-2.5 py-1 text-xs font-mono"
+                            >
+                              <option value={200}>200 OK</option>
+                              <option value={201}>201 Created</option>
+                              <option value={204}>204 No Content</option>
+                              <option value={400}>400 Bad Request</option>
+                              <option value={403}>403 Forbidden</option>
+                              <option value={404}>404 Not Found</option>
+                              <option value={500}>500 Internal Error</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-slate-400 text-[11px] block mb-1 font-mono">Content-Type</label>
+                            <select
+                              value={mockContentType}
+                              onChange={(e) => setMockContentType(e.target.value)}
+                              className="w-full bg-[#0a1827] border border-[#1b3d62] text-slate-200 rounded px-2.5 py-1 text-xs font-mono"
+                            >
+                              <option value="application/octet-stream">application/octet-stream (Binary/ACK)</option>
+                              <option value="text/plain">text/plain</option>
+                              <option value="application/json">application/json</option>
+                              <option value="text/html">text/html</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-slate-400 text-[11px] block mb-1 font-mono">
+                            Synthetic Response Payload (Injected into Malware C2 Socket)
+                          </label>
+                          <textarea
+                            value={mockBody}
+                            onChange={(e) => setMockBody(e.target.value)}
+                            rows={5}
+                            placeholder="Type raw commands, beacon tokens, or binary payloads..."
+                            className="w-full bg-[#030910] border border-[#143554] text-emerald-400 font-mono text-xs p-2.5 rounded resize-none focus:outline-none focus:border-cyan-500"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-slate-500 font-mono">
+                            Payload size: {mockBody.length} bytes · Mirage responder active
+                          </span>
+                          <button
+                            type="button"
+                            id="btn-send-mock-c2"
+                            disabled={isSendingMock}
+                            onClick={handleSendMockC2}
+                            className="px-3 py-1.5 rounded bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black font-bold text-xs cursor-pointer transition-all shadow-[0_0_12px_rgba(245,158,11,0.4)] flex items-center gap-1.5"
+                          >
+                            <span>🚀</span>
+                            <span>Send to Guest Socket</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

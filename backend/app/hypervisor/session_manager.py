@@ -152,6 +152,7 @@ class HypervisorSession:
         self.preflight_report: dict[str, Any] | None = None
         self.process_memory_maps: dict[int, list[dict[str, Any]]] = {}
         self.process_memory_dumps: dict[str, dict[str, Any]] = {}
+        self.sinkholed_indicators: set[str] = set()
 
         # Legitimate Hardware Fingerprints (Phase 9 Anti-Evasion Hardening)
         mac_prefix = random.choice(["00:1B:21", "00:E0:4C", "00:10:18"])
