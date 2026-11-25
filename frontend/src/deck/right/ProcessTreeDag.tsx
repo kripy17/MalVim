@@ -774,6 +774,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
             const isMalicious = node.risk === 'malicious';
             const isSuspicious = node.risk === 'suspicious';
             const isRecentlySpawned = recentPids.has(node.pid);
+            const isSuspended = node.status === 'suspended';
+            const isTerminated = node.status === 'tree_terminated' || node.status === 'killed' || node.status === 'terminated';
             const counts = getArtifactCounts(node, events, networkSinks);
             const procEventsCount = (events || []).filter(
               (e) => (e.actor?.pid === node.pid) || ((e as any).pid === node.pid)
@@ -791,6 +793,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   isSelected ? 'selected' : ''
                 } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''} ${
                   isRecentlySpawned ? 'ring-1 ring-emerald-400 bg-emerald-500/20 animate-pulse' : ''
+                } ${
+                  isSuspended
+                    ? 'border border-dashed border-amber-500/70 bg-amber-950/20 text-amber-200'
+                    : isTerminated
+                    ? 'opacity-60 border-l-2 border-l-rose-500 bg-rose-950/20 text-rose-300 line-through'
+                    : ''
                 }`}
               >
                 {/* Left: Branch symbol + Sample Root Badge + PID Badge + Process Name + Type Badge + Cmdline */}
@@ -813,6 +821,16 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   {isRecentlySpawned && (
                     <span className="px-1 py-0.2 rounded bg-emerald-500/30 text-emerald-300 font-mono text-[8.5px] font-bold border border-emerald-400/50 animate-pulse shrink-0 mr-1">
                       NEW
+                    </span>
+                  )}
+                  {isSuspended && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                      ⏸️ FROZEN
+                    </span>
+                  )}
+                  {isTerminated && (
+                    <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                      🛑 TERMINATED
                     </span>
                   )}
                   <span className="tree-pid-badge bg-slate-800 text-slate-300 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
@@ -869,6 +887,8 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                     const isSelected = effectivePid === node.pid;
                     const isMalicious = node.risk === 'malicious';
                     const isSuspicious = node.risk === 'suspicious';
+                    const isSuspended = node.status === 'suspended';
+                    const isTerminated = node.status === 'tree_terminated' || node.status === 'killed' || node.status === 'terminated';
                     const counts = getArtifactCounts(node, events, networkSinks);
                     const binBadge = getBinaryTypeBadge(node, osProfile);
 
@@ -880,12 +900,28 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                         style={{ paddingLeft: `${Math.max(6, depth * 14)}px` }}
                         className={`tree-row h-[26px] min-h-[26px] max-h-[26px] px-2 flex items-center justify-between cursor-pointer select-none transition-colors ${
                           isSelected ? 'selected' : ''
-                        } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''}`}
+                        } ${isMalicious ? 'malicious' : isSuspicious ? 'suspicious' : ''} ${
+                          isSuspended
+                            ? 'border border-dashed border-amber-500/70 bg-amber-950/20 text-amber-200'
+                            : isTerminated
+                            ? 'opacity-60 border-l-2 border-l-rose-500 bg-rose-950/20 text-rose-300 line-through'
+                            : ''
+                        }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-2">
                           {depth > 0 && (
                             <span className="tree-branch-symbol text-slate-600 select-none text-[11px] shrink-0 mr-0.5">
                               {isLast ? '└──' : '├──'}
+                            </span>
+                          )}
+                          {isSuspended && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                              ⏸️ FROZEN
+                            </span>
+                          )}
+                          {isTerminated && (
+                            <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                              🛑 TERMINATED
                             </span>
                           )}
                           <span className="tree-pid-badge bg-slate-800 text-slate-400 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">

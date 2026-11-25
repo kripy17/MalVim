@@ -201,7 +201,11 @@ const AppLayout: React.FC = () => {
       }
 
       // If in Cockpit (/sandbox), tactical hotkeys (1-3 layout, Space pause, X terminate, C cyberchef) take precedence
-      if (location.pathname.startsWith('/sandbox')) {
+      const isSandbox =
+        (typeof window !== 'undefined' && window.location.pathname.startsWith('/sandbox')) ||
+        location.pathname.startsWith('/sandbox');
+
+      if (isSandbox) {
         if (e.key === '?') {
           setShowHotkeyHelpModal((prev) => !prev);
         } else if (e.key === 'Escape') {
@@ -231,7 +235,7 @@ const AppLayout: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigate, setShowDetonateModal, setShowHotkeyHelpModal]);
+  }, [navigate, location.pathname, setShowDetonateModal, setShowHotkeyHelpModal]);
 
   const handleDetonateSuccess = (data: any) => {
     const sessId = data?.session_id || (data?.session && typeof data.session === 'object' ? data.session.id : undefined);

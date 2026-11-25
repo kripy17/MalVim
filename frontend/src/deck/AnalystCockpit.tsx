@@ -22,7 +22,7 @@ import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, Shield, ShieldAlert, Skull, X, Crosshair, Zap } from 'lucide-react';
+import { AlertCircle, CheckCircle, ChevronDown, Copy, Database, Radio, Shield, ShieldAlert, Skull, X, Crosshair, Zap } from 'lucide-react';
 import { generateSocTicketMarkdown, defangIndicator } from '../utils/defang';
 import { MitreAttackGridCard } from './middle/MitreAttackGridCard';
 import { YaraGeneratorModal } from './modals/YaraGeneratorModal';
@@ -1232,6 +1232,16 @@ export const AnalystCockpit: React.FC = () => {
                 title="Comprehensive Forensic Report"
               >
                 <span>📑 Report</span>
+              </button>
+              <button
+                type="button"
+                id="btn-cockpit-vault"
+                onClick={() => setShowVaultModal(true)}
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+                title="Open Persistent Threat Vault Archive (Ctrl+B)"
+              >
+                <Database className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Vault</span>
               </button>
               <button
                 type="button"

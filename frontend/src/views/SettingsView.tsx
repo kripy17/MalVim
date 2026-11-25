@@ -19,7 +19,6 @@ import {
   HardDrive,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 interface DetonationDefaults {
   timeoutSec: number;
@@ -293,9 +292,6 @@ export const SettingsView: React.FC = () => {
             <p className="text-sm text-slate-400 mt-1">
               Configure visual analyst themes, detonation defaults, host loopback bridge ports, and SIEM forwarders.
             </p>
-          </div>
-          <div className="pt-2">
-            <PersistentLiveVmPill />
           </div>
         </div>
 

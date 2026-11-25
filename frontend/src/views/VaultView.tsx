@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Database, Search, Trash2, Download, Package, GitCompare, RefreshCw, X, AlertTriangle, Check, Layers } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
-import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 export interface VaultSessionEntry {
   session_id: string;
@@ -714,7 +713,6 @@ export const VaultView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <PersistentLiveVmPill />
           <button
             className="hbtn"
             style={{ background: 'rgba(0, 180, 216, 0.2)', color: '#00b4d8', fontWeight: 700, borderColor: '#00b4d8' }}

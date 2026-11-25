@@ -76,6 +76,17 @@ export const SampleVaultModal: React.FC<SampleVaultModalProps> = ({
   const [rehydratingId, setRehydratingId] = useState<string | null>(null);
   const [dispatchingWebhookId, setDispatchingWebhookId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   const showToast = useCallback((msg: string) => {
     setActionToast(msg);
     setTimeout(() => {
@@ -166,8 +177,12 @@ export const SampleVaultModal: React.FC<SampleVaultModalProps> = ({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
-      <div className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-6xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
+    >
+      <div className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-6xl shadow-2xl shadow-cyan-950/30 text-slate-200 overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col max-h-[92vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
           <div className="flex items-center gap-3">

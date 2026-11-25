@@ -46,6 +46,13 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
+  const copyJa3 = (ja3: string, id: string = 'ja3') => {
+    navigator.clipboard.writeText(ja3);
+    setCopiedKey(id);
+    if (showToast) showToast('Copied JA3 fingerprint to clipboard');
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
   // Protocol filter predicate
   const matchesProtocol = (s: NetworkSinkEntry, proto: NetworkProtocolFilter): boolean => {
     switch (proto) {
@@ -272,7 +279,7 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
             </span>
           </div>
         ) : (
-          <table className="w-full text-left border-collapse">
+          <table id="table-network-traffic-deck" className="w-full text-left border-collapse">
             <thead className="sticky top-0 bg-[#06121f] border-b border-[#143554] text-slate-400 text-[10.5px]">
               <tr>
                 <th className="py-1.5 px-3">PROTO</th>
@@ -290,6 +297,7 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                 return (
                   <tr
                     key={s.id || idx}
+                    id={`sink-row-${s.id || idx}`}
                     onClick={() => setSelectedSink(s)}
                     className={`hover:bg-[#0c2238] transition-colors cursor-pointer ${
                       isSelected ? 'bg-[#0f2b47]' : ''
@@ -352,9 +360,24 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                     </td>
                     <td className="py-2 px-3">
                       {s.ja3 ? (
-                        <div className="flex items-center gap-1 max-w-[120px]" title={`JA3: ${s.ja3}`}>
+                        <div className="flex items-center gap-1.5 max-w-[140px]" title={`JA3: ${s.ja3}`}>
                           <Lock className="w-3 h-3 text-purple-400 shrink-0" />
                           <span className="text-purple-300 font-mono text-[10px] truncate">{s.ja3.substring(0, 10)}...</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyJa3(s.ja3!, `ja3-${s.id || s.ja3}`);
+                            }}
+                            className="hover:text-cyan-300 p-0.5 rounded text-slate-400 hover:bg-slate-800 transition-colors"
+                            title="Copy full JA3 fingerprint"
+                          >
+                            {copiedKey === `ja3-${s.id || s.ja3}` ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
                         </div>
                       ) : s.tls_decrypted ? (
                         <span className="text-emerald-400 font-semibold text-[10px]">🔓 Decrypted</span>
@@ -386,7 +409,7 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
 
       {/* Selected Sink Inspector Drawer */}
       {selectedSink && (
-        <div className="p-3 bg-[#050c14] border-t border-[#143554] flex flex-col gap-2 font-mono text-xs">
+        <div id="drawer-selected-sink-inspector" className="p-3 bg-[#050c14] border-t border-[#143554] flex flex-col gap-2 font-mono text-xs">
           <div className="flex items-center justify-between pb-1.5 border-b border-[#143554]/60">
             <span className="text-cyan-300 font-bold flex items-center gap-1.5">
               <span>Inspect Flow:</span>
@@ -406,9 +429,40 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
               <span className="text-slate-300 break-all">{selectedSink.response || 'N/A'}</span>
             </div>
             {selectedSink.ja3 && (
-              <div>
-                <span className="text-slate-500 block">JA3 Fingerprint:</span>
-                <span className="text-purple-300 font-mono break-all">{selectedSink.ja3}</span>
+              <div className="col-span-2 flex flex-col gap-1 p-2 rounded bg-purple-950/20 border border-purple-500/30">
+                <div className="flex items-center justify-between">
+                  <span className="text-purple-300 font-bold flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-purple-400" />
+                    <span>JA3 TLS Fingerprint:</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="btn-sink-copy-ja3"
+                      onClick={() => copyJa3(selectedSink.ja3!, 'drawer-ja3')}
+                      className="px-2 py-0.5 rounded bg-purple-900/40 hover:bg-purple-800 border border-purple-500/50 text-purple-200 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Copy JA3 fingerprint to clipboard"
+                    >
+                      {copiedKey === 'drawer-ja3' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      <span>Copy JA3</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-sink-cyberchef-ja3"
+                      onClick={() => {
+                        sendPayloadToCyberChef(selectedSink.ja3!);
+                        if (showToast) showToast('Piped JA3 fingerprint to CyberChef Quick-Bake');
+                      }}
+                      className="px-2 py-0.5 rounded bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-600/50 text-cyan-300 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Send JA3 fingerprint to CyberChef Quick-Bake"
+                    >
+                      <span>⚡ CyberChef</span>
+                    </button>
+                  </div>
+                </div>
+                <span className="text-purple-200 font-mono text-[10.5px] break-all select-all">
+                  {selectedSink.ja3}
+                </span>
               </div>
             )}
           </div>
