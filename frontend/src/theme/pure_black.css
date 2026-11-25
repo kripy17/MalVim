@@ -77,12 +77,31 @@
 [data-theme="pure_black"] .bg-slate-950\/80,
 [data-theme="oled_black"] .bg-slate-900,
 [data-theme="pure_black"] .bg-slate-900,
+[data-theme="oled_black"] .bg-\[\#030712\],
+[data-theme="pure_black"] .bg-\[\#030712\],
+[data-theme="oled_black"] .bg-\[\#02070e\],
+[data-theme="pure_black"] .bg-\[\#02070e\],
+[data-theme="oled_black"] .bg-\[\#030c16\],
+[data-theme="pure_black"] .bg-\[\#030c16\],
+[data-theme="oled_black"] .bg-\[\#05111d\],
+[data-theme="pure_black"] .bg-\[\#05111d\],
+[data-theme="oled_black"] #modal-yara-generator,
+[data-theme="pure_black"] #modal-yara-generator,
+[data-theme="oled_black"] #drawer-cyberchef-quickbake,
+[data-theme="pure_black"] #drawer-cyberchef-quickbake,
 [data-theme="oled_black"] .bg-slate-900\/50,
 [data-theme="pure_black"] .bg-slate-900\/50,
 [data-theme="oled_black"] .bg-slate-900\/60,
 [data-theme="pure_black"] .bg-slate-900\/60 {
   background-color: #000000 !important;
 }
+
+[data-theme="oled_black"] .border-cyan-500\/30,
+[data-theme="pure_black"] .border-cyan-500\/30,
+[data-theme="oled_black"] .border-cyan-500\/50,
+[data-theme="pure_black"] .border-cyan-500\/50,
+[data-theme="oled_black"] .border-cyan-500\/40,
+[data-theme="pure_black"] .border-cyan-500\/40,
 
 [data-theme="oled_black"] .bg-\[\#0b1b2d\],
 [data-theme="pure_black"] .bg-\[\#0b1b2d\],

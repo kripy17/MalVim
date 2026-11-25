@@ -645,11 +645,12 @@ echo "[+] Exfiltration payload executed."
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
     >
       <div
+        id="modal-sample-upload"
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-2xl shadow-2xl shadow-cyan-950/30 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150 font-sans text-slate-200"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
@@ -672,8 +673,11 @@ echo "[+] Exfiltration payload executed."
             </div>
           </div>
           <button
+            type="button"
+            id="btn-close-upload-modal"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-slate-800/80 text-slate-400 hover:text-slate-100 transition-colors"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            title="Close (Esc)"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1342,11 +1346,11 @@ echo "[+] Exfiltration payload executed."
                       setOsProfile(prof.id);
                       setErrorMessage(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-left transition-all relative group ${
+                    className={`p-2.5 rounded-xl border text-left transition-all relative group cursor-pointer ${
                       isSelected
                         ? prof.installed
-                          ? 'bg-cyan-950/50 border-cyan-500 shadow-md shadow-cyan-500/15 ring-1 ring-cyan-500'
-                          : 'bg-amber-950/40 border-amber-500/80 shadow-md shadow-amber-500/15 ring-1 ring-amber-500/80'
+                          ? 'bg-cyan-950/50 border-cyan-500 shadow-md shadow-cyan-500/25 ring-2 ring-cyan-500/80 shadow-[0_0_12px_rgba(6,182,212,0.25)]'
+                          : 'bg-amber-950/40 border-amber-500/80 shadow-md shadow-amber-500/25 ring-2 ring-amber-500/80'
                         : 'bg-slate-950/50 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/50'
                     }`}
                   >
@@ -1531,7 +1535,7 @@ echo "[+] Exfiltration payload executed."
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors"
+                className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -1540,10 +1544,10 @@ echo "[+] Exfiltration payload executed."
                 onClick={handleSubmit}
                 disabled={isSubmitting || !isFormValid}
                 title={!isProfileInstalled ? 'Selected OS base image not found on host. Run setup script.' : undefined}
-                className={`flex items-center gap-2 px-4 py-1.5 rounded-lg font-mono text-xs font-bold transition-all shadow-md ${
+                className={`flex items-center gap-2 px-5 py-2 rounded-xl font-mono text-xs font-bold transition-all shadow-md ${
                   isSubmitting || !isFormValid
                     ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
-                    : 'bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 shadow-cyan-500/25 cursor-pointer'
+                    : 'bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.35)] cursor-pointer active:scale-95'
                 }`}
               >
                 {isSubmitting ? (

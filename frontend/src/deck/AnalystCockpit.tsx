@@ -1139,40 +1139,43 @@ export const AnalystCockpit: React.FC = () => {
                   type="button"
                   id="btn-layout-split"
                   onClick={() => setLayoutMode('split')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
                     layoutMode === 'split'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Split Screen (55/45 balanced view)"
+                  title="Split Screen (55/45 balanced view) [Shortcut: 1]"
                 >
-                  ⊞ Split
+                  <span>⊞ Split</span>
+                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">1</span>
                 </button>
                 <button
                   type="button"
                   id="btn-layout-max-vm"
                   onClick={() => setLayoutMode('max_vm')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
                     layoutMode === 'max_vm'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Maximize VM (100% viewport)"
+                  title="Maximize VM (100% viewport) [Shortcut: 2]"
                 >
-                  🖥️ Max VM
+                  <span>🖥️ Max VM</span>
+                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">2</span>
                 </button>
                 <button
                   type="button"
                   id="btn-layout-max-data"
                   onClick={() => setLayoutMode('max_data')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
                     layoutMode === 'max_data'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Maximize Telemetry Data (100% width)"
+                  title="Maximize Telemetry Data (100% width) [Shortcut: 3]"
                 >
-                  📊 Max Data
+                  <span>📊 Max Data</span>
+                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">3</span>
                 </button>
                 <button
                   type="button"
@@ -1876,34 +1879,36 @@ export const AnalystCockpit: React.FC = () => {
           role="dialog"
           aria-modal="true"
           id="modal-confirm-terminate"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-in fade-in duration-150 select-none"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
           onClick={() => setShowConfirmTerminate(false)}
         >
           <div
-            className="bg-[#071322] border border-rose-500/50 rounded-xl max-w-md w-full p-5 shadow-[0_0_25px_rgba(244,63,94,0.25)] flex flex-col gap-4 text-slate-200 font-sans"
+            className="bg-[#030712] border border-rose-500/40 rounded-2xl max-w-md w-full shadow-2xl shadow-rose-950/40 overflow-hidden flex flex-col font-sans text-slate-200 animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-3 pb-3 border-b border-[#143554]">
-              <div className="w-9 h-9 rounded-lg bg-rose-950/80 border border-rose-500/60 flex items-center justify-center text-rose-400">
+            <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 shadow-sm shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white tracking-wide">
                   Terminate Micro-VM Detonation?
                 </h3>
-                <p className="text-xs text-slate-400 font-mono">
+                <p className="text-[11px] text-slate-400 font-mono mt-0.5">
                   Session: {session.id} ({session.sample?.name || (session as any).sampleName || 'sample'})
                 </p>
               </div>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed font-sans">
-              This will immediately halt QEMU micro-VM execution, dismantle memory bridges, and persist complete telemetry, PCAP traces, and generated IOCs to the Threat Vault.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#143554] font-mono text-xs">
+            <div className="p-6">
+              <p className="text-xs text-slate-300 leading-relaxed font-sans">
+                This will immediately halt QEMU micro-VM execution, dismantle memory bridges, and persist complete telemetry, PCAP traces, and generated IOCs to the Threat Vault.
+              </p>
+            </div>
+            <div className="border-t border-slate-800/80 bg-slate-950/70 px-6 py-3.5 flex items-center justify-end gap-2.5 font-mono text-xs">
               <button
                 type="button"
                 onClick={() => setShowConfirmTerminate(false)}
-                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer transition-colors"
+                className="px-3.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 font-semibold cursor-pointer transition-colors"
               >
                 Cancel (Esc)
               </button>
@@ -1914,7 +1919,7 @@ export const AnalystCockpit: React.FC = () => {
                   setShowConfirmTerminate(false);
                   terminateSession();
                 }}
-                className="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer transition-colors shadow-sm flex items-center gap-1.5"
+                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold cursor-pointer transition-all shadow-[0_0_12px_rgba(244,63,94,0.35)] flex items-center gap-1.5 active:scale-95"
               >
                 <span>🛑 Terminate Session</span>
               </button>

@@ -256,35 +256,40 @@ export const CyberChefQuickBakeDrawer: React.FC<CyberChefQuickBakeDrawerProps> =
   };
 
   return (
-    <div
-      id="drawer-cyberchef-quickbake"
-      className="fixed top-0 right-0 bottom-0 w-[480px] max-w-[95vw] bg-[#02070e] border-l border-cyan-500/40 z-50 shadow-2xl flex flex-col font-mono text-xs text-slate-200"
-    >
-      {/* Header */}
-      <div className="bg-[#05111d] px-4 py-3 border-b border-[#143554] flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 rounded bg-emerald-950/80 border border-emerald-500/60 text-emerald-400">
-            <Zap className="w-4 h-4 text-emerald-400" />
+    <>
+      <div
+        className="fixed inset-0 bg-black/40 backdrop-blur-xs z-40 lg:hidden transition-opacity"
+        onClick={onClose}
+      />
+      <div
+        id="drawer-cyberchef-quickbake"
+        className="fixed top-0 right-0 bottom-0 w-[480px] max-w-[95vw] bg-[#030712] border-l border-cyan-500/30 z-50 shadow-2xl shadow-cyan-950/40 flex flex-col font-mono text-xs text-slate-200 transition-transform duration-200 ease-out animate-in slide-in-from-right-4"
+      >
+        {/* Header */}
+        <div className="bg-[#05111d] px-5 py-3.5 border-b border-[#143554] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 shadow-sm">
+              <Zap className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div>
+              <h2 className="text-xs font-bold text-white tracking-wide">
+                CyberChef Quick-Bake Drawer
+              </h2>
+              <p className="text-[10px] text-slate-400 font-sans">
+                In-cockpit instant decoding for suspicious payloads &amp; strings
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xs font-bold text-white tracking-wide">
-              CyberChef Quick-Bake Drawer
-            </h2>
-            <p className="text-[10px] text-slate-400">
-              In-cockpit instant decoding for suspicious payloads &amp; strings
-            </p>
-          </div>
+          <button
+            type="button"
+            id="btn-close-quickbake"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            title="Close (Esc)"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          id="btn-close-quickbake"
-          onClick={onClose}
-          className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          title="Close (Esc)"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
 
       {/* Preset Pills */}
       <div className="bg-[#030c16] px-4 py-2.5 border-b border-[#143554] flex flex-wrap gap-1.5 shrink-0">
@@ -443,5 +448,6 @@ export const CyberChefQuickBakeDrawer: React.FC<CyberChefQuickBakeDrawerProps> =
         </button>
       </div>
     </div>
-  );
+  </>
+);
 };

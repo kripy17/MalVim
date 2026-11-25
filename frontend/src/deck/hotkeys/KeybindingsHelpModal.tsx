@@ -35,27 +35,29 @@ export const KeybindingsHelpModal: React.FC<KeybindingsHelpModalProps> = ({ isOp
       aria-modal="true"
       id="tactical-keybindings-modal"
       data-testid="hotkey-help-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
       onClick={onClose}
     >
       <div
-        className="bg-[#050B14] border border-[#00b4d8]/40 rounded-2xl max-w-2xl w-full p-6 shadow-[0_0_30px_rgba(0,180,216,0.18)] flex flex-col gap-5 text-slate-200 font-sans"
+        className="bg-[#030712] border border-cyan-500/30 rounded-2xl max-w-2xl w-full p-6 shadow-2xl shadow-cyan-950/30 flex flex-col gap-5 text-slate-200 font-sans animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[#143554]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-cyan-950/80 border border-cyan-500/50 flex items-center justify-center text-cyan-400 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shadow-sm">
               <Keyboard className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white tracking-wide flex items-center gap-2">
-                <span>Tactical Vim Keybindings &amp; Cockpit Hotkeys</span>
-                <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-500/40 font-bold">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-white tracking-wide">
+                  Tactical Vim Keybindings &amp; Cockpit Hotkeys
+                </h2>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 font-bold uppercase">
                   MalVim Ergonomics
                 </span>
-              </h2>
-              <p className="text-xs text-slate-400 font-mono">
+              </div>
+              <p className="text-xs text-slate-400 font-mono mt-0.5">
                 Keyboard-driven shortcuts for high-tempo SOC malware triage and investigation
               </p>
             </div>
@@ -63,7 +65,7 @@ export const KeybindingsHelpModal: React.FC<KeybindingsHelpModalProps> = ({ isOp
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
             title="Close (Esc)"
           >
             <X className="w-5 h-5" />
@@ -75,7 +77,7 @@ export const KeybindingsHelpModal: React.FC<KeybindingsHelpModalProps> = ({ isOp
           {SHORTCUTS.map((sc, idx) => (
             <div
               key={idx}
-              className="flex items-center justify-between p-2.5 rounded-lg bg-[#081524] border border-[#143554] hover:border-cyan-500/40 transition-colors"
+              className="flex items-center justify-between p-2.5 rounded-xl bg-[#081524] border border-[#143554] hover:border-cyan-500/40 transition-colors"
             >
               <span className="text-slate-300 text-[11px] font-sans font-medium pr-2">
                 {sc.description}
@@ -84,7 +86,7 @@ export const KeybindingsHelpModal: React.FC<KeybindingsHelpModalProps> = ({ isOp
                 {sc.keys.map((k, kidx) => (
                   <span
                     key={kidx}
-                    className="px-2 py-0.5 rounded bg-[#0b1c2e] border border-cyan-500/40 text-cyan-300 font-mono font-bold text-[11px] shadow-sm"
+                    className="border-b-2 border-slate-700 bg-slate-900 px-2 py-1 rounded font-mono font-bold text-cyan-300 text-[11px] shadow-sm"
                   >
                     {k}
                   </span>

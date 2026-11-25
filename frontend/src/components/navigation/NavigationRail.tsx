@@ -155,6 +155,7 @@ export const NavigationRail: React.FC = () => {
       {/* New Analysis Primary CTA Button (38x38 square when collapsed) */}
       <div className="rail-btn-wrap p-[10px_12px_14px_12px]">
         <button
+          id="btn-nav-new-analysis"
           onClick={() => setShowDetonateModal(true)}
           className={`ar-new-task-btn bg-[#00b4d8] hover:bg-[#3bc8f4] active:bg-[#0096b7] text-[#03131D] font-bold rounded flex items-center justify-center cursor-pointer shadow-[0_2px_10px_rgba(0,180,216,0.35)] transition-all ${
             isCollapsed ? 'w-[38px] h-[38px] p-0 mx-auto' : 'w-full h-[38px] text-[12.5px] px-3 gap-2'

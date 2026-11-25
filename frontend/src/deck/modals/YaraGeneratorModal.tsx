@@ -152,16 +152,18 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
     navigate('/cyberchef');
   };
 
+  const lines = (result?.yara_rule || '// No YARA rule generated').split('\n');
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150 select-none">
       <div
         id="modal-yara-generator"
-        className="w-full max-w-4xl bg-[#02070e] border border-cyan-500/50 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] font-sans text-slate-200"
+        className="w-full max-w-4xl bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/30 overflow-hidden flex flex-col max-h-[92vh] font-sans text-slate-200 animate-in zoom-in-95 duration-150"
       >
         {/* Header */}
-        <div className="bg-[#05111d] px-5 py-3.5 border-b border-[#143554] flex items-center justify-between shrink-0">
+        <div className="bg-[#05111d] px-6 py-4 border-b border-[#143554] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-cyan-950/80 border border-cyan-500/50 text-cyan-400">
+            <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 shadow-sm">
               <Shield className="w-5 h-5 text-cyan-400" />
             </div>
             <div>
@@ -169,12 +171,12 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
                 <h2 className="text-sm font-bold text-white tracking-wide">
                   YARA Detection Rule Synthesizer
                 </h2>
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-cyan-950/90 text-cyan-300 border border-cyan-800">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
                   {sampleName || sessionId || 'Live Session'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Synthesize production-grade, compile-verified YARA signatures directly from detonation indicators
+              <p className="text-[11px] text-slate-400 font-mono mt-0.5 uppercase tracking-wider">
+                Production-grade compiled signatures synthesized from live telemetry
               </p>
             </div>
           </div>
@@ -182,7 +184,7 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
             type="button"
             id="btn-close-yara-modal"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
             title="Close (Esc)"
           >
             <X className="w-5 h-5" />
@@ -298,25 +300,34 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
           {error && <span className="text-rose-400 text-[11px] font-sans">⚠️ {error}</span>}
         </div>
 
-        {/* Code Preview Area */}
+        {/* Code Preview Area with Monospaced Line Numbers */}
         <div className="p-4 flex-1 overflow-auto bg-black/95 min-h-[300px]">
-          <pre
-            id="yara-rule-code-preview"
-            className="font-mono text-xs text-cyan-200/95 leading-relaxed bg-[#02070e] border border-cyan-900/50 rounded-lg p-4 select-all overflow-x-auto whitespace-pre shadow-inner h-full min-h-[280px]"
-          >
+          <div className="flex font-mono text-xs leading-relaxed bg-[#02070e] border border-cyan-900/50 rounded-xl p-4 overflow-x-auto shadow-inner h-full min-h-[280px]">
             {loading ? (
-              <div className="flex items-center justify-center h-48 text-cyan-400 gap-2">
+              <div className="flex items-center justify-center h-48 text-cyan-400 gap-2 w-full">
                 <RefreshCw className="w-5 h-5 animate-spin" />
                 <span>Synthesizing YARA signatures from telemetry...</span>
               </div>
             ) : (
-              result?.yara_rule || '// No YARA rule generated'
+              <>
+                <div className="select-none text-slate-600 pr-3 text-right border-r border-[#143554]/60 mr-3 font-mono text-xs shrink-0">
+                  {lines.map((_, i) => (
+                    <div key={i}>{i + 1}</div>
+                  ))}
+                </div>
+                <pre
+                  id="yara-rule-code-preview"
+                  className="font-mono text-xs text-cyan-200/95 flex-1 select-all whitespace-pre overflow-x-auto"
+                >
+                  {result?.yara_rule || '// No YARA rule generated'}
+                </pre>
+              </>
             )}
-          </pre>
+          </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="bg-[#05111d] px-5 py-3 border-t border-[#143554] flex items-center justify-between gap-3 shrink-0">
+        <div className="border-t border-slate-800/80 bg-slate-950/70 px-6 py-3.5 flex items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] text-slate-500 font-mono">
             Standard: YARA v4.x Compatible · Architecture Agnostic
           </div>
@@ -325,7 +336,7 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-copy-rule"
               onClick={handleCopy}
-              className="px-3 py-1.5 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+              className="px-3.5 py-1.5 rounded-lg bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied!' : 'Copy Rule'}</span>
@@ -335,7 +346,7 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-download"
               onClick={handleDownload}
-              className="px-3 py-1.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+              className="px-3.5 py-1.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
             >
               <Download className="w-3.5 h-3.5 text-cyan-400" />
               <span>Download .yar</span>
@@ -345,7 +356,7 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-to-cyberchef"
               onClick={handleSendCyberChef}
-              className="px-3 py-1.5 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(6,182,212,0.4)]"
+              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(6,182,212,0.4)] active:scale-95"
             >
               <Zap className="w-3.5 h-3.5 text-white" />
               <span>Send to CyberChef ↗</span>

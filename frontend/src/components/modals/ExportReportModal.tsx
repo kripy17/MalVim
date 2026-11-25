@@ -257,28 +257,39 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
-      className="fixed inset-0 bg-[#040c14]/85 backdrop-blur-sm flex items-center justify-center z-[1000] p-4 select-none animate-in fade-in duration-150"
+      className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[1000] p-4 select-none animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[860px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
+        className="relative w-full max-w-[880px] bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/30 flex flex-col overflow-hidden font-sans text-slate-200 animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Bar */}
-        <div className="h-12 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-5 text-sm font-bold text-white">
-          <div className="flex items-center gap-2">
-            <span className="text-[#00b4d8] text-base">📑</span>
-            <span id="export-modal-title">Export Intelligence &amp; SOAR Integration</span>
-            <span className="text-xs text-[#799ab8] font-normal ml-2">
-              Session #{activeSessionId} · {activeSampleName}
-            </span>
+        <div className="bg-[#05111d] border-b border-[#143554] flex items-center justify-between px-6 py-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-sm">
+              <Package className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span id="export-modal-title" className="text-sm font-bold text-white tracking-wide">
+                  Export Intelligence &amp; SOAR Integration
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 uppercase">
+                  Forensic Artifacts
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                Session #{activeSessionId} · {activeSampleName}
+              </p>
+            </div>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white text-lg cursor-pointer px-1"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
             aria-label="Close"
           >
-            &times;
+            <X className="w-5 h-5" />
           </button>
         </div>
 
@@ -818,13 +829,13 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
         )}
 
         {/* Footer */}
-        <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-5 font-mono gap-3 shrink-0">
-          <span className="text-[11px] text-[#799ab8]">
+        <div className="border-t border-slate-800/80 bg-slate-950/70 px-6 py-4 flex items-center justify-between font-mono gap-3 shrink-0">
+          <span className="text-[11px] text-slate-500">
             OpenWare Enterprise v2.5 · OASIS STIX 2.1 · MISP 2.4 · OpenIOC · Microsoft Sentinel · Cortex XSOAR
           </span>
           <button
             onClick={onClose}
-            className="bg-[#143554] hover:bg-[#1b4975] text-white text-[11px] font-semibold px-3 py-1 rounded cursor-pointer transition-colors"
+            className="px-4 py-1.5 rounded-lg bg-[#143554] hover:bg-[#1b4975] text-white text-xs font-semibold cursor-pointer transition-colors"
           >
             Close
           </button>

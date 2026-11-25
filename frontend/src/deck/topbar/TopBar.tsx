@@ -355,19 +355,20 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Primary Action Button (Detonate) */}
         <button
+          id="btn-topbar-detonate"
           onClick={() => setShowDetonateModal(true)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 active:bg-cyan-500/40 border border-cyan-500/50 text-cyan-200 text-xs font-mono font-bold transition-all shadow-sm shadow-cyan-950/50 cursor-pointer"
-          title="Upload and Detonate New Malware Sample (Ctrl+U)"
+          className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-mono font-bold transition-all shadow-[0_0_12px_rgba(6,182,212,0.35)] cursor-pointer active:scale-95"
+          title="Upload and Detonate New Malware Sample [Shortcut: Ctrl+U]"
         >
           <Upload className="h-3.5 w-3.5" />
-          <span>Detonate</span>
+          <span>🚀 Detonate</span>
         </button>
 
         {/* Teardown Controls */}
         <button
           onClick={() => setShowConfirmTerminate(true)}
-          className="flex items-center gap-1 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-mono font-medium transition-colors cursor-pointer"
-          title="Teardown session"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-mono font-medium transition-colors cursor-pointer"
+          title="Teardown session [Shortcut: X]"
         >
           <PowerOff className="h-3.5 w-3.5 text-rose-400" />
           <span>Terminate</span>
