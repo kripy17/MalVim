@@ -3249,6 +3249,158 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
     return report.to_dict()
 
 
+class SynthesizeYaraRequest(BaseModel):
+    rule_name: str | None = None
+    include_hashes: bool = True
+    include_strings: bool = True
+    include_mutexes: bool = True
+    include_c2: bool = True
+
+
+@router.post("/{session_id}/synthesize_yara")
+async def synthesize_session_yara(
+    session_id: str,
+    body: SynthesizeYaraRequest | None = None,
+    rule_name: str | None = Query(default=None),
+    include_hashes: bool = Query(default=True),
+    include_strings: bool = Query(default=True),
+    include_mutexes: bool = Query(default=True),
+    include_c2: bool = Query(default=True),
+) -> dict[str, Any]:
+    """Synthesize a production-grade, syntactically verified YARA rule from live session telemetry and artifacts."""
+    import hashlib
+    from ..analysis.rule_synthesizer import RuleSynthesizer
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    entry = None
+
+    if not session:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+        except Exception:
+            pass
+        if not entry:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    # Resolve effective parameters (body takes precedence if provided)
+    eff_rule_name = body.rule_name if (body and body.rule_name is not None) else rule_name
+    eff_hashes = body.include_hashes if (body and body.include_hashes is not None) else include_hashes
+    eff_strings = body.include_strings if (body and body.include_strings is not None) else include_strings
+    eff_mutexes = body.include_mutexes if (body and body.include_mutexes is not None) else include_mutexes
+    eff_c2 = body.include_c2 if (body and body.include_c2 is not None) else include_c2
+
+    # 1. Sample name and hashes
+    sample_name = getattr(session, "sample_name", None) or (entry.sample_name if entry else None) or "sample.bin"
+    hashes: dict[str, str] = {}
+
+    if session and getattr(session, "preflight_report", None) and session.preflight_report.get("hashes"):
+        hashes.update(session.preflight_report["hashes"])
+    elif entry and getattr(entry, "hashes", None):
+        hashes.update(entry.hashes)
+
+    if session and getattr(session, "sample_bytes", None):
+        raw_b = session.sample_bytes
+        if "sha256" not in hashes:
+            hashes["sha256"] = hashlib.sha256(raw_b).hexdigest()
+        if "md5" not in hashes:
+            hashes["md5"] = hashlib.md5(raw_b).hexdigest()
+
+    if session and getattr(session, "static_result", None):
+        sr = session.static_result
+        if getattr(sr, "imphash", None) and "imphash" not in hashes:
+            hashes["imphash"] = sr.imphash
+        if getattr(sr, "file_hash", None) and "sha256" not in hashes:
+            hashes["sha256"] = sr.file_hash
+
+    # 2. Extracted strings
+    harvested_strings: list[str] = []
+    if session and getattr(session, "preflight_report", None):
+        pr = session.preflight_report
+        for obs in pr.get("obfuscated_strings", []):
+            if isinstance(obs, dict):
+                val = obs.get("decoded_string") or obs.get("string") or obs.get("value")
+                if val and isinstance(val, str) and len(val.strip()) >= 4:
+                    harvested_strings.append(val.strip())
+        ss = pr.get("strings_summary", {})
+        for kw in ss.get("suspicious_keywords", []):
+            if isinstance(kw, str) and len(kw.strip()) >= 4:
+                harvested_strings.append(kw.strip())
+
+    if session and getattr(session, "static_result", None):
+        sr = session.static_result
+        for s in getattr(sr, "suspicious_strings", []) or []:
+            if isinstance(s, str) and len(s.strip()) >= 4:
+                harvested_strings.append(s.strip())
+
+    # 3. Dynamic events (mutexes, C2 sockets, network endpoints)
+    events = []
+    if session:
+        events = session.get_events()
+    elif entry and getattr(entry, "events", None):
+        events = entry.events
+
+    harvested_mutexes: list[str] = []
+    harvested_c2: list[str] = []
+
+    for ev in events:
+        cat = getattr(ev, "category", "") or (ev.get("category", "") if isinstance(ev, dict) else "")
+        act = getattr(ev, "action", "") or (ev.get("action", "") if isinstance(ev, dict) else "")
+        tgt = getattr(ev, "target", None) or (ev.get("target") if isinstance(ev, dict) else None)
+
+        tgt_path = getattr(tgt, "path", None) or (tgt.get("path") if isinstance(tgt, dict) else None)
+        tgt_addr = getattr(tgt, "addr", None) or (tgt.get("addr") if isinstance(tgt, dict) else None)
+        tgt_domain = getattr(tgt, "domain", None) or (tgt.get("domain") if isinstance(tgt, dict) else None)
+        tgt_details = getattr(tgt, "details", {}) or (tgt.get("details", {}) if isinstance(tgt, dict) else {})
+
+        # Mutex
+        if cat in ("sync", "mutex") or "mutex" in str(act).lower():
+            m_name = tgt_path or tgt_details.get("name")
+            if m_name and str(m_name) not in harvested_mutexes:
+                harvested_mutexes.append(str(m_name))
+        elif tgt_path and "\\BaseNamedObjects\\" in str(tgt_path):
+            m_name = str(tgt_path).split("\\BaseNamedObjects\\")[-1]
+            if m_name and m_name not in harvested_mutexes:
+                harvested_mutexes.append(m_name)
+
+        # C2 & network sockets
+        if cat == "network" or act in ("connect", "dns_query"):
+            if tgt_domain and str(tgt_domain) not in ("localhost", "local") and not str(tgt_domain).endswith(".arpa"):
+                if str(tgt_domain) not in harvested_c2:
+                    harvested_c2.append(str(tgt_domain))
+            if tgt_addr and str(tgt_addr) not in ("127.0.0.1", "0.0.0.0", "::1", "255.255.255.255"):
+                if str(tgt_addr) not in harvested_c2:
+                    harvested_c2.append(str(tgt_addr))
+
+    # Static network IOCs from preflight
+    if session and getattr(session, "preflight_report", None):
+        ss = session.preflight_report.get("strings_summary", {})
+        for ip in ss.get("ips", []):
+            if ip not in ("127.0.0.1", "0.0.0.0") and ip not in harvested_c2:
+                harvested_c2.append(ip)
+        for url in ss.get("urls", []):
+            if len(url) <= 120 and url not in harvested_c2:
+                harvested_c2.append(url)
+
+    # 4. Synthesize rule
+    synthesizer = RuleSynthesizer()
+    return synthesizer.synthesize_live_session_yara(
+        session_id=session_id,
+        sample_name=sample_name,
+        hashes=hashes,
+        strings=harvested_strings,
+        mutexes=harvested_mutexes,
+        c2_indicators=harvested_c2,
+        rule_name=eff_rule_name,
+        include_hashes=eff_hashes,
+        include_strings=eff_strings,
+        include_mutexes=eff_mutexes,
+        include_c2=eff_c2,
+    )
+
+
+
 @router.get("/{session_id}/botnet/telemetry")
 async def get_session_botnet_telemetry(session_id: str) -> dict[str, Any]:
     """Retrieve captured IoT botnet telemetry (brute-force credentials, CNC tasks, stage2 URLs)."""

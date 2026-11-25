@@ -1,0 +1,358 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Shield,
+  Copy,
+  Check,
+  Download,
+  Zap,
+  X,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  Hash,
+  Binary,
+  Globe,
+  Lock,
+} from 'lucide-react';
+import { useTelemetryContext } from '../../context/TelemetryContext';
+
+export interface YaraGeneratorModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  sessionId?: string;
+  sampleName?: string;
+  onSendToCyberChef?: (payload: string) => void;
+  showToast?: (msg: string) => void;
+}
+
+interface YaraSynthesisResponse {
+  session_id: string;
+  rule_name: string;
+  yara_rule: string;
+  indicators_count: number;
+  is_valid: boolean;
+}
+
+export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
+  isOpen,
+  onClose,
+  sessionId,
+  sampleName,
+  onSendToCyberChef,
+  showToast,
+}) => {
+  const navigate = useNavigate();
+  const { setActiveCyberChefInput } = useTelemetryContext();
+
+  const [ruleName, setRuleName] = useState<string>('');
+  const [includeHashes, setIncludeHashes] = useState<boolean>(true);
+  const [includeStrings, setIncludeStrings] = useState<boolean>(true);
+  const [includeMutexes, setIncludeMutexes] = useState<boolean>(true);
+  const [includeC2, setIncludeC2] = useState<boolean>(true);
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<boolean>(false);
+  const [result, setResult] = useState<YaraSynthesisResponse | null>(null);
+
+  const fetchYaraRule = useCallback(async () => {
+    if (!sessionId || sessionId === 'standby') {
+      // Standby / offline mock mode
+      const mockRuleName = ruleName || `malware_${(sampleName || 'sample').replace(/[^a-zA-Z0-9_]/g, '_')}_standby`;
+      const mockRule = `rule ${mockRuleName} {\n    meta:\n        description = "Production YARA rule synthesized by OpenWare MalVim"\n        author = "OpenWare MalVim SOC Detection Engine"\n        date = "${new Date().toISOString().split('T')[0]}"\n        session_id = "${sessionId || 'standby'}"\n        sample_name = "${sampleName || 'sample.bin'}"\n        rule_version = "1.0"\n    strings:\n        $hash_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ascii\n        $str_1 = "powershell.exe -w hidden -enc" ascii wide\n        $str_2 = "VirtualAlloc" ascii wide\n        $c2_1 = "198.51.100.99" ascii wide\n        $mutex_1 = "Global\\\\MalwareTrap_v1" ascii wide\n    condition:\n        any of ($hash_*) or 2 of ($str_*, $c2_*, $mutex_*)\n}`;
+      setResult({
+        session_id: sessionId || 'standby',
+        rule_name: mockRuleName,
+        yara_rule: mockRule,
+        indicators_count: 5,
+        is_valid: true,
+      });
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/synthesize_yara`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rule_name: ruleName.trim() || undefined,
+          include_hashes: includeHashes,
+          include_strings: includeStrings,
+          include_mutexes: includeMutexes,
+          include_c2: includeC2,
+        }),
+      });
+
+      if (!resp.ok) {
+        throw new Error(`Failed to synthesize YARA rule (${resp.status})`);
+      }
+      const data: YaraSynthesisResponse = await resp.json();
+      setResult(data);
+      if (!ruleName) {
+        setRuleName(data.rule_name);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Error generating YARA rule');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, sampleName, ruleName, includeHashes, includeStrings, includeMutexes, includeC2]);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchYaraRule();
+    }
+  }, [isOpen, fetchYaraRule]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const handleCopy = () => {
+    if (!result?.yara_rule) return;
+    navigator.clipboard.writeText(result.yara_rule);
+    setCopied(true);
+    if (showToast) showToast('📋 YARA rule copied to clipboard');
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownload = () => {
+    if (!result?.yara_rule) return;
+    const blob = new Blob([result.yara_rule], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${result.rule_name || 'malware_rule'}.yar`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    if (showToast) showToast(`💾 Downloaded ${result.rule_name || 'rule'}.yar`);
+  };
+
+  const handleSendCyberChef = () => {
+    if (!result?.yara_rule) return;
+    setActiveCyberChefInput(result.yara_rule);
+    if (onSendToCyberChef) {
+      onSendToCyberChef(result.yara_rule);
+    }
+    if (showToast) showToast('⚡ Staged YARA rule in CyberChef Studio');
+    onClose();
+    navigate('/cyberchef');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+      <div
+        id="modal-yara-generator"
+        className="w-full max-w-4xl bg-[#02070e] border border-cyan-500/50 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] font-sans text-slate-200"
+      >
+        {/* Header */}
+        <div className="bg-[#05111d] px-5 py-3.5 border-b border-[#143554] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-cyan-950/80 border border-cyan-500/50 text-cyan-400">
+              <Shield className="w-5 h-5 text-cyan-400" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-white tracking-wide">
+                  YARA Detection Rule Synthesizer
+                </h2>
+                <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-cyan-950/90 text-cyan-300 border border-cyan-800">
+                  {sampleName || sessionId || 'Live Session'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Synthesize production-grade, compile-verified YARA signatures directly from detonation indicators
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="btn-close-yara-modal"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
+            title="Close (Esc)"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Configuration Toolbar */}
+        <div className="bg-[#030c16] px-5 py-3 border-b border-[#143554] flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+          {/* Custom Rule Name */}
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400 font-mono text-[11px]">Rule Name:</span>
+            <input
+              type="text"
+              id="input-yara-rule-name"
+              value={ruleName}
+              onChange={(e) => setRuleName(e.target.value)}
+              placeholder={result?.rule_name || 'malware_rule'}
+              className="bg-black/80 border border-cyan-900/80 rounded px-2.5 py-1 text-cyan-300 font-mono text-xs focus:outline-none focus:border-cyan-500 w-56"
+            />
+          </div>
+
+          {/* Indicator Toggles */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              id="toggle-yara-hashes"
+              onClick={() => setIncludeHashes((prev) => !prev)}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono flex items-center gap-1.5 cursor-pointer border transition-all ${
+                includeHashes
+                  ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-300 shadow-sm'
+                  : 'bg-black/50 border-slate-800 text-slate-500 hover:text-slate-400'
+              }`}
+            >
+              <Hash className="w-3.5 h-3.5" />
+              <span>Hashes</span>
+            </button>
+
+            <button
+              type="button"
+              id="toggle-yara-strings"
+              onClick={() => setIncludeStrings((prev) => !prev)}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono flex items-center gap-1.5 cursor-pointer border transition-all ${
+                includeStrings
+                  ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-300 shadow-sm'
+                  : 'bg-black/50 border-slate-800 text-slate-500 hover:text-slate-400'
+              }`}
+            >
+              <Binary className="w-3.5 h-3.5" />
+              <span>Strings</span>
+            </button>
+
+            <button
+              type="button"
+              id="toggle-yara-c2"
+              onClick={() => setIncludeC2((prev) => !prev)}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono flex items-center gap-1.5 cursor-pointer border transition-all ${
+                includeC2
+                  ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-300 shadow-sm'
+                  : 'bg-black/50 border-slate-800 text-slate-500 hover:text-slate-400'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>C2 Endpoints</span>
+            </button>
+
+            <button
+              type="button"
+              id="toggle-yara-mutexes"
+              onClick={() => setIncludeMutexes((prev) => !prev)}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono flex items-center gap-1.5 cursor-pointer border transition-all ${
+                includeMutexes
+                  ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-300 shadow-sm'
+                  : 'bg-black/50 border-slate-800 text-slate-500 hover:text-slate-400'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Mutexes</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-yara-regenerate"
+              onClick={fetchYaraRule}
+              disabled={loading}
+              className="px-2.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] text-slate-200 hover:text-white border border-[#1c4a75] font-mono text-[11px] flex items-center gap-1 cursor-pointer transition-colors ml-1"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-cyan-400' : ''}`} />
+              <span>{loading ? 'Regenerating...' : 'Regenerate'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Status Bar */}
+        <div className="bg-[#02070e] px-5 py-2 border-b border-[#143554]/60 flex items-center justify-between text-xs font-mono shrink-0">
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1 text-slate-400 text-[11px]">
+              Indicators Bound:
+              <strong className="text-cyan-300 ml-1">{result?.indicators_count ?? 0}</strong>
+            </span>
+            <span className="text-slate-600">·</span>
+            {result?.is_valid ? (
+              <span className="flex items-center gap-1 text-emerald-400 text-[11px]">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                Valid YARA Syntax (Compiler Verified)
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-amber-400 text-[11px]">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                Unverified Syntax
+              </span>
+            )}
+          </div>
+          {error && <span className="text-rose-400 text-[11px] font-sans">⚠️ {error}</span>}
+        </div>
+
+        {/* Code Preview Area */}
+        <div className="p-4 flex-1 overflow-auto bg-black/95 min-h-[300px]">
+          <pre
+            id="yara-rule-code-preview"
+            className="font-mono text-xs text-cyan-200/95 leading-relaxed bg-[#02070e] border border-cyan-900/50 rounded-lg p-4 select-all overflow-x-auto whitespace-pre shadow-inner h-full min-h-[280px]"
+          >
+            {loading ? (
+              <div className="flex items-center justify-center h-48 text-cyan-400 gap-2">
+                <RefreshCw className="w-5 h-5 animate-spin" />
+                <span>Synthesizing YARA signatures from telemetry...</span>
+              </div>
+            ) : (
+              result?.yara_rule || '// No YARA rule generated'
+            )}
+          </pre>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="bg-[#05111d] px-5 py-3 border-t border-[#143554] flex items-center justify-between gap-3 shrink-0">
+          <div className="text-[11px] text-slate-500 font-mono">
+            Standard: YARA v4.x Compatible · Architecture Agnostic
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              id="btn-yara-copy-rule"
+              onClick={handleCopy}
+              className="px-3 py-1.5 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Copied!' : 'Copy Rule'}</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-yara-download"
+              onClick={handleDownload}
+              className="px-3 py-1.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Download .yar</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-yara-to-cyberchef"
+              onClick={handleSendCyberChef}
+              className="px-3 py-1.5 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(6,182,212,0.4)]"
+            >
+              <Zap className="w-3.5 h-3.5 text-white" />
+              <span>Send to CyberChef ↗</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

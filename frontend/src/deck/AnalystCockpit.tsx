@@ -22,9 +22,11 @@ import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, ShieldAlert, Skull, X, Crosshair } from 'lucide-react';
+import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, Shield, ShieldAlert, Skull, X, Crosshair, Zap } from 'lucide-react';
 import { generateSocTicketMarkdown, defangIndicator } from '../utils/defang';
 import { MitreAttackGridCard } from './middle/MitreAttackGridCard';
+import { YaraGeneratorModal } from './modals/YaraGeneratorModal';
+import { CyberChefQuickBakeDrawer } from './slide_over/CyberChefQuickBakeDrawer';
 
 interface RatConfigData {
   detected: boolean;
@@ -169,6 +171,9 @@ export const AnalystCockpit: React.FC = () => {
   const [showRestartModal, setShowRestartModal] = useState(false);
   const [showForkModal, setShowForkModal] = useState(false);
   const [showRuleModal, setShowRuleModal] = useState(false);
+  const [showYaraGeneratorModal, setShowYaraGeneratorModal] = useState(false);
+  const [showQuickBakeDrawer, setShowQuickBakeDrawer] = useState(false);
+  const [quickBakeInitialInput, setQuickBakeInitialInput] = useState('');
   const [isVmPaused, setIsVmPaused] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showScoreProvenance, setShowScoreProvenance] = useState(false);
@@ -1242,6 +1247,30 @@ export const AnalystCockpit: React.FC = () => {
               >
                 <span>⚡ Rules</span>
               </button>
+              <button
+                type="button"
+                id="btn-open-yara-generator"
+                onClick={() => setShowYaraGeneratorModal(true)}
+                className="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                title="Synthesize Production-Grade YARA Rule from Forensic Artifacts"
+              >
+                <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                <span>🛡️ Generate YARA</span>
+              </button>
+              <button
+                type="button"
+                id="btn-toggle-quickbake"
+                onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
+                className={`px-2 py-1 rounded border font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                  showQuickBakeDrawer
+                    ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+                    : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300 hover:text-white'
+                }`}
+                title="In-Cockpit CyberChef Quick-Bake Drawer (Base64, XOR, Defang, URL, Hex)"
+              >
+                <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                <span>🧪 Quick-Bake</span>
+              </button>
 
               {/* Inline on 2xl displays */}
               <button
@@ -1683,6 +1712,25 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showRuleModal}
         onClose={() => setShowRuleModal(false)}
         sessionId={session.id}
+      />
+      <YaraGeneratorModal
+        isOpen={showYaraGeneratorModal}
+        onClose={() => setShowYaraGeneratorModal(false)}
+        sessionId={session.id}
+        sampleName={session.sample?.name || session.id}
+        onSendToCyberChef={(payload) => {
+          if (sendPayloadToCyberChef) sendPayloadToCyberChef(payload);
+        }}
+        showToast={showToast}
+      />
+      <CyberChefQuickBakeDrawer
+        isOpen={showQuickBakeDrawer}
+        onClose={() => setShowQuickBakeDrawer(false)}
+        initialInput={quickBakeInitialInput}
+        onSendToCyberChef={(payload, recipe) => {
+          if (sendPayloadToCyberChef) sendPayloadToCyberChef(payload);
+        }}
+        showToast={showToast}
       />
       <LicenseInfoModal
         isOpen={showLicenseModal}

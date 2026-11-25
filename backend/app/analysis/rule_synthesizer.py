@@ -408,3 +408,209 @@ level: high
             rules=rules,
             validation_summary=summary,
         )
+
+    def synthesize_live_session_yara(
+        self,
+        session_id: str,
+        sample_name: str | None = None,
+        hashes: dict[str, str] | None = None,
+        strings: list[str] | None = None,
+        mutexes: list[str] | None = None,
+        c2_indicators: list[str] | None = None,
+        rule_name: str | None = None,
+        include_hashes: bool = True,
+        include_strings: bool = True,
+        include_mutexes: bool = True,
+        include_c2: bool = True,
+    ) -> dict[str, Any]:
+        """Synthesize a production-grade, syntactically verified YARA rule from live session telemetry."""
+        hashes = hashes or {}
+        strings = strings or []
+        mutexes = mutexes or []
+        c2_indicators = c2_indicators or []
+
+        # 1. Determine clean, syntactically valid rule name
+        if not rule_name:
+            safe_sample = re.sub(r"[^a-zA-Z0-9_]", "_", (sample_name or "sample").rsplit(".", 1)[0])
+            sha_snip = (hashes.get("sha256") or session_id)[:8]
+            rule_name = f"malware_{safe_sample}_{sha_snip}"
+        clean_rule_name = sanitize_yara_rule_name(rule_name)
+
+        # 2. Gather strings section
+        hash_strings: list[str] = []
+        if include_hashes:
+            if hashes.get("sha256"):
+                hash_strings.append(f'        $hash_sha256 = "{hashes["sha256"]}" ascii')
+            if hashes.get("md5"):
+                hash_strings.append(f'        $hash_md5 = "{hashes["md5"]}" ascii')
+            if hashes.get("imphash"):
+                hash_strings.append(f'        $hash_imphash = "{hashes["imphash"]}" ascii')
+
+        str_strings: list[str] = []
+        if include_strings:
+            seen_s: set[str] = set()
+            for s in strings:
+                clean_s = s.strip()
+                if len(clean_s) >= 4 and len(clean_s) <= 200 and clean_s not in seen_s:
+                    seen_s.add(clean_s)
+                    escaped = escape_yara_string(clean_s)
+                    idx = len(str_strings) + 1
+                    str_strings.append(f'        $str_{idx} = "{escaped}" ascii wide')
+                    if len(str_strings) >= 12:
+                        break
+
+        mutex_strings: list[str] = []
+        if include_mutexes:
+            seen_m: set[str] = set()
+            for m in mutexes:
+                clean_m = m.strip()
+                if len(clean_m) >= 3 and clean_m not in seen_m:
+                    seen_m.add(clean_m)
+                    escaped = escape_yara_string(clean_m)
+                    idx = len(mutex_strings) + 1
+                    mutex_strings.append(f'        $mutex_{idx} = "{escaped}" ascii wide')
+                    if len(mutex_strings) >= 6:
+                        break
+
+        c2_strings: list[str] = []
+        if include_c2:
+            seen_c: set[str] = set()
+            for c in c2_indicators:
+                clean_c = c.strip()
+                if len(clean_c) >= 4 and clean_c not in seen_c:
+                    seen_c.add(clean_c)
+                    escaped = escape_yara_string(clean_c)
+                    idx = len(c2_strings) + 1
+                    c2_strings.append(f'        $c2_{idx} = "{escaped}" ascii wide')
+                    if len(c2_strings) >= 6:
+                        break
+
+        all_rendered_strings = hash_strings + str_strings + mutex_strings + c2_strings
+        if not all_rendered_strings:
+            fallback = escape_yara_string(sample_name or session_id or "openware_malware")
+            all_rendered_strings.append(f'        $s_default = "{fallback}" ascii wide')
+
+        # 3. Dynamic syntax-safe condition
+        has_hashes = bool(hash_strings)
+        non_hash_groups: list[str] = []
+        total_non_hash = len(str_strings) + len(mutex_strings) + len(c2_strings)
+
+        if str_strings:
+            non_hash_groups.append("$str_*")
+        if mutex_strings:
+            non_hash_groups.append("$mutex_*")
+        if c2_strings:
+            non_hash_groups.append("$c2_*")
+
+        if has_hashes and non_hash_groups:
+            min_req = min(2, total_non_hash)
+            groups_joined = ", ".join(non_hash_groups)
+            condition = f"any of ($hash_*) or {min_req} of ({groups_joined})"
+        elif has_hashes and not non_hash_groups:
+            condition = "any of ($hash_*)"
+        elif not has_hashes and non_hash_groups:
+            min_req = min(2, total_non_hash)
+            groups_joined = ", ".join(non_hash_groups)
+            condition = f"{min_req} of ({groups_joined})"
+        else:
+            condition = "any of them"
+
+        # 4. Construct production YARA rule
+        strings_block = "\n".join(all_rendered_strings)
+        safe_sample_display = escape_yara_string(sample_name or "sample.bin")
+        yara_content = f"""rule {clean_rule_name} {{
+    meta:
+        description = "Production YARA rule synthesized by OpenWare MalVim"
+        author = "OpenWare MalVim SOC Detection Engine"
+        date = "{time.strftime('%Y-%m-%d')}"
+        session_id = "{session_id}"
+        sample_name = "{safe_sample_display}"
+        sha256 = "{hashes.get('sha256', '')}"
+        md5 = "{hashes.get('md5', '')}"
+        imphash = "{hashes.get('imphash', '')}"
+        rule_version = "1.0"
+    strings:
+{strings_block}
+    condition:
+        {condition}
+}}"""
+
+        # 5. Validation using yara-python if available
+        is_valid = True
+        try:
+            import yara
+            yara.compile(source=yara_content)
+            is_valid = True
+        except Exception as err:
+            logger.warning("YARA validation error: %s. Attempting fallback condition.", err)
+            fallback_content = f"""rule {clean_rule_name} {{
+    meta:
+        description = "Production YARA rule synthesized by OpenWare MalVim"
+        author = "OpenWare MalVim SOC Detection Engine"
+        date = "{time.strftime('%Y-%m-%d')}"
+        session_id = "{session_id}"
+    strings:
+{strings_block}
+    condition:
+        any of them
+}}"""
+            try:
+                import yara
+                yara.compile(source=fallback_content)
+                yara_content = fallback_content
+                is_valid = True
+            except Exception as fallback_err:
+                logger.error("YARA fallback compilation also failed: %s", fallback_err)
+                is_valid = False
+
+        indicators_count = (
+            len(hash_strings) + len(str_strings) + len(mutex_strings) + len(c2_strings)
+        )
+
+        return {
+            "session_id": session_id,
+            "rule_name": clean_rule_name,
+            "yara_rule": yara_content,
+            "indicators_count": max(1, indicators_count),
+            "is_valid": is_valid,
+        }
+
+
+def escape_yara_string(val: str) -> str:
+    """Escapes special and non-printable characters for valid YARA string literals."""
+    if not isinstance(val, str):
+        val = str(val)
+    out: list[str] = []
+    for ch in val:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\n":
+            out.append("\\n")
+        elif 32 <= ord(ch) <= 126:
+            out.append(ch)
+        else:
+            out.append(f"\\x{ord(ch):02x}")
+    return "".join(out)
+
+
+def sanitize_yara_rule_name(name: str | None, default_prefix: str = "malware_rule") -> str:
+    """Sanitizes identifier to comply with YARA rule naming conventions."""
+    if not name:
+        return f"{default_prefix}_{int(time.time())}"
+    clean = re.sub(r"[^a-zA-Z0-9_]", "_", name.strip())
+    if clean and clean[0].isdigit():
+        clean = f"rule_{clean}"
+    keywords = {
+        "rule", "meta", "strings", "condition", "and", "or", "not", "all", "any", "them",
+        "filesize", "entrypoint", "matches", "contains", "import", "true", "false", "ascii", "wide", "nocase"
+    }
+    if not clean or clean.lower() in keywords:
+        clean = f"{default_prefix}_{clean or int(time.time())}"
+    return clean[:64]
+
