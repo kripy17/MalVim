@@ -55,7 +55,11 @@ export function useTelemetryFeed(initialSessionId?: string) {
     typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('session')
       : null;
-  const activeSessionId = initialSessionId || urlSessionId || 'standby';
+  const storedSessionId =
+    typeof window !== 'undefined'
+      ? sessionStorage.getItem('malvim_active_session_id')
+      : null;
+  const activeSessionId = initialSessionId || urlSessionId || storedSessionId || 'standby';
 
   const [currentSessionId, setCurrentSessionId] = useState<string>(activeSessionId);
   const [session, setSession] = useState<SessionInfo>({
@@ -333,6 +337,11 @@ export function useTelemetryFeed(initialSessionId?: string) {
       setDroppedArtifacts([]);
       setSelectedPid(null);
       setCurrentSessionId(newSessionId);
+      try {
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('malvim_active_session_id', newSessionId);
+        }
+      } catch {}
       setIsLiveStreaming(newSessionId !== 'standby');
       setIsFinishModalOpen(false);
       setLiveVerdict(null);

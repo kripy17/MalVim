@@ -219,6 +219,7 @@ def temp_detonate_env():
     enforce_base_image_readonly(base_img)
 
     manager = SessionManager(sessions_dir=tmpdir / "sessions")
+    manager.check_host_resources = lambda *args, **kwargs: (True, {"has_enough_ram": True, "available_mb": 8192, "required_mb": 2048})
     set_manager(manager)
 
     yield tmpdir, base_img, manager

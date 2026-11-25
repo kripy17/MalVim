@@ -20,6 +20,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
+import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 interface RecipeStep {
   id: string;
@@ -363,6 +364,7 @@ export const CyberChefView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <PersistentLiveVmPill />
           {/* Mode Switcher */}
           <div className="flex items-center gap-0.5 bg-[#06101e] p-0.5 rounded border border-[#143554] text-xs font-mono mr-2">
             <button

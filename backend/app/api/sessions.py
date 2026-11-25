@@ -566,8 +566,8 @@ async def extend_session(
 
 
 @router.post("/{session_id}/terminate")
-async def terminate_session(session_id: str) -> dict[str, Any]:
-    """Terminate hypervisor execution and destroy temporary COW overlay."""
+async def terminate_session(session_id: str, request: Request = None) -> dict[str, Any]:
+    """Terminate hypervisor execution, release allocated ports, and destroy temporary COW overlay."""
     manager = get_manager()
     try:
         status_info = await manager.terminate_session(session_id)

@@ -8,6 +8,7 @@ import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
 import { CommandPalette } from './components/palette/CommandPalette';
 import { AppErrorBoundary } from './components/common/AppErrorBoundary';
 import { ToastContainer } from './components/common/ToastContainer';
+import { PersistentLiveVmPill } from './components/common/PersistentLiveVmPill';
 
 // Route-level code-splitting (Lazy Loading for sub-500kB chunks)
 const WelcomeView = React.lazy(() => import('./views/WelcomeView').then((m) => ({ default: m.WelcomeView })));
@@ -33,6 +34,7 @@ const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const {
+    session,
     showDetonateModal,
     setShowDetonateModal,
     showHotkeyHelpModal,
@@ -41,9 +43,39 @@ const AppLayout: React.FC = () => {
     showNotification,
     toasts,
     dismissToast,
+    stagedSampleFile,
+    setStagedSampleFile,
   } = useTelemetryContext();
 
   const [showCommandPalette, setShowCommandPalette] = React.useState(false);
+
+  // Fast Beacon Teardown: terminate active hypervisor session when analyst unloads/closes tab
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (
+        session &&
+        session.id &&
+        session.id !== 'standby' &&
+        session.status !== 'completed' &&
+        session.status !== 'terminating' &&
+        (session.status === 'running' || session.status === 'interacting' || session.timeRemainingSec > 0)
+      ) {
+        try {
+          const endpoint = `/api/v1/sessions/${encodeURIComponent(session.id)}/terminate`;
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(endpoint);
+          } else {
+            fetch(endpoint, { method: 'POST', keepalive: true }).catch(() => {});
+          }
+        } catch (e) {
+          console.warn('Failed to send teardown beacon:', e);
+        }
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [session]);
 
   // Cross-window and reactive theme listener
   useEffect(() => {
@@ -228,6 +260,24 @@ const AppLayout: React.FC = () => {
 
       {/* Main View Area with Suspense Lazy-Loading Fallback */}
       <main className="flex-1 h-screen overflow-hidden flex flex-col relative bg-[#060b13]">
+        {/* Global Persistent Live VM Top Bar across all views outside sandbox */}
+        {!isDetachedScreen && !location.pathname.startsWith('/sandbox') && (
+          <header className="h-10 bg-[#071321] border-b border-[#143554] px-4 flex items-center justify-between z-30 shrink-0 select-none">
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-2 text-xs font-mono text-cyan-400 font-bold uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                OpenWare SOC Workbench
+              </span>
+              <span className="text-slate-600 text-xs">|</span>
+              <span className="text-slate-400 font-mono text-xs capitalize">
+                {location.pathname.replace('/', '').replace('tools/', '').replace('-', ' ') || 'Dashboard'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <PersistentLiveVmPill />
+            </div>
+          </header>
+        )}
         <Suspense fallback={<ViewLoadingFallback />}>
           <Routes>
             <Route path="/" element={<Navigate to="/welcome" replace />} />
@@ -256,8 +306,14 @@ const AppLayout: React.FC = () => {
       {/* Global Modals */}
       <SampleUploadModal
         isOpen={showDetonateModal}
-        onClose={() => setShowDetonateModal(false)}
-        onDetonateSuccess={handleDetonateSuccess}
+        onClose={() => {
+          setStagedSampleFile(null);
+          setShowDetonateModal(false);
+        }}
+        onDetonateSuccess={(data) => {
+          setStagedSampleFile(null);
+          handleDetonateSuccess(data);
+        }}
       />
 
       <HotkeyHelpModal

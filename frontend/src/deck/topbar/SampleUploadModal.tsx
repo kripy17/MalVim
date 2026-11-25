@@ -153,7 +153,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   onClose,
   onDetonateSuccess,
 }) => {
-  const { detonateModalInitialTab, showToast } = useTelemetryContext();
+  const { detonateModalInitialTab, stagedSampleFile, setStagedSampleFile, showToast } = useTelemetryContext();
   const { isHealthy } = useBackendHealth();
   const [detonationMode, setDetonationMode] = useState<'file' | 'url'>('file');
 
@@ -162,6 +162,17 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setDetonationMode(detonateModalInitialTab);
     }
   }, [isOpen, detonateModalInitialTab]);
+
+  useEffect(() => {
+    if (isOpen && stagedSampleFile) {
+      setSelectedFile(stagedSampleFile);
+      setOsProfile(detectOs(stagedSampleFile.name));
+      setErrorMessage(null);
+      triageFile(stagedSampleFile);
+      inspectArchiveFile(stagedSampleFile, archivePassword);
+      setDetonationMode('file');
+    }
+  }, [isOpen, stagedSampleFile]);
 
   // Load detonation defaults from workbench settings
   useEffect(() => {

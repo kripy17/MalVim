@@ -2727,7 +2727,7 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 190px 200px;
       align-items: center;
       gap: 12px;
       font-size: 10.5px;
@@ -2752,7 +2752,7 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 190px 200px;
       align-items: center;
       gap: 12px;
       cursor: pointer;
@@ -3185,7 +3185,7 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 190px 200px;
       align-items: center;
       gap: 12px;
       font-size: 10.5px;
@@ -3210,7 +3210,7 @@
       border-radius: 4px;
       padding: 8px 14px;
       display: grid;
-      grid-template-columns: 28px 70px 160px 44px 130px 1fr 210px 125px;
+      grid-template-columns: 28px 70px 160px 44px 130px 1fr 190px 200px;
       align-items: center;
       gap: 12px;
       cursor: pointer;

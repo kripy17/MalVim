@@ -16,6 +16,8 @@ export interface TelemetryContextType extends TelemetryFeedReturn {
   setDetonateModalInitialTab: (tab: 'file' | 'url') => void;
   selectedProcessName: string | null;
   setSelectedProcessName: (name: string | null) => void;
+  stagedSampleFile: File | null;
+  setStagedSampleFile: (file: File | null) => void;
   // Unified Global Toast Notification System
   toasts: ToastItem[];
   showToast: (message: string, type?: ToastType, durationMs?: number) => void;
@@ -39,6 +41,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [showHotkeyHelpModal, setShowHotkeyHelpModal] = useState<boolean>(false);
   const [detonateModalInitialTab, setDetonateModalInitialTab] = useState<'file' | 'url'>('file');
   const [selectedProcessName, setSelectedProcessName] = useState<string | null>(null);
+  const [stagedSampleFile, setStagedSampleFile] = useState<File | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const dismissToast = useCallback((id: string) => {
@@ -80,6 +83,8 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     setDetonateModalInitialTab,
     selectedProcessName,
     setSelectedProcessName,
+    stagedSampleFile,
+    setStagedSampleFile,
     toasts,
     showToast,
     dismissToast,

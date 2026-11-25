@@ -19,6 +19,7 @@ import {
   HardDrive,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
+import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 interface DetonationDefaults {
   timeoutSec: number;
@@ -280,17 +281,22 @@ export const SettingsView: React.FC = () => {
     <div className="flex-1 h-screen overflow-y-auto bg-[#060b13] text-slate-200 p-6 font-sans">
       <div className="max-w-5xl mx-auto space-y-8 pb-16">
         {/* Header */}
-        <div className="border-b border-[#143554] pb-4">
-          <div className="flex items-center gap-2 text-cyan-400 font-mono text-xs uppercase tracking-wider mb-1">
-            <Sliders className="w-4 h-4" />
-            <span>SOC Workbench Configuration</span>
+        <div className="border-b border-[#143554] pb-4 flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <div className="flex items-center gap-2 text-cyan-400 font-mono text-xs uppercase tracking-wider mb-1">
+              <Sliders className="w-4 h-4" />
+              <span>SOC Workbench Configuration</span>
+            </div>
+            <h1 className="text-2xl font-bold text-white flex items-center gap-3">
+              Grounded Workbench Settings
+            </h1>
+            <p className="text-sm text-slate-400 mt-1">
+              Configure visual analyst themes, detonation defaults, host loopback bridge ports, and SIEM forwarders.
+            </p>
           </div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-            Grounded Workbench Settings
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Configure visual analyst themes, detonation defaults, host loopback bridge ports, and SIEM forwarders.
-          </p>
+          <div className="pt-2">
+            <PersistentLiveVmPill />
+          </div>
         </div>
 
         {/* Section 1: Visual Theme Engine */}

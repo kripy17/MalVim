@@ -15,6 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 interface IntelIOC {
   ioc_type: string;
@@ -162,6 +163,7 @@ export const ThreatIntelView: React.FC = () => {
 
         {/* Action Controls */}
         <div className="flex items-center gap-2">
+          <PersistentLiveVmPill />
           <button
             id="btn-copy-feed-url"
             onClick={handleCopyFeedUrl}

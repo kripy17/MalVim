@@ -22,6 +22,7 @@ import { SessionInfo, VerdictSummary } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 import { SampleUploadModal } from './SampleUploadModal';
 import { ScoreProvenancePopover } from './ScoreProvenancePopover';
+import { PersistentLiveVmPill } from '../../components/common/PersistentLiveVmPill';
 
 interface TopBarProps {
   session: SessionInfo;
@@ -218,7 +219,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* 2. Center Cluster: Unified Forensic HUD Capsule */}
-      <div className="flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5 shadow-sm divide-x divide-slate-800/80 font-mono text-xs shrink-0">
+      <div className="flex items-center gap-2">
+        <PersistentLiveVmPill />
+        <div className="flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5 shadow-sm divide-x divide-slate-800/80 font-mono text-xs shrink-0">
         {/* Segment A (Hypervisor Status) */}
         {session.status === 'interacting' || session.status === 'running' ? (
           <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-emerald-400 font-semibold text-[10px]">
@@ -318,6 +321,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* 3. Right Cluster: Action Toolbar & Utilities */}

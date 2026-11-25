@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Database, Search, Trash2, Download, Package, GitCompare, RefreshCw, X, AlertTriangle, Check, Layers } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
+import { PersistentLiveVmPill } from '../components/common/PersistentLiveVmPill';
 
 export interface VaultSessionEntry {
   session_id: string;
@@ -31,9 +32,10 @@ export interface VaultSessionEntry {
 
 export const VaultView: React.FC = () => {
   const navigate = useNavigate();
-  const { rehydrateSession, switchSession, showToast } = useTelemetryContext();
+  const { rehydrateSession, switchSession, showToast, setShowDetonateModal, setStagedSampleFile } = useTelemetryContext();
 
   const [entries, setEntries] = useState<VaultSessionEntry[]>([]);
+  const [loadingReDetonateId, setLoadingReDetonateId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilterFlyout, setShowFilterFlyout] = useState(false);
   const [filterVerdicts, setFilterVerdicts] = useState<Record<string, boolean>>({
@@ -289,22 +291,71 @@ export const VaultView: React.FC = () => {
   const handleExportSelectedBundles = async () => {
     if (selectedSessionIds.size === 0) return;
     setIsExportingBatch(true);
-    showToast(`Exporting ${selectedSessionIds.size} case bundle(s)...`);
+    showToast(`Packaging ${selectedSessionIds.size} session bundles into archive...`);
     const ids = Array.from(selectedSessionIds);
-    for (let i = 0; i < ids.length; i++) {
-      const sid = ids[i];
-      const link = document.createElement('a');
-      link.href = `/api/v1/sessions/${sid}/export/bundle`;
-      link.download = `${sid}.openware`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      if (i < ids.length - 1) {
-        await new Promise((r) => setTimeout(r, 200));
+    try {
+      const resp = await fetch('/api/v1/vault/batch_export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_ids: ids }),
+      });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `openware_vault_batch_${Date.now()}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`✓ Batch export completed: ${ids.length} bundle(s) downloaded`);
+      } else {
+        // Fallback individual download
+        for (let i = 0; i < ids.length; i++) {
+          const sid = ids[i];
+          const link = document.createElement('a');
+          link.href = `/api/v1/sessions/${sid}/export/bundle`;
+          link.download = `${sid}.openware`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          if (i < ids.length - 1) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+        showToast(`✓ Exported ${ids.length} bundle(s) successfully`);
       }
+    } catch (err: any) {
+      showToast(`✗ Batch export error: ${err.message}`);
+    } finally {
+      setIsExportingBatch(false);
     }
-    setIsExportingBatch(false);
-    showToast(`✓ Exported ${ids.length} bundle(s) successfully`);
+  };
+
+  const handleReDetonate = async (e: React.MouseEvent, entry: VaultSessionEntry) => {
+    e.stopPropagation();
+    setLoadingReDetonateId(entry.session_id);
+    showToast(`Carving archived sample for ${entry.sample_name}...`);
+    try {
+      let resp = await fetch(`/api/v1/vault/${entry.session_id}/sample`);
+      if (!resp.ok) {
+        resp = await fetch(`/api/v1/sessions/${entry.session_id}/sample`);
+      }
+      if (!resp.ok) {
+        showToast(`✗ Cannot re-detonate: sample payload was purged from vault`);
+        return;
+      }
+      const blob = await resp.blob();
+      const file = new File([blob], entry.sample_name, { type: blob.type || 'application/octet-stream' });
+      setStagedSampleFile(file);
+      setShowDetonateModal(true);
+      showToast(`✓ Pre-staged ${entry.sample_name} for re-detonation`);
+    } catch (err: any) {
+      showToast(`✗ Error staging sample: ${err.message}`);
+    } finally {
+      setLoadingReDetonateId(null);
+    }
   };
 
   const handleDownloadSample = async (e: React.MouseEvent, sessionId: string, sampleName: string) => {
@@ -613,6 +664,7 @@ export const VaultView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <PersistentLiveVmPill />
           <button
             className="hbtn"
             style={{ background: 'rgba(0, 180, 216, 0.2)', color: '#00b4d8', fontWeight: 700, borderColor: '#00b4d8' }}
@@ -1130,7 +1182,7 @@ export const VaultView: React.FC = () => {
               </div>
 
               {/* Column 6: Duration / Hashes */}
-              <div className="sub-hashes-cell">
+              <div className="sub-hashes-cell min-w-0 overflow-hidden">
                 <div className="hash-line">
                   <span className="hash-key">TIME:</span>
                   <span style={{ color: '#00b4d8', fontWeight: 700 }}>{entry.duration || '01:42'}</span>
@@ -1153,7 +1205,18 @@ export const VaultView: React.FC = () => {
               </div>
 
               {/* Column 8: Actions */}
-              <div className="sub-actions-cell flex items-center gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
+              <div className="sub-actions-cell relative z-10 shrink-0 flex items-center gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  id={`btn-redetonate-${entry.session_id}`}
+                  onClick={(e) => handleReDetonate(e, entry)}
+                  disabled={loadingReDetonateId === entry.session_id}
+                  className="px-2 py-0.5 text-[10px] bg-cyan-950/70 hover:bg-cyan-900 border border-cyan-500/60 hover:border-cyan-400 text-cyan-200 hover:text-white rounded font-mono font-bold cursor-pointer transition-colors flex items-center gap-1 shadow-sm"
+                  title="Re-Detonate this sample in another guest OS environment (1-click staged upload)"
+                >
+                  <span>{loadingReDetonateId === entry.session_id ? '⏳' : '⚡'}</span>
+                  <span>Re-Detonate</span>
+                </button>
                 <button
                   onClick={(e) => handleExportSingleBundle(e, entry.session_id)}
                   className="px-1.5 py-0.5 text-[10px] bg-cyan-950/40 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 rounded font-mono cursor-pointer transition-colors"

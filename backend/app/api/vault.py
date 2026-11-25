@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
@@ -140,6 +141,90 @@ async def get_vault_session(session_id: str) -> dict[str, Any]:
     return entry.to_dict(include_bundle=True)
 
 
+@router.get("/{session_id}/sample")
+async def get_vault_session_sample(session_id: str) -> Response:
+    """Download original sample binary from active memory, session directory, or vault bundle."""
+    from ..api.sessions import get_manager
+
+    # 1. Check active memory in SessionManager
+    manager = get_manager()
+    live_session = manager.get_session(session_id)
+    if live_session:
+        sample_name = getattr(live_session, "sample_name", None) or "sample.bin"
+        if getattr(live_session, "sample_bytes", None):
+            return Response(
+                content=live_session.sample_bytes,
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": f'attachment; filename="{sample_name}"'},
+            )
+        if getattr(live_session, "config", None) and getattr(live_session.config, "sample_path", None):
+            sp = Path(live_session.config.sample_path)
+            if sp.is_file():
+                return FileResponse(
+                    path=sp,
+                    media_type="application/octet-stream",
+                    filename=sp.name,
+                )
+
+    # 2. Check ThreatVault record
+    vault = ThreatVault.get_instance()
+    entry = vault.get_entry(session_id, include_bundle=True)
+    sample_name = entry.sample_name if entry else "sample.bin"
+
+    # 3. Check session directory on disk
+    session_dir = settings.SESSIONS_DIR / session_id
+    if session_dir.exists() and session_dir.is_dir():
+        # Check by known sample_name
+        if sample_name:
+            target_file = session_dir / sample_name
+            if target_file.is_file():
+                return FileResponse(
+                    path=target_file,
+                    media_type="application/octet-stream",
+                    filename=sample_name,
+                )
+
+        # Enumerate candidate sample files in session_dir
+        ignored_names = {
+            "report.json", "report.html", "events.parquet", "network.parquet",
+            "events.json", "network.json", "dns.log", "traffic.pcap", "screenshot.png",
+            "qemu.log", "console.log", "mitre.json", "verdict.json",
+        }
+        for f in session_dir.iterdir():
+            if f.is_file() and f.name not in ignored_names:
+                if not f.name.endswith((".openware", ".sock", ".pid", ".lock", ".log")):
+                    return FileResponse(
+                        path=f,
+                        media_type="application/octet-stream",
+                        filename=f.name,
+                    )
+
+    # 4. Check if sample is archived inside .openware bundle
+    openware_bundle = session_dir / f"{session_id}.openware"
+    if openware_bundle.exists() and openware_bundle.is_file():
+        import tarfile
+        try:
+            with tarfile.open(openware_bundle, "r:gz") as tf:
+                for member in tf.getmembers():
+                    if member.name.startswith("sample/") or member.name == sample_name:
+                        extracted = tf.extractfile(member)
+                        if extracted:
+                            data = extracted.read()
+                            base_name = Path(member.name).name or sample_name
+                            return Response(
+                                content=data,
+                                media_type="application/octet-stream",
+                                headers={"Content-Disposition": f'attachment; filename="{base_name}"'},
+                            )
+        except Exception as exc:
+            logger.debug("Failed extracting sample from .openware bundle: %s", exc)
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Sample binary for session {session_id} not found or has been purged",
+    )
+
+
 @router.delete("/clear")
 async def clear_threat_vault_history(
     request: Request,
@@ -210,6 +295,11 @@ class BatchDeleteRequest(BaseModel):
     session_ids: list[str] = Field(..., min_length=1, max_length=500, description="List of session IDs to delete")
 
 
+class BatchExportRequest(BaseModel):
+    session_ids: list[str] = Field(..., min_length=1, max_length=500, description="List of session IDs to export")
+
+
+@router.post("/batch_delete")
 @router.post("/batch/delete")
 async def batch_delete_vault_sessions(req: BatchDeleteRequest) -> dict[str, Any]:
     """Delete multiple detonation records and their on-disk telemetry concurrently."""
@@ -236,6 +326,72 @@ async def batch_delete_vault_sessions(req: BatchDeleteRequest) -> dict[str, Any]
         "deleted_sessions": deleted,
         "failed_sessions": failed,
     }
+
+
+@router.post("/batch_export")
+@router.post("/batch/export")
+async def batch_export_vault_sessions(req: BatchExportRequest) -> Response:
+    """Package multiple detonation session case bundles into a single combined ZIP archive."""
+    import io
+    import json
+    import time
+    import zipfile
+    from ..reporting.case_bundle import build_case_bundle
+
+    vault = ThreatVault.get_instance()
+    zip_buffer = io.BytesIO()
+
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        manifest_entries: list[dict[str, Any]] = []
+
+        for sid in req.session_ids:
+            entry = vault.get_entry(sid, include_bundle=True)
+            session_dir = settings.SESSIONS_DIR / sid
+
+            # 1. If on-disk session directory exists, pack .openware bundle
+            bundle_packed = False
+            if session_dir.exists() and session_dir.is_dir():
+                try:
+                    openware_path = session_dir / f"{sid}.openware"
+                    if not openware_path.exists():
+                        openware_path = build_case_bundle(session_dir, sid)
+                    if openware_path.exists():
+                        zf.writestr(f"{sid}/{sid}.openware", openware_path.read_bytes())
+                        bundle_packed = True
+                except Exception as exc:
+                    logger.warning("Could not build .openware bundle for %s: %s", sid, exc)
+
+            # 2. If .openware bundle couldn't be built or session_dir missing, export report from vault entry
+            if not bundle_packed and entry:
+                report_content = json.dumps(entry.bundle or entry.to_dict(include_bundle=True), indent=2)
+                zf.writestr(f"{sid}/report.json", report_content)
+                meta_content = json.dumps(entry.to_dict(include_bundle=False), indent=2)
+                zf.writestr(f"{sid}/metadata.json", meta_content)
+
+            manifest_entries.append({
+                "session_id": sid,
+                "sample_name": entry.sample_name if entry else "unknown",
+                "verdict_severity": entry.verdict_severity if entry else "UNKNOWN",
+                "verdict_score": entry.verdict_score if entry else 0,
+                "bundled": bundle_packed or bool(entry),
+            })
+
+        # Add top-level batch manifest
+        batch_manifest = {
+            "exported_at": time.time(),
+            "exported_at_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "total_sessions": len(req.session_ids),
+            "sessions": manifest_entries,
+        }
+        zf.writestr("batch_manifest.json", json.dumps(batch_manifest, indent=2))
+
+    zip_bytes = zip_buffer.getvalue()
+    export_filename = f"malvim_vault_batch_export_{int(time.time())}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{export_filename}"'},
+    )
 
 
 class PruneVaultRequest(BaseModel):
