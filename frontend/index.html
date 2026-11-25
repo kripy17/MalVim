@@ -7,17 +7,13 @@
     <title>OpenWare — Interactive Malware Analysis</title>
 
     <script>
-      // Pre-paint theme synchronization
-      try {
-        const savedTheme = localStorage.getItem('malvim-theme') || 'dark';
-        const savedPalette = localStorage.getItem('malvim-palette') || '';
-        document.documentElement.setAttribute('data-theme', savedTheme);
-        if (savedPalette) {
-          document.documentElement.setAttribute('data-palette', savedPalette);
-        }
-      } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      }
+      // Pre-paint theme synchronization & zero-flicker bootloader
+      (function() {
+        try {
+          var t = localStorage.getItem('malvim_theme') || localStorage.getItem('malvim-theme') || 'blueprint';
+          document.documentElement.setAttribute('data-theme', t);
+        } catch (e) {}
+      })();
     </script>
   </head>
   <body class="bg-base text-primary min-h-screen selection:bg-indigo-500/30 overflow-x-hidden">

@@ -10,6 +10,29 @@
   --bg-overlay: #101010;
   --border-subtle: #1c1c1c;
   --border-strong: #2a2a2a;
+
+  --ar-bg-shell: #000000;
+  --ar-bg-dock: #000000;
+  --ar-bg-nav: #020202;
+  --ar-bg-deck: #000000;
+  --ar-bg-surface: #040404;
+  --ar-bg-card: #050505;
+  --ar-bg-row: #000000;
+  --ar-bg-row-hover: #0a0a0a;
+  --ar-border: #1a1a1a;
+  --ar-border-light: rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="oled_black"] .sub-feed-row,
+[data-theme="pure_black"] .sub-feed-row {
+  background-color: #000000 !important;
+  border-color: #1a1a1a !important;
+}
+
+[data-theme="oled_black"] .sub-feed-row:hover,
+[data-theme="pure_black"] .sub-feed-row:hover {
+  background-color: #080808 !important;
+  border-color: #2a2a2a !important;
 }
 
 [data-theme="oled_black"] body,
@@ -27,15 +50,51 @@
 [data-theme="oled_black"] .bg-\[\#091726\],
 [data-theme="pure_black"] .bg-\[\#091726\],
 [data-theme="oled_black"] .bg-\[\#06101e\],
-[data-theme="pure_black"] .bg-\[\#06101e\] {
+[data-theme="pure_black"] .bg-\[\#06101e\],
+[data-theme="oled_black"] .bg-\[\#0B0F17\],
+[data-theme="pure_black"] .bg-\[\#0B0F17\],
+[data-theme="oled_black"] .bg-\[\#08121f\],
+[data-theme="pure_black"] .bg-\[\#08121f\],
+[data-theme="oled_black"] .bg-\[\#081524\],
+[data-theme="pure_black"] .bg-\[\#081524\],
+[data-theme="oled_black"] .bg-\[\#06121f\],
+[data-theme="pure_black"] .bg-\[\#06121f\],
+[data-theme="oled_black"] .bg-\[\#091a2b\],
+[data-theme="pure_black"] .bg-\[\#091a2b\],
+[data-theme="oled_black"] .bg-\[\#071320\],
+[data-theme="pure_black"] .bg-\[\#071320\],
+[data-theme="oled_black"] .bg-slate-950,
+[data-theme="pure_black"] .bg-slate-950,
+[data-theme="oled_black"] .bg-slate-950\/40,
+[data-theme="pure_black"] .bg-slate-950\/40,
+[data-theme="oled_black"] .bg-slate-950\/50,
+[data-theme="pure_black"] .bg-slate-950\/50,
+[data-theme="oled_black"] .bg-slate-950\/60,
+[data-theme="pure_black"] .bg-slate-950\/60,
+[data-theme="oled_black"] .bg-slate-950\/70,
+[data-theme="pure_black"] .bg-slate-950\/70,
+[data-theme="oled_black"] .bg-slate-950\/80,
+[data-theme="pure_black"] .bg-slate-950\/80,
+[data-theme="oled_black"] .bg-slate-900,
+[data-theme="pure_black"] .bg-slate-900,
+[data-theme="oled_black"] .bg-slate-900\/50,
+[data-theme="pure_black"] .bg-slate-900\/50,
+[data-theme="oled_black"] .bg-slate-900\/60,
+[data-theme="pure_black"] .bg-slate-900\/60 {
   background-color: #000000 !important;
 }
 
 [data-theme="oled_black"] .bg-\[\#0b1b2d\],
 [data-theme="pure_black"] .bg-\[\#0b1b2d\],
 [data-theme="oled_black"] .bg-\[\#0c1f33\],
-[data-theme="pure_black"] .bg-\[\#0c1f33\] {
-  background-color: #080808 !important;
+[data-theme="pure_black"] .bg-\[\#0c1f33\],
+[data-theme="oled_black"] .bg-slate-900\/70,
+[data-theme="pure_black"] .bg-slate-900\/70,
+[data-theme="oled_black"] .bg-slate-800,
+[data-theme="pure_black"] .bg-slate-800,
+[data-theme="oled_black"] .bg-slate-800\/80,
+[data-theme="pure_black"] .bg-slate-800\/80 {
+  background-color: #060606 !important;
 }
 
 [data-theme="oled_black"] .border-\[\#143554\],
@@ -43,8 +102,12 @@
 [data-theme="oled_black"] .border-\[\#1a3654\],
 [data-theme="pure_black"] .border-\[\#1a3654\],
 [data-theme="oled_black"] .border-\[\#16385a\],
-[data-theme="pure_black"] .border-\[\#16385a\] {
-  border-color: #1e1e1e !important;
+[data-theme="pure_black"] .border-\[\#16385a\],
+[data-theme="oled_black"] .border-slate-800,
+[data-theme="pure_black"] .border-slate-800,
+[data-theme="oled_black"] .border-slate-800\/80,
+[data-theme="pure_black"] .border-slate-800\/80 {
+  border-color: #1a1a1a !important;
 }
 
 /* --- TERMINAL EMERALD THEME --- */
@@ -58,17 +121,53 @@
   --border-strong: #1b5e2f;
   --signal: #10b981;
   --accent: #059669;
+
+  --ar-bg-shell: #020804;
+  --ar-bg-dock: #010502;
+  --ar-bg-nav: #030f07;
+  --ar-bg-deck: #020804;
+  --ar-bg-surface: #051409;
+  --ar-bg-card: #071f0d;
+  --ar-bg-row: #030f07;
+  --ar-bg-row-hover: #0a2b13;
+  --ar-border: #134221;
+  --ar-border-light: rgba(16, 185, 129, 0.1);
+}
+
+[data-theme="terminal_emerald"] .sub-feed-row {
+  background-color: #030f07 !important;
+  border-color: #134221 !important;
+}
+
+[data-theme="terminal_emerald"] .sub-feed-row:hover {
+  background-color: #082410 !important;
+  border-color: #1b5e2f !important;
 }
 
 [data-theme="terminal_emerald"] body,
 [data-theme="terminal_emerald"] #root,
-[data-theme="terminal_emerald"] .bg-\[\#060b13\] {
+[data-theme="terminal_emerald"] .bg-\[\#060b13\],
+[data-theme="terminal_emerald"] .bg-\[\#0B0F17\],
+[data-theme="terminal_emerald"] .bg-\[\#06121f\],
+[data-theme="terminal_emerald"] .bg-\[\#071320\],
+[data-theme="terminal_emerald"] .bg-slate-950,
+[data-theme="terminal_emerald"] .bg-slate-950\/40,
+[data-theme="terminal_emerald"] .bg-slate-950\/50,
+[data-theme="terminal_emerald"] .bg-slate-950\/60,
+[data-theme="terminal_emerald"] .bg-slate-950\/70,
+[data-theme="terminal_emerald"] .bg-slate-950\/80 {
   background-color: #020804 !important;
 }
 
 [data-theme="terminal_emerald"] .bg-\[\#071524\],
 [data-theme="terminal_emerald"] .bg-\[\#081422\],
-[data-theme="terminal_emerald"] .bg-\[\#091726\] {
+[data-theme="terminal_emerald"] .bg-\[\#091726\],
+[data-theme="terminal_emerald"] .bg-\[\#08121f\],
+[data-theme="terminal_emerald"] .bg-\[\#081524\],
+[data-theme="terminal_emerald"] .bg-\[\#091a2b\],
+[data-theme="terminal_emerald"] .bg-slate-900,
+[data-theme="terminal_emerald"] .bg-slate-900\/50,
+[data-theme="terminal_emerald"] .bg-slate-900\/60 {
   background-color: #030f07 !important;
 }
 
@@ -78,12 +177,16 @@
 }
 
 [data-theme="terminal_emerald"] .bg-\[\#0b1b2d\],
-[data-theme="terminal_emerald"] .bg-\[\#0c1f33\] {
+[data-theme="terminal_emerald"] .bg-\[\#0c1f33\],
+[data-theme="terminal_emerald"] .bg-slate-800,
+[data-theme="terminal_emerald"] .bg-slate-800\/80 {
   background-color: #082410 !important;
 }
 
 [data-theme="terminal_emerald"] .border-\[\#143554\],
 [data-theme="terminal_emerald"] .border-\[\#1a3654\],
-[data-theme="terminal_emerald"] .border-\[\#16385a\] {
+[data-theme="terminal_emerald"] .border-\[\#16385a\],
+[data-theme="terminal_emerald"] .border-slate-800,
+[data-theme="terminal_emerald"] .border-slate-800\/80 {
   border-color: #11421e !important;
 }

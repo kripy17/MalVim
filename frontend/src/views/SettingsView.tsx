@@ -211,6 +211,15 @@ export const SettingsView: React.FC = () => {
       localStorage.setItem('malvim_theme', themeId);
       localStorage.setItem('malvim-theme', themeId);
       document.documentElement.setAttribute('data-theme', themeId);
+
+      // Dispatch cross-window and in-page events for instant synchronization
+      try {
+        const channel = new BroadcastChannel('malvim_theme_channel');
+        channel.postMessage({ theme: themeId });
+        channel.close();
+      } catch {}
+      window.dispatchEvent(new CustomEvent('malvim:theme_change', { detail: { theme: themeId } }));
+
       showToast(`Applied ${themeId === 'oled_black' ? 'Pure OLED Black' : themeId === 'terminal_emerald' ? 'Terminal Emerald' : 'ANY.RUN Blueprint'} theme`);
     } catch (e) {
       console.error('Failed to save theme', e);

@@ -23,11 +23,16 @@ def isolate_test_vault(tmp_path_factory: pytest.TempPathFactory) -> Generator[Pa
 
     # Set environment variable before any modules read config
     os.environ["MALVIM_VAULT_DB_PATH"] = str(temp_db)
+    os.environ["MALVIM_TEST_AUTH_BYPASS"] = "1"
 
     # Force reset and initialize isolated vault
     ThreatVault.reset_instance()
     ThreatVault.get_instance(db_path=temp_db)
+    from app.db.audit import AuditLogger
+    AuditLogger.reset_instance()
+    AuditLogger.get_instance(db_path=temp_db)
 
     yield temp_db
 
     ThreatVault.reset_instance()
+    AuditLogger.reset_instance()

@@ -7,10 +7,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
+from ..core.auth import User, require_admin
+from ..db.audit import AuditLogger
 from ..db.vault import ThreatVault
 from ..db.vault_search import get_session_cross_pivots, search_vault_cross_pivots
 from ..integrations.webhooks import WebhookDispatcher
@@ -140,9 +142,11 @@ async def get_vault_session(session_id: str) -> dict[str, Any]:
 
 @router.delete("/clear")
 async def clear_threat_vault_history(
+    request: Request,
     older_than_days: int | None = Query(default=None, ge=1, description="Optional retention filter: clear sessions older than N days"),
+    user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Wipe Threat Vault database history and unlink associated on-disk artifacts."""
+    """Wipe Threat Vault database history and unlink associated on-disk artifacts (Administrator privileges required)."""
     import shutil
 
     vault = ThreatVault.get_instance()
@@ -158,6 +162,18 @@ async def clear_threat_vault_history(
                     cleared_artifacts += 1
                 except Exception as e:
                     logger.warning("Failed to remove session dir %s: %s", s_dir, e)
+
+    try:
+        AuditLogger.get_instance().log(
+            user_id=user.user_id,
+            role=user.role,
+            action="clear_vault",
+            endpoint="/api/v1/vault/clear",
+            status_code=200,
+            ip_address=request.client.host if request.client else "",
+        )
+    except Exception as log_err:
+        logger.debug("Failed logging clear_vault audit event: %s", log_err)
 
     return {
         "success": True,

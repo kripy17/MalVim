@@ -11,6 +11,17 @@ import App from './App';
 import './theme/tokens.css';
 import './theme/pure_black.css';
 
+// Immediate pre-mount theme synchronization
+try {
+  const initialTheme =
+    localStorage.getItem('malvim_theme') ||
+    localStorage.getItem('malvim-theme') ||
+    'blueprint';
+  document.documentElement.setAttribute('data-theme', initialTheme);
+} catch {
+  // ignore storage errors
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />

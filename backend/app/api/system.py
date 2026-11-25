@@ -6,13 +6,15 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from ..hypervisor.models import OSProfile
 from ..hypervisor.session_manager import OS_BASE_IMAGES
 from ..cli.doctor import run_doctor_checks
 from ..core.config import settings
+from ..core.auth import User, create_access_token, require_admin
+from ..db.audit import AuditLogger
 
 logger = logging.getLogger("malvim.api.system")
 
@@ -228,8 +230,11 @@ async def get_system_storage_stats() -> dict[str, Any]:
 
 
 @router.post("/clean_storage")
-async def clean_orphaned_storage() -> dict[str, Any]:
-    """Reclaim host disk space by purging orphaned overlay disks and dead QEMU socket descriptors."""
+async def clean_orphaned_storage(
+    request: Request,
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Reclaim host disk space by purging orphaned overlay disks and dead QEMU socket descriptors (Admin only)."""
     from .sessions import get_manager
     manager = get_manager()
     active_sids = set(manager._sessions.keys()) if hasattr(manager, "_sessions") else set()
@@ -273,6 +278,18 @@ async def clean_orphaned_storage() -> dict[str, Any]:
                     files_removed += 1
             except OSError:
                 pass
+
+    try:
+        AuditLogger.get_instance().log(
+            user_id=user.user_id,
+            role=user.role,
+            action="clean_storage",
+            endpoint="/api/v1/system/clean_storage",
+            status_code=200,
+            ip_address=request.client.host if request.client else "",
+        )
+    except Exception as log_err:
+        logger.debug("Failed logging clean_storage audit event: %s", log_err)
 
     return {
         "success": True,
@@ -329,10 +346,80 @@ async def get_system_resources() -> SystemResourcesResponse:
 
 
 @router.post("/reap_zombies")
-async def trigger_reap_zombies() -> dict[str, Any]:
-    """Manually invoke zombie reaper to sweep dead QEMU processes, idle sessions, and orphaned sockets."""
+async def trigger_reap_zombies(
+    request: Request,
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Manually invoke zombie reaper to sweep dead QEMU processes, idle sessions, and orphaned sockets (Admin only)."""
     from .sessions import get_manager
 
     manager = get_manager()
     res = await manager.reap_zombies()
+
+    try:
+        AuditLogger.get_instance().log(
+            user_id=user.user_id,
+            role=user.role,
+            action="reap_zombies",
+            endpoint="/api/v1/system/reap_zombies",
+            status_code=200,
+            ip_address=request.client.host if request.client else "",
+        )
+    except Exception as log_err:
+        logger.debug("Failed logging reap_zombies audit event: %s", log_err)
+
     return {"status": "ok", "summary": res}
+
+
+@router.get("/audit_logs")
+async def get_system_audit_logs(
+    limit: int = Query(100, ge=1, le=1000, description="Maximum number of audit logs to retrieve"),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Retrieve recent cryptographically verified audit log entries (Administrator privileges required)."""
+    audit_logger = AuditLogger.get_instance()
+    logs = audit_logger.get_recent(limit=limit)
+    return {
+        "status": "ok",
+        "total": len(logs),
+        "audit_logs": logs,
+    }
+
+
+class TokenRequest(BaseModel):
+    api_key: str | None = Field(None, description="API Key for automated exchange")
+    user_id: str | None = Field(None, description="Optional user identifier")
+    role: str | None = Field(None, description="Requested role ('admin' or 'analyst')")
+
+
+@router.post("/token")
+async def generate_jwt_token(payload: TokenRequest) -> dict[str, Any]:
+    """Exchange API key or credentials for a signed JWT access token."""
+    user_role = "analyst"
+    uid = payload.user_id or "analyst_user"
+
+    if payload.api_key:
+        if payload.api_key == settings.ADMIN_API_KEY:
+            user_role = "admin"
+            uid = payload.user_id or "admin_user"
+        elif payload.api_key == settings.ANALYST_API_KEY:
+            user_role = "analyst"
+            uid = payload.user_id or "analyst_user"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API Key",
+            )
+    elif payload.role == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin role requires valid admin API key",
+        )
+
+    token = create_access_token(user_id=uid, role=user_role)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "role": user_role,
+        "user_id": uid,
+    }

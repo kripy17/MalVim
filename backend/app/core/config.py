@@ -65,6 +65,14 @@ class Settings:
         )
     )
 
+    # SOC Analyst Authentication & RBAC
+    AUTH_ENABLED: bool = os.environ.get("MALVIM_AUTH_ENABLED", "true").lower() in ("true", "1", "yes")
+    ADMIN_API_KEY: str = os.environ.get("MALVIM_ADMIN_API_KEY", "openware-admin-secret-key")
+    ANALYST_API_KEY: str = os.environ.get("MALVIM_ANALYST_API_KEY", "openware-analyst-secret-key")
+    JWT_SECRET: str = os.environ.get("MALVIM_JWT_SECRET", "malvim-soc-jwt-secret-token-32bytes-hex")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRATION_HOURS: int = int(os.environ.get("MALVIM_JWT_EXPIRATION_HOURS", "24"))
+
     # Automated SOAR / SIEM Webhooks
     WEBHOOK_URL: str = os.environ.get("MALVIM_WEBHOOK_URL", "")
     WEBHOOK_FORMAT: str = os.environ.get("MALVIM_WEBHOOK_FORMAT", "auto")

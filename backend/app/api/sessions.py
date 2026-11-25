@@ -89,6 +89,19 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         session = await manager.create_session(config)
         if session.status.state != SessionState.QUEUED:
             await session.spawn()
+
+        try:
+            from ..db.audit import AuditLogger
+            AuditLogger.get_instance().log(
+                user_id="analyst",
+                role="analyst",
+                action="create_session",
+                endpoint="/api/v1/sessions",
+                status_code=201,
+            )
+        except Exception as log_err:
+            logger.debug("Failed logging create_session audit event: %s", log_err)
+
         return {
             "status": "queued" if session.status.state == SessionState.QUEUED else "created",
             "session": session.status,
@@ -234,6 +247,21 @@ async def detonate_sample(
             }
 
         await session.spawn()
+
+        try:
+            from ..db.audit import AuditLogger
+            sample_sha = static_result.hashes.get("sha256", "") if static_result and static_result.hashes else ""
+            AuditLogger.get_instance().log(
+                user_id="analyst",
+                role="analyst",
+                action="detonate_file",
+                endpoint="/api/v1/sessions/detonate",
+                status_code=201,
+                target_sha256=sample_sha,
+            )
+        except Exception as log_err:
+            logger.debug("Failed logging detonate_file audit event: %s", log_err)
+
         return {
             "status": "detonating",
             "session_id": session_id,
@@ -383,6 +411,21 @@ async def detonate_url_endpoint(
             }
 
         await session.spawn()
+
+        try:
+            from ..db.audit import AuditLogger
+            sample_sha = static_result.hashes.get("sha256", "") if static_result and static_result.hashes else ""
+            AuditLogger.get_instance().log(
+                user_id="analyst",
+                role="analyst",
+                action="detonate_file",
+                endpoint="/api/v1/sessions/detonate",
+                status_code=201,
+                target_sha256=sample_sha,
+            )
+        except Exception as log_err:
+            logger.debug("Failed logging detonate_file audit event: %s", log_err)
+
         return {
             "status": "detonating",
             "session_id": session_id,

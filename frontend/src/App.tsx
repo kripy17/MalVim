@@ -45,6 +45,45 @@ const AppLayout: React.FC = () => {
 
   const [showCommandPalette, setShowCommandPalette] = React.useState(false);
 
+  // Cross-window and reactive theme listener
+  useEffect(() => {
+    const applySavedTheme = () => {
+      try {
+        const theme =
+          localStorage.getItem('malvim_theme') ||
+          localStorage.getItem('malvim-theme') ||
+          'blueprint';
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch {}
+    };
+
+    const handleThemeEvent = (e: any) => {
+      const theme = e.detail?.theme;
+      if (theme) {
+        document.documentElement.setAttribute('data-theme', theme);
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('malvim_theme_channel');
+      channel.onmessage = (event) => {
+        if (event.data?.theme) {
+          document.documentElement.setAttribute('data-theme', event.data.theme);
+        }
+      };
+    } catch {}
+
+    window.addEventListener('malvim:theme_change', handleThemeEvent);
+    window.addEventListener('storage', applySavedTheme);
+
+    return () => {
+      window.removeEventListener('malvim:theme_change', handleThemeEvent);
+      window.removeEventListener('storage', applySavedTheme);
+      channel?.close();
+    };
+  }, []);
+
   // Expose global showPage helper for tests and external scripts
   useEffect(() => {
     (window as any).showPage = (page: string) => {
