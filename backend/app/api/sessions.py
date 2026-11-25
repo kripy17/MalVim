@@ -121,6 +121,8 @@ async def detonate_sample(
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
     os_profile: str = Form("linux_alpine"),
+    archive_password: str | None = Form(None),
+    selected_entry: str | None = Form(None),
 ) -> dict[str, Any]:
     """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
     manager = get_manager()
@@ -146,9 +148,33 @@ async def detonate_sample(
             detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
         )
 
-    filename = file.filename or "sample.bin"
+    raw_filename = file.filename or "sample.bin"
+    raw_content = await file.read()
+
+    # If archive payload extraction requested
+    if selected_entry:
+        from ..analysis.archive_extractor import extract_archive_entry
+
+        try:
+            extracted_name, extracted_bytes = extract_archive_entry(
+                raw_content,
+                filename=raw_filename,
+                entry_name=selected_entry,
+                password=archive_password or "infected",
+            )
+            filename = extracted_name
+            content = extracted_bytes
+        except Exception as exc:
+            logger.warning("Failed extracting archive entry '%s': %s", selected_entry, exc)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Archive extraction failed for '{selected_entry}': {exc}",
+            )
+    else:
+        filename = raw_filename
+        content = raw_content
+
     sample_path = session_dir / filename
-    content = await file.read()
     sample_path.write_bytes(content)
 
     # 1. Pre-detonation static analysis & Sub-Second Preflight Triage

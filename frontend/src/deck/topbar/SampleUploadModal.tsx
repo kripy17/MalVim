@@ -18,10 +18,34 @@ import {
   Layers,
   HardDrive,
   Info,
+  Archive,
+  Lock,
+  Unlock,
+  Key,
+  CheckCircle2,
 } from 'lucide-react';
 import { OSProfile, ElfTriageResult } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
 import { useBackendHealth } from '../../hooks/useBackendHealth';
+
+export interface ArchiveEntryItem {
+  filename: string;
+  size_bytes: number;
+  compressed_bytes: number;
+  is_executable: boolean;
+  is_recommended: boolean;
+  is_directory: boolean;
+}
+
+export interface ArchiveInspectionData {
+  is_archive: boolean;
+  archive_type: string;
+  is_encrypted: boolean;
+  password_valid: boolean;
+  entries: ArchiveEntryItem[];
+  recommended_entry?: string | null;
+  error?: string | null;
+}
 
 export interface OSProfileDetail {
   id: OSProfile;
@@ -195,6 +219,12 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
     requiredMb?: number;
   } | null>(null);
 
+  // Archive Payload Picker state
+  const [archiveInspection, setArchiveInspection] = useState<ArchiveInspectionData | null>(null);
+  const [isInspectingArchive, setIsInspectingArchive] = useState<boolean>(false);
+  const [archivePassword, setArchivePassword] = useState<string>('infected');
+  const [selectedArchiveEntry, setSelectedArchiveEntry] = useState<string | null>(null);
+
   // Poll waitlist queue position if session is queued
   useEffect(() => {
     if (!isQueued || !queueInfo?.sessionId) return;
@@ -252,6 +282,62 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setElfTriage(null);
     } finally {
       setIsTriagingElf(false);
+    }
+  };
+
+  const inspectArchiveFile = async (file: File, pwd: string = 'infected') => {
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const archiveExts = ['zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'tgz', 'tbz2'];
+    if (!archiveExts.includes(ext) && !file.name.includes('.tar.')) {
+      setArchiveInspection(null);
+      setSelectedArchiveEntry(null);
+      return;
+    }
+
+    setIsInspectingArchive(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('password', pwd);
+      const res = await fetch('/api/v1/analysis/inspect_archive', {
+        method: 'POST',
+        body: fd,
+      });
+      if (res.ok) {
+        const data: ArchiveInspectionData = await res.json();
+        setArchiveInspection(data);
+        if (data.recommended_entry) {
+          setSelectedArchiveEntry(data.recommended_entry);
+          setOsProfile(detectOs(data.recommended_entry));
+        } else if (data.entries?.length > 0) {
+          const firstNonDir = data.entries.find((e) => !e.is_directory);
+          if (firstNonDir) {
+            setSelectedArchiveEntry(firstNonDir.filename);
+            setOsProfile(detectOs(firstNonDir.filename));
+          }
+        }
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        setArchiveInspection({
+          is_archive: true,
+          archive_type: ext,
+          is_encrypted: true,
+          password_valid: false,
+          entries: [],
+          error: errJson.detail || 'Failed inspecting archive',
+        });
+      }
+    } catch (err: any) {
+      setArchiveInspection({
+        is_archive: true,
+        archive_type: ext,
+        is_encrypted: false,
+        password_valid: false,
+        entries: [],
+        error: err.message || 'Inspection network error',
+      });
+    } finally {
+      setIsInspectingArchive(false);
     }
   };
 
@@ -343,6 +429,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setOsProfile(detectOs(file.name));
       setErrorMessage(null);
       triageFile(file);
+      inspectArchiveFile(file, archivePassword);
     }
   };
 
@@ -353,6 +440,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
       setOsProfile(detectOs(file.name));
       setErrorMessage(null);
       triageFile(file);
+      inspectArchiveFile(file, archivePassword);
     }
   };
 
@@ -363,6 +451,8 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   };
 
   const selectShowcase = (type: 'miner' | 'stealer' | 'eicar' | 'mirai') => {
+    setArchiveInspection(null);
+    setSelectedArchiveEntry(null);
     let name = '';
     let content = '';
     let mime = 'text/x-shellscript';
@@ -477,6 +567,10 @@ echo "[+] Exfiltration payload executed."
     const formData = new FormData();
     if (detonationMode === 'file') {
       formData.append('file', selectedFile!);
+      if (archiveInspection?.is_archive && selectedArchiveEntry) {
+        formData.append('archive_password', archivePassword);
+        formData.append('selected_entry', selectedArchiveEntry);
+      }
     } else {
       formData.append('url', targetUrl.trim());
       formData.append('client_mode', clientMode);
@@ -524,8 +618,14 @@ echo "[+] Exfiltration payload executed."
     }
   };
 
+  const isArchiveValid =
+    !archiveInspection?.is_archive ||
+    (archiveInspection.password_valid && Boolean(selectedArchiveEntry));
+
   const isFormValid =
-    (detonationMode === 'file' ? Boolean(selectedFile) : Boolean(targetUrl.trim())) &&
+    (detonationMode === 'file'
+      ? Boolean(selectedFile) && isArchiveValid
+      : Boolean(targetUrl.trim())) &&
     isProfileInstalled &&
     isHealthy;
 
@@ -820,6 +920,181 @@ echo "[+] Exfiltration payload executed."
                   <span className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold shrink-0">
                     Auto-Matched
                   </span>
+                </div>
+              )}
+
+              {/* Archive Pre-Flight Inspection & Payload Picker */}
+              {isInspectingArchive && (
+                <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs font-mono flex items-center gap-2 text-amber-300">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                  <span>Inspecting archive contents &amp; validating password...</span>
+                </div>
+              )}
+
+              {archiveInspection?.is_archive && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-b from-amber-950/20 via-slate-900 to-slate-950 border border-amber-500/40 text-xs font-mono shadow-xl space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                        <Archive className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-amber-200 font-bold flex items-center gap-1.5">
+                          <span>Archive Payload Picker</span>
+                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black">
+                            {archiveInspection.archive_type.toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-sans">
+                          {archiveInspection.entries.length} items found • Select target executable for micro-VM detonation
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {archiveInspection.is_encrypted ? (
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded border flex items-center gap-1 font-semibold ${
+                            archiveInspection.password_valid
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          <Lock className="h-3 w-3" />
+                          <span>{archiveInspection.password_valid ? 'Unlocked' : 'Password Protected'}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
+                          <Unlock className="h-3 w-3 text-slate-400" />
+                          <span>Unencrypted</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Password Input & Rescan Bar */}
+                  {archiveInspection.is_encrypted && (
+                    <div className="pt-1">
+                      <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">
+                        Archive Decryption Password (Default: infected)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-500">
+                            <Key className="h-3.5 w-3.5" />
+                          </div>
+                          <input
+                            type="text"
+                            value={archivePassword}
+                            onChange={(e) => setArchivePassword(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && selectedFile) {
+                                e.preventDefault();
+                                inspectArchiveFile(selectedFile, archivePassword);
+                              }
+                            }}
+                            placeholder="Password (e.g. infected, malware, 1234)"
+                            className="w-full bg-slate-950 border border-slate-700/80 rounded-lg pl-8 pr-3 py-1.5 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isInspectingArchive || !selectedFile}
+                          onClick={() => selectedFile && inspectArchiveFile(selectedFile, archivePassword)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 active:bg-amber-700 text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm shadow-amber-900/30 cursor-pointer disabled:opacity-50"
+                        >
+                          {isInspectingArchive ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          <span>Unlock / Rescan</span>
+                        </button>
+                      </div>
+
+                      {!archiveInspection.password_valid && (
+                        <div className="mt-2 p-2 rounded-lg bg-rose-950/40 border border-rose-500/40 text-[11px] font-mono text-rose-300 flex items-center gap-1.5">
+                          <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                          <span>
+                            {archiveInspection.error || 'Password invalid. Please verify archive password.'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Interactive File Selector Table */}
+                  {archiveInspection.entries.length > 0 ? (
+                    <div className="border border-slate-800 rounded-lg overflow-hidden bg-slate-950/80">
+                      <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 text-[10px] font-mono uppercase text-slate-400 flex items-center justify-between">
+                        <span>Select Executable to Detonate</span>
+                        <span className="text-cyan-400 font-bold truncate max-w-[200px]">
+                          {selectedArchiveEntry || 'None selected'}
+                        </span>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto divide-y divide-slate-800/60 font-mono text-xs">
+                        {archiveInspection.entries.map((entry) => {
+                          const isSelected = selectedArchiveEntry === entry.filename;
+                          const isRecommended =
+                            entry.is_recommended ||
+                            archiveInspection.recommended_entry === entry.filename;
+                          return (
+                            <div
+                              key={entry.filename}
+                              onClick={() => {
+                                if (!entry.is_directory) {
+                                  setSelectedArchiveEntry(entry.filename);
+                                  setOsProfile(detectOs(entry.filename));
+                                }
+                              }}
+                              className={`px-3 py-2 flex items-center justify-between transition-colors ${
+                                entry.is_directory
+                                  ? 'opacity-40 cursor-not-allowed bg-slate-950/40'
+                                  : isSelected
+                                  ? 'bg-cyan-950/40 border-l-2 border-cyan-400 cursor-pointer text-cyan-200'
+                                  : 'hover:bg-slate-900/60 cursor-pointer text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="radio"
+                                  name="archive_selected_payload"
+                                  checked={isSelected}
+                                  disabled={entry.is_directory}
+                                  onChange={() => {
+                                    setSelectedArchiveEntry(entry.filename);
+                                    setOsProfile(detectOs(entry.filename));
+                                  }}
+                                  className="text-cyan-500 focus:ring-0"
+                                />
+                                <span className="truncate">{entry.filename}</span>
+                                {isRecommended && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold shrink-0">
+                                    RECOMMENDED
+                                  </span>
+                                )}
+                                {entry.is_executable && !isRecommended && (
+                                  <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[9px] font-semibold shrink-0">
+                                    EXEC
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 shrink-0 ml-3">
+                                {(entry.size_bytes / 1024).toFixed(1)} KB
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    archiveInspection.is_encrypted &&
+                    !archiveInspection.password_valid && (
+                      <div className="p-3 text-center text-xs text-slate-400 font-sans">
+                        Encrypted payload headers locked. Enter archive password above and click "Unlock / Rescan" to view executable files.
+                      </div>
+                    )
+                  )}
                 </div>
               )}
 

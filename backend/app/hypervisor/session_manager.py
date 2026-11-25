@@ -2337,7 +2337,12 @@ class SessionManager:
         }
         self._allocated_displays = self._allocated_displays.intersection(active_displays)
 
-        for offset in range(settings.MAX_CONCURRENT_SESSIONS):
+        if len(self._allocated_displays) >= settings.MAX_CONCURRENT_SESSIONS:
+            raise HypervisorError(
+                f"Maximum concurrent sessions ({settings.MAX_CONCURRENT_SESSIONS}) reached."
+            )
+
+        for offset in range(max(20, settings.MAX_CONCURRENT_SESSIONS * 5)):
             display = settings.VNC_DISPLAY_START + offset
             if display not in self._allocated_displays:
                 vnc_port = 5900 + display

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   ShieldAlert,
   Clock,
@@ -18,6 +19,7 @@ import {
   Search,
 } from 'lucide-react';
 import { SessionInfo, VerdictSummary } from '../../types/telemetry';
+import { useTelemetryContext } from '../../context/TelemetryContext';
 import { SampleUploadModal } from './SampleUploadModal';
 import { ScoreProvenancePopover } from './ScoreProvenancePopover';
 
@@ -78,6 +80,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenCyberChef,
   onOpenCommandPalette,
 }) => {
+  const navigate = useNavigate();
+  const { switchSession } = useTelemetryContext();
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showScorePopover, setShowScorePopover] = useState(false);
   const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
@@ -488,8 +492,32 @@ export const TopBar: React.FC<TopBarProps> = ({
         onDetonateSuccess={(data) => {
           if (onDetonateSuccess) {
             onDetonateSuccess(data);
-          } else if (typeof window !== 'undefined') {
-            window.location.search = `?session=${data.session_id}`;
+          } else {
+            const sessId = data?.session_id || (data?.session && typeof data.session === 'object' ? data.session.id : undefined);
+            const sample = data?.sample_metadata || data?.sample;
+            const isManual = Boolean(
+              data?.manual_stop ||
+              data?.session?.is_manual_stop ||
+              data?.timeout_sec === 0 ||
+              data?.session?.timeout_sec === 0 ||
+              (data?.session?.time_remaining_sec !== undefined && data.session.time_remaining_sec <= 0)
+            );
+            const timeoutVal = isManual ? -1 : (data?.session?.time_remaining_sec ?? data?.timeout_sec ?? 300);
+
+            if (sessId) {
+              switchSession(
+                sessId,
+                sample,
+                data?.vnc_port || 6080,
+                data?.os_profile || 'linux_alpine',
+                null,
+                timeoutVal,
+                isManual
+              );
+              navigate(`/sandbox?session=${sessId}`);
+            } else {
+              navigate('/sandbox');
+            }
           }
         }}
       />

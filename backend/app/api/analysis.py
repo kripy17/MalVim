@@ -16,7 +16,11 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 
-from ..analysis.archive_extractor import ArchiveExtractor
+from ..analysis.archive_extractor import (
+    ArchiveExtractor,
+    ArchiveInspectionResult,
+    inspect_archive,
+)
 from ..analysis.document_triager import triage_document
 from ..analysis.email_parser import parse_email_bytes
 from ..analysis.lnk_parser import parse_lnk_bytes
@@ -155,6 +159,34 @@ async def unpack_archive_endpoint(
     except Exception as exc:
         logger.warning("Archive unpacking error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Archive extraction failed: {exc}")
+
+
+@router.post("/inspect_archive", status_code=status.HTTP_200_OK)
+async def inspect_archive_endpoint(
+    request: Request,
+    file: UploadFile | None = File(None),
+    password: str = Form("infected"),
+) -> dict[str, Any]:
+    """Pre-flight inspection of archive contents, encryption status, and payload candidate."""
+    if file:
+        content = await file.read()
+        filename = file.filename or "sample.zip"
+    else:
+        content = await request.body()
+        filename = request.headers.get("x-filename", "sample.zip")
+        password = request.headers.get("x-password", password)
+
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty archive payload provided")
+
+    try:
+        res = inspect_archive(content, filename=filename, password=password)
+        return res.to_dict()
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
+    except Exception as exc:
+        logger.warning("Archive inspection error: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Archive inspection failed: {exc}")
 
 
 @router.post("/lnk", status_code=status.HTTP_200_OK)
