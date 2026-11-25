@@ -38,6 +38,66 @@ def _is_valid_domain(domain_str: str) -> bool:
     return True
 
 
+@router.get("/feeds")
+async def get_intel_feeds() -> dict[str, Any]:
+    """Discovery metadata registry of available threat intelligence feed endpoints and formats."""
+    vault = ThreatVault.get_instance()
+    total_iocs = 0
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) as cnt FROM vault_iocs")
+        row = cursor.fetchone()
+        if row:
+            total_iocs = row["cnt"]
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return {
+        "status": "operational",
+        "generated_at_iso": now_iso,
+        "total_indicators": total_iocs,
+        "blocklist_edl": {
+            "name": "C2 Firewall Blocklist (EDL)",
+            "url": "/api/v1/intel/blocklist.txt",
+            "format": "text/plain",
+            "compatibility": "Palo Alto EDL, Fortinet, Snort/Suricata",
+            "description": "Plaintext IP and domain blocklist feed updated in real time from malicious detonations.",
+        },
+        "search_api": {
+            "name": "Threat Intelligence Search API",
+            "url": "/api/v1/intel/search",
+            "format": "application/json",
+            "description": "Parametric search across IOC types, keywords, sample hashes, and RAT signatures.",
+        },
+        "stats_api": {
+            "name": "Threat Landscape Statistics API",
+            "url": "/api/v1/intel/stats",
+            "format": "application/json",
+            "description": "Aggregated threat intelligence metrics, RAT family distributions, and port frequencies.",
+        },
+        "feeds": [
+            {
+                "id": "blocklist_edl",
+                "name": "C2 Firewall Blocklist (EDL)",
+                "url": "/api/v1/intel/blocklist.txt",
+                "format": "text/plain",
+                "compatibility": "Palo Alto EDL, Fortinet, Snort/Suricata",
+            },
+            {
+                "id": "search_api",
+                "name": "Threat Intelligence Search API",
+                "url": "/api/v1/intel/search",
+                "format": "application/json",
+            },
+            {
+                "id": "stats_api",
+                "name": "Threat Landscape Statistics API",
+                "url": "/api/v1/intel/stats",
+                "format": "application/json",
+            },
+        ],
+    }
+
+
 @router.get("/search")
 async def search_intel(
     q: str = Query(default="", description="Search keyword, IP, domain, or hash"),

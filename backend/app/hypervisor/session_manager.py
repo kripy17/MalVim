@@ -257,6 +257,7 @@ class HypervisorSession:
         self.process_memory_maps: dict[int, list[dict[str, Any]]] = {}
         self.process_memory_dumps: dict[str, dict[str, Any]] = {}
         self.sinkholed_indicators: set[str] = set()
+        self._controlled_processes: dict[int, str] = {}
 
         # Phase P4: Honey-Vault & Anti-Analysis Evasion Radar Managers
         from ..analysis.honey_vault import HoneyVaultManager
@@ -855,12 +856,22 @@ class HypervisorSession:
 
     async def kill_process(self, pid: int) -> bool:
         """Send in-flight SIGKILL command to guest agent for target PID."""
+        self._controlled_processes[pid] = "killed"
         if not self._virtio_reader:
             return False
         return await self._virtio_reader.send_command({"action": "kill", "pid": pid})
 
     async def control_process(self, pid: int, action: str) -> bool:
         """Send in-flight process control action (suspend, resume, kill, kill_tree) to guest agent."""
+        if action == "suspend":
+            self._controlled_processes[pid] = "suspended"
+        elif action == "resume":
+            self._controlled_processes[pid] = "active"
+        elif action == "kill":
+            self._controlled_processes[pid] = "killed"
+        elif action == "kill_tree":
+            self._controlled_processes[pid] = "tree_terminated"
+
         if not self._virtio_reader:
             return False
         return await self._virtio_reader.send_command({"action": action, "pid": pid})
@@ -1690,10 +1701,22 @@ class HypervisorSession:
 
     def get_process_tree(self) -> list[ProcessNodeData]:
         """Assemble hierarchical process causality DAG."""
-        return build_process_tree(
+        tree = build_process_tree(
             events=self.events_history,
             network_sinks=self.network_sinks,
         )
+        if self._controlled_processes:
+            def _annotate(nodes: list[ProcessNodeData], inherited_status: str | None = None) -> None:
+                for node in nodes:
+                    effective_status = self._controlled_processes.get(node.pid) or inherited_status
+                    if effective_status:
+                        node.status = effective_status
+                    child_inherited = "tree_terminated" if node.status == "tree_terminated" else None
+                    if node.children:
+                        _annotate(node.children, child_inherited)
+
+            _annotate(tree)
+        return tree
 
     def get_iocs(self) -> IocBundle:
         """Aggregate and return real-time session IOC bundle."""

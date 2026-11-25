@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { X, Folder } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { ExportReportModal, DownloadSampleModal, RuleSynthesisModal } from '../components/modals';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
@@ -42,6 +43,40 @@ export const ReportView: React.FC = () => {
     timestampAnchor: 'T+12.0s',
     tags: '',
   });
+
+  const [showVaultPickerModal, setShowVaultPickerModal] = useState<boolean>(false);
+  const [vaultSessions, setVaultSessions] = useState<any[]>([]);
+  const [isLoadingVaultSessions, setIsLoadingVaultSessions] = useState<boolean>(false);
+
+  const handleOpenVaultPicker = async () => {
+    setShowVaultPickerModal(true);
+    setIsLoadingVaultSessions(true);
+    try {
+      const res = await fetch('/api/v1/vault?limit=25');
+      if (res.ok) {
+        const data = await res.json();
+        setVaultSessions(data.entries || []);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch vault sessions:', err);
+    } finally {
+      setIsLoadingVaultSessions(false);
+    }
+  };
+
+  const handleSelectVaultSession = async (entry: any) => {
+    try {
+      const res = await fetch(`/api/v1/vault/${entry.session_id}`);
+      if (res.ok) {
+        const fullData = await res.json();
+        rehydrateSession(fullData);
+      }
+    } catch {
+      // fallback
+    }
+    setShowVaultPickerModal(false);
+    navigate(`/report?session=${entry.session_id}`);
+  };
 
   useEffect(() => {
     if (!targetSessionId || targetSessionId === 'standby' || targetSessionId === session.id) {
@@ -443,6 +478,47 @@ export const ReportView: React.FC = () => {
       )}
 
       <div className="report-executive-dossier">
+        {/* Standby Mode Tactical Banner */}
+        {activeSessionId === 'standby' && (
+          <div
+            id="banner-report-standby-mode"
+            className="mb-4 bg-gradient-to-r from-amber-950/80 via-slate-900 to-cyan-950/80 border border-amber-500/40 rounded-xl p-3 px-4 shadow-xl flex items-center justify-between flex-wrap gap-3 animate-in fade-in"
+          >
+            <div className="flex items-center gap-3">
+              <span className="text-xl">⚠️</span>
+              <div>
+                <div className="text-xs font-mono font-bold text-amber-300 flex items-center gap-2">
+                  <span>Standby Mode — No Active Detonation Selected</span>
+                  <span className="text-[10px] bg-amber-500/20 text-amber-200 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono">
+                    Awaiting Telemetry
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-sans mt-0.5">
+                  Select a completed detonation session from the Threat Vault or launch a new malware detonation in the sandbox.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                id="btn-report-select-vault"
+                onClick={handleOpenVaultPicker}
+                className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-cyan-600/30 active:scale-95"
+              >
+                <span>📂 Select Session from Vault</span>
+              </button>
+              <button
+                type="button"
+                id="btn-report-detonate-sample"
+                onClick={() => navigate('/sandbox')}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+              >
+                <span>⚡ Detonate Sample</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Top Action Toolbar */}
         <div className="report-dossier-toolbar gap-3">
           <div className="toolbar-brand min-w-0">
@@ -1623,6 +1699,133 @@ export const ReportView: React.FC = () => {
                 className="px-4 py-1.5 rounded bg-[#00b4d8] hover:bg-[#0096b4] text-black font-bold cursor-pointer text-xs"
               >
                 Save Field Note
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Vault Session Selector Modal */}
+      {showVaultPickerModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowVaultPickerModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
+        >
+          <div
+            id="modal-vault-session-selector"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-2xl shadow-2xl shadow-cyan-950/40 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150 font-sans text-slate-200"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-sm">
+                  <Folder className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-bold text-slate-100 font-mono tracking-tight uppercase">
+                      Select Detonation Session
+                    </h2>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
+                      Threat Vault History
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 font-sans mt-0.5">
+                    Choose a historical detonation bundle to load its executive forensic dossier
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-close-vault-picker"
+                onClick={() => setShowVaultPickerModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                title="Close (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {isLoadingVaultSessions ? (
+                <div className="p-8 text-center text-xs font-mono text-cyan-400 animate-pulse">
+                  Loading sessions from Threat Vault...
+                </div>
+              ) : vaultSessions.length === 0 ? (
+                <div className="p-8 text-center text-xs font-mono text-slate-500">
+                  No historical sessions found in Threat Vault.
+                </div>
+              ) : (
+                vaultSessions.map((s) => {
+                  const isMal = s.verdict_severity === 'MALICIOUS' || (s.verdict_score || 0) >= 60;
+                  const isSusp = !isMal && (s.verdict_severity === 'SUSPICIOUS' || (s.verdict_score || 0) >= 30);
+                  return (
+                    <div
+                      key={s.session_id}
+                      id={`vault-picker-item-${s.session_id}`}
+                      onClick={() => handleSelectVaultSession(s)}
+                      className="p-3 rounded-xl bg-[#081220] hover:bg-[#0c1c30] border border-slate-800 hover:border-cyan-500/50 cursor-pointer transition-all flex items-center justify-between group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            isMal
+                              ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]'
+                              : isSusp
+                              ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]'
+                              : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white font-mono truncate group-hover:text-cyan-300 transition-colors">
+                            {s.sample_name || s.session_id}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 flex items-center gap-2 mt-0.5">
+                            <span className="text-slate-500">ID: {s.session_id.substring(0, 16)}...</span>
+                            <span>·</span>
+                            <span className="text-slate-400">{s.os_profile || 'linux_alpine'}</span>
+                            {s.created_at_iso && (
+                              <>
+                                <span>·</span>
+                                <span>{s.created_at_iso.split('T')[0]}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            isMal
+                              ? 'bg-rose-500/10 border border-rose-500/30 text-rose-300'
+                              : isSusp
+                              ? 'bg-amber-500/10 border border-amber-500/30 text-amber-300'
+                              : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          {s.verdict_score ?? 0}/100 {s.verdict_severity || (isMal ? 'MALICIOUS' : 'CLEAN')}
+                        </span>
+                        <span className="text-xs text-slate-500 group-hover:text-cyan-400 transition-colors">↗</span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="border-t border-slate-800/80 bg-slate-950/60 px-6 py-3.5 flex items-center justify-between text-xs font-mono text-slate-400">
+              <span>{vaultSessions.length} sessions available</span>
+              <button
+                type="button"
+                onClick={() => setShowVaultPickerModal(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs cursor-pointer"
+              >
+                Close
               </button>
             </div>
           </div>

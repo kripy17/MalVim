@@ -55,6 +55,21 @@ export const VaultView: React.FC = () => {
 
   // Selection & Batch Action State
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
+
+  // Deep IOC & Cross-Pivot Search State
+  const [deepSearchResults, setDeepSearchResults] = useState<Array<{
+    session_id: string;
+    sample_name: string;
+    sample_sha256: string;
+    ioc_type: string;
+    ioc_value: string;
+    verdict_severity: string;
+    verdict_score: number;
+    created_at?: number;
+    context?: string;
+  }>>([]);
+  const [isDeepSearching, setIsDeepSearching] = useState<boolean>(false);
+  const [forceDeepSearch, setForceDeepSearch] = useState<boolean>(false);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
   const [sessionToDelete, setSessionToDelete] = useState<string | null>(null);
   const [isDeletingBatch, setIsDeletingBatch] = useState<boolean>(false);
@@ -507,6 +522,41 @@ export const VaultView: React.FC = () => {
       });
   }, [entries, searchQuery, filterVerdicts, filterEnvs, sortBy, sortAsc]);
 
+  // Deep IOC & Cross-Pivot Search Query Effect
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 3) {
+      setDeepSearchResults([]);
+      setIsDeepSearching(false);
+      return;
+    }
+
+    if (filteredEntries.length === 0 || forceDeepSearch) {
+      let isCancelled = false;
+      setIsDeepSearching(true);
+      fetch(`/api/v1/vault/search?q=${encodeURIComponent(q)}&limit=50`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!isCancelled && data) {
+            setDeepSearchResults(data.matches || []);
+          }
+        })
+        .catch((err) => {
+          console.warn('Deep search error:', err);
+        })
+        .finally(() => {
+          if (!isCancelled) setIsDeepSearching(false);
+        });
+
+      return () => {
+        isCancelled = true;
+      };
+    } else {
+      setDeepSearchResults([]);
+      setIsDeepSearching(false);
+    }
+  }, [searchQuery, filteredEntries.length, forceDeepSearch]);
+
   const counts = useMemo(() => {
     let mal = 0, susp = 0, clean = 0;
     let win10 = 0, win7 = 0, win11 = 0, ubuntu = 0, alpine = 0;
@@ -709,9 +759,26 @@ export const VaultView: React.FC = () => {
             id="sub-filter-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Type hash or tag to search"
+            placeholder="Type hash, IP, domain, or IOC to search..."
             style={{ outline: 'none' }}
           />
+
+          {/* 1-Click Deep Search Toggle & Status */}
+          <button
+            type="button"
+            id="btn-toggle-deep-search"
+            onClick={() => setForceDeepSearch(!forceDeepSearch)}
+            className={`px-2 py-1 rounded text-[10px] font-mono font-bold mr-1.5 transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
+              forceDeepSearch || (filteredEntries.length === 0 && searchQuery.trim().length >= 3)
+                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 shadow-[0_0_8px_rgba(6,182,212,0.3)]'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-slate-700/60'
+            }`}
+            title="Deep Indicator Search across historical Threat Vault database (/api/v1/vault/search)"
+          >
+            <span>{isDeepSearching ? '⏳' : '🔍'}</span>
+            <span className="hidden sm:inline">Deep Search</span>
+          </button>
+
           <div
             className={`filter-funnel-btn ${showFilterFlyout ? 'active' : ''}`}
             id="sub-funnel-toggle"
@@ -971,40 +1038,118 @@ export const VaultView: React.FC = () => {
 
       {/* Submissions Feed Container */}
       <div className="sub-feed-container flex-1 overflow-y-auto" id="sub-feed-rows">
-        {filteredEntries.length === 0 ? (
-          <div className="sub-empty-state p-8 flex flex-col items-center justify-center text-center bg-[#091a2b]/80 border border-[#143554] rounded-lg my-6 mx-4">
-            <div className="text-3xl mb-2">⚡</div>
-            <div className="text-sm font-bold text-white mb-1">Quick Detonate Real Samples</div>
-            <div className="text-xs text-slate-400 max-w-md mb-5 leading-relaxed">
-              No matching sessions found in Threat Vault. Click any verified real sample below to launch an air-gapped microVM detonation:
+        {/* Deep Indicator & Cross-Pivot Search Matches Card */}
+        {deepSearchResults.length > 0 && (
+          <div
+            id="deep-search-results-container"
+            className="mx-4 my-3 p-4 rounded-xl bg-[#030c18] border border-cyan-500/40 shadow-xl shadow-cyan-950/30 font-mono text-xs animate-in fade-in shrink-0"
+          >
+            <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#143554]">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-bold">
+                  🔍
+                </span>
+                <div>
+                  <span className="text-white font-bold text-xs">
+                    Deep Threat Vault Search: &quot;<strong className="text-cyan-400 font-mono">{searchQuery}</strong>&quot;
+                  </span>
+                  <span className="ml-2 text-[10px] text-slate-400">
+                    ({deepSearchResults.length} indicator match{deepSearchResults.length > 1 ? 'es' : ''} across historical detonations)
+                  </span>
+                </div>
+              </div>
+              <span className="text-[10px] bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 px-2 py-0.5 rounded font-mono">
+                Indexed SQLite Pivot
+              </span>
             </div>
-            <div className="flex flex-wrap gap-3 justify-center">
-              <button
-                className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-cyan-300 border border-cyan-500/50 bg-cyan-950/40 hover:bg-cyan-900/60"
-                onClick={() => quickDetonate('stealer', 'linux_alpine')}
-              >
-                🐚 credential_stealer.sh (Alpine)
-              </button>
-              <button
-                className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-emerald-300 border border-emerald-500/50 bg-emerald-950/40 hover:bg-emerald-900/60"
-                onClick={() => quickDetonate('stealer', 'linux_ubuntu')}
-              >
-                🐧 credential_stealer.sh (Ubuntu)
-              </button>
-              <button
-                className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-amber-300 border border-amber-500/50 bg-amber-950/40 hover:bg-amber-900/60"
-                onClick={() => quickDetonate('miner', 'linux_alpine')}
-              >
-                ⛏️ crypto_miner_sim.sh (Alpine)
-              </button>
-              <button
-                className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-rose-300 border border-rose-500/50 bg-rose-950/40 hover:bg-rose-900/60"
-                onClick={() => quickDetonate('eicar', 'windows_10')}
-              >
-                🧪 eicar.com (Windows 10 / Alpine)
-              </button>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[320px] overflow-y-auto">
+              {deepSearchResults.map((m, idx) => {
+                const isMal = m.verdict_severity === 'MALICIOUS' || (m.verdict_score || 0) >= 60;
+                const isSusp = !isMal && (m.verdict_severity === 'SUSPICIOUS' || (m.verdict_score || 0) >= 30);
+                return (
+                  <div
+                    key={`${m.session_id}-${m.ioc_value}-${idx}`}
+                    id={`deep-search-item-${idx}`}
+                    onClick={() => navigate(`/sandbox?session=${encodeURIComponent(m.session_id)}`)}
+                    className="p-2.5 rounded-lg bg-[#071322] hover:bg-[#0c1f38] border border-[#143554] hover:border-cyan-400/60 cursor-pointer transition-all flex flex-col justify-between gap-2 group"
+                    title={`Jump to session ${m.session_id} in Cockpit`}
+                  >
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 uppercase font-bold shrink-0">
+                        {m.ioc_type}
+                      </span>
+                      <span
+                        className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded border ${
+                          isMal
+                            ? 'bg-rose-950/70 border-rose-500/50 text-rose-300'
+                            : isSusp
+                            ? 'bg-amber-950/70 border-amber-500/50 text-amber-300'
+                            : 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
+                        }`}
+                      >
+                        {m.verdict_score ?? 0}/100 {m.verdict_severity || (isMal ? 'MALICIOUS' : 'CLEAN')}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="text-white font-bold text-xs truncate group-hover:text-cyan-300 transition-colors">
+                        {m.ioc_value}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                        Sample: <span className="text-slate-300">{m.sample_name || 'sample.bin'}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[9.5px] text-slate-500 border-t border-[#143554]/60 pt-1.5 mt-1">
+                      <span className="font-mono truncate">ID: {m.session_id.substring(0, 12)}...</span>
+                      <span className="text-cyan-400 group-hover:underline flex items-center gap-0.5">
+                        Inspect ↗
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
+        )}
+
+        {filteredEntries.length === 0 ? (
+          deepSearchResults.length === 0 && (
+            <div className="sub-empty-state p-8 flex flex-col items-center justify-center text-center bg-[#091a2b]/80 border border-[#143554] rounded-lg my-6 mx-4">
+              <div className="text-3xl mb-2">⚡</div>
+              <div className="text-sm font-bold text-white mb-1">Quick Detonate Real Samples</div>
+              <div className="text-xs text-slate-400 max-w-md mb-5 leading-relaxed">
+                No matching sessions found in Threat Vault. Click any verified real sample below to launch an air-gapped microVM detonation:
+              </div>
+              <div className="flex flex-wrap gap-3 justify-center">
+                <button
+                  className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-cyan-300 border border-cyan-500/50 bg-cyan-950/40 hover:bg-cyan-900/60"
+                  onClick={() => quickDetonate('stealer', 'linux_alpine')}
+                >
+                  🐚 credential_stealer.sh (Alpine)
+                </button>
+                <button
+                  className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-emerald-300 border border-emerald-500/50 bg-emerald-950/40 hover:bg-emerald-900/60"
+                  onClick={() => quickDetonate('stealer', 'linux_ubuntu')}
+                >
+                  🐧 credential_stealer.sh (Ubuntu)
+                </button>
+                <button
+                  className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-amber-300 border border-amber-500/50 bg-amber-950/40 hover:bg-amber-900/60"
+                  onClick={() => quickDetonate('miner', 'linux_alpine')}
+                >
+                  ⛏️ crypto_miner_sim.sh (Alpine)
+                </button>
+                <button
+                  className="hbtn px-3 py-1.5 text-xs font-mono font-bold text-rose-300 border border-rose-500/50 bg-rose-950/40 hover:bg-rose-900/60"
+                  onClick={() => quickDetonate('eicar', 'windows_10')}
+                >
+                  🧪 eicar.com (Windows 10 / Alpine)
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           filteredEntries.map((entry) => {
           const thumb = getThumbData(entry);

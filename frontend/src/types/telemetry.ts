@@ -103,7 +103,7 @@ export interface ProcessNode {
   startTimeSec: number;
   endTimeSec: number | null;
   durationSec?: number | null;
-  status: 'running' | 'exited' | 'killed' | 'terminated';
+  status: 'running' | 'exited' | 'killed' | 'terminated' | 'suspended' | 'tree_terminated' | 'active';
   risk: EventSeverity;
   tags: string[];
   eventCount: number;

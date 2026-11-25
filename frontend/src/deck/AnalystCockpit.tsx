@@ -213,7 +213,7 @@ export const AnalystCockpit: React.FC = () => {
 
   // Poll Phase P4 Honey-Vault breaches & Anti-Analysis Evasion Radar findings
   useEffect(() => {
-    if (!session.id) {
+    if (!session.id || session.id === 'standby') {
       setHoneyVault(null);
       setEvasionRadar(null);
       return;
