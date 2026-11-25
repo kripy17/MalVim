@@ -1553,21 +1553,37 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                         (memoryDump.hex_lines[0]?.hex?.toUpperCase().startsWith('4D 5A')) ||
                         (memoryDump.hex_lines[0]?.ascii?.startsWith('MZ'))
                       ) && (
-                        <button
-                          type="button"
-                          id="btn-carve-runnable-pe"
-                          onClick={() => {
-                            if (!session?.id) return;
-                            const carveUrl = `/api/v1/sessions/${session.id}/processes/${node.pid}/carve_pe?address=${encodeURIComponent(memoryDump.start_addr)}`;
-                            window.open(carveUrl, '_blank');
-                            showToast('🛠️ Rebuilding & downloading runnable PE executable...');
-                          }}
-                          className="px-2.5 py-0.5 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-[10px] cursor-pointer transition-all shadow-[0_0_12px_rgba(16,185,129,0.5)] flex items-center gap-1 animate-pulse"
-                          title="Reconstruct in-memory PE section alignment, IAT and checksums into a 100% runnable .exe"
-                        >
-                          <Download className="w-3 h-3 text-white" />
-                          <span>🛠️ Rebuild &amp; Download Runnable EXE</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            id="btn-carve-runnable-pe"
+                            onClick={() => {
+                              if (!session?.id) return;
+                              const carveUrl = `/api/v1/sessions/${session.id}/processes/${node.pid}/carve_pe?address=${encodeURIComponent(memoryDump.start_addr)}`;
+                              window.open(carveUrl, '_blank');
+                              showToast('🛠️ Rebuilding & downloading runnable PE executable...');
+                            }}
+                            className="px-2.5 py-0.5 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-[10px] cursor-pointer transition-all shadow-[0_0_12px_rgba(16,185,129,0.5)] flex items-center gap-1 animate-pulse"
+                            title="Reconstruct in-memory PE section alignment, IAT and checksums into a 100% runnable .exe"
+                          >
+                            <Download className="w-3 h-3 text-white" />
+                            <span>🛠️ Rebuild &amp; Download Runnable EXE</span>
+                          </button>
+                          <button
+                            type="button"
+                            id="btn-cyberchef-carve-pe"
+                            onClick={() => {
+                              const hexBlob = memoryDump.hex_lines.map((l) => l.hex).join(' ');
+                              sendPayloadToCyberChef(hexBlob);
+                              showToast('🧪 Staged in-flight PE memory into CyberChef Studio (Parse_PE)');
+                              navigate('/cyberchef?recipe=Parse_PE');
+                            }}
+                            className="px-2.5 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold text-[10px] cursor-pointer transition-all flex items-center gap-1 shadow-sm"
+                            title="Inspect carved PE binary headers, sections, and import table in CyberChef"
+                          >
+                            <span>🧪 Inspect in CyberChef ↗</span>
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"

@@ -8,6 +8,8 @@ import { SampleVaultModal } from './vault/SampleVaultModal';
 import { CyberChefDrawer } from './drawers/CyberChefDrawer';
 import { PlaybackScrubber } from './playback/PlaybackScrubber';
 import { ScoreProvenancePopover } from './topbar/ScoreProvenancePopover';
+import { useTacticalHotkeys } from '../hooks/useTacticalHotkeys';
+import { KeybindingsHelpModal } from './hotkeys/KeybindingsHelpModal';
 import {
   ExportReportModal,
   MitreMatrixModal,
@@ -146,11 +148,17 @@ export const AnalystCockpit: React.FC = () => {
     showDetonateModal,
     setShowDetonateModal,
     sendPayloadToCyberChef,
+    showToast,
   } = useTelemetryContext();
 
   const [showVaultModal, setShowVaultModal] = useState(false);
   const [showCyberChef, setShowCyberChef] = useState(false);
   const [activeCausalityTab, setActiveCausalityTab] = useState<CausalityTabType>('dag');
+
+  // Tactical Keybindings & Session Modals
+  const [showKeybindingsHelpModal, setShowKeybindingsHelpModal] = useState(false);
+  const [showConfirmTerminate, setShowConfirmTerminate] = useState(false);
+  const [selectedEventIndex, setSelectedEventIndex] = useState(0);
 
   // Interactive Action Modals
   const [showExportModal, setShowExportModal] = useState(false);
@@ -536,6 +544,14 @@ export const AnalystCockpit: React.FC = () => {
 
       // Escape: dismiss modals or clear selected PID
       if (e.key === 'Escape') {
+        if (showKeybindingsHelpModal) {
+          setShowKeybindingsHelpModal(false);
+          return;
+        }
+        if (showConfirmTerminate) {
+          setShowConfirmTerminate(false);
+          return;
+        }
         if (showCyberChef) {
           setShowCyberChef(false);
           return;
@@ -558,15 +574,9 @@ export const AnalystCockpit: React.FC = () => {
         }
       }
 
-      // Tab shortcuts: 1-6
+      // Causality Tab shortcuts: 4-0 (1-3 are reserved for layout modes)
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-        if (e.key === '1') {
-          setActiveCausalityTab('dag');
-        } else if (e.key === '2') {
-          setActiveCausalityTab('events');
-        } else if (e.key === '3') {
-          setActiveCausalityTab('network');
-        } else if (e.key === '4') {
+        if (e.key === '4') {
           setActiveCausalityTab('registry');
         } else if (e.key === '5') {
           setActiveCausalityTab('iocs');
@@ -586,7 +596,76 @@ export const AnalystCockpit: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showDetonateModal, showVaultModal, showCyberChef, isFinishModalOpen, selectedPid]);
+  }, [
+    showKeybindingsHelpModal,
+    showConfirmTerminate,
+    showDetonateModal,
+    showVaultModal,
+    showCyberChef,
+    isFinishModalOpen,
+    selectedPid,
+  ]);
+
+  const handleTogglePause = useCallback(async () => {
+    if (!session?.id || session.id === 'standby') return;
+    const nextPaused = !isVmPaused;
+    try {
+      const res = await fetch(`/api/v1/sessions/${session.id}/control`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: nextPaused ? 'pause' : 'resume' }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const confirmed = Boolean(data?.is_paused ?? nextPaused);
+        setIsVmPaused(confirmed);
+        if (showToast) {
+          showToast(confirmed ? 'VM execution paused (QMP stop)' : 'VM execution resumed (QMP cont)');
+        }
+      }
+    } catch (err: any) {
+      if (showToast) showToast(err?.message || 'Failed to toggle VM pause state');
+    }
+  }, [session?.id, isVmPaused, showToast]);
+
+  const handleSendToCyberChefHotkey = useCallback(() => {
+    if (events && events.length > 0) {
+      const idx = Math.min(Math.max(selectedEventIndex, 0), events.length - 1);
+      const ev = events[idx];
+      const payload = ev
+        ? ev.target?.path || ev.target?.domain || ev.target?.addr || JSON.stringify(ev, null, 2)
+        : '';
+      if (sendPayloadToCyberChef) {
+        sendPayloadToCyberChef(payload);
+      }
+      if (showToast) {
+        showToast(`⚡ Piped event #${ev?.seq || idx + 1} to CyberChef`);
+      }
+      navigate('/cyberchef?recipe=Strings');
+    } else {
+      navigate('/cyberchef');
+    }
+  }, [events, selectedEventIndex, sendPayloadToCyberChef, showToast, navigate]);
+
+  // Tactical Vim Keybindings Hook
+  useTacticalHotkeys({
+    onSetLayout: (mode) => setLayoutMode(mode),
+    onTogglePause: handleTogglePause,
+    onOpenTerminateModal: () => setShowConfirmTerminate(true),
+    onSendToCyberChef: handleSendToCyberChefHotkey,
+    onNextEvent: () => {
+      if (events && events.length > 0) {
+        setSelectedEventIndex((prev) => Math.min(prev + 1, events.length - 1));
+      }
+    },
+    onPrevEvent: () => {
+      if (events && events.length > 0) {
+        setSelectedEventIndex((prev) => Math.max(prev - 1, 0));
+      }
+    },
+    onToggleHelpModal: () => setShowKeybindingsHelpModal((prev) => !prev),
+    enabled: !isDetachedScreen,
+  });
 
   const iocCount = useMemo(() => {
     const netCount = networkSinks.length;
@@ -1591,6 +1670,65 @@ export const AnalystCockpit: React.FC = () => {
         >
           <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{copyToast}</span>
+        </div>
+      )}
+
+      {/* Tactical Keybindings Help Modal (Vim Hotkeys) */}
+      <KeybindingsHelpModal
+        isOpen={showKeybindingsHelpModal}
+        onClose={() => setShowKeybindingsHelpModal(false)}
+      />
+
+      {/* Terminate Session Confirmation Modal (x / X hotkey) */}
+      {showConfirmTerminate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          id="modal-confirm-terminate"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-in fade-in duration-150 select-none"
+          onClick={() => setShowConfirmTerminate(false)}
+        >
+          <div
+            className="bg-[#071322] border border-rose-500/50 rounded-xl max-w-md w-full p-5 shadow-[0_0_25px_rgba(244,63,94,0.25)] flex flex-col gap-4 text-slate-200 font-sans"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 pb-3 border-b border-[#143554]">
+              <div className="w-9 h-9 rounded-lg bg-rose-950/80 border border-rose-500/60 flex items-center justify-center text-rose-400">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white tracking-wide">
+                  Terminate Micro-VM Detonation?
+                </h3>
+                <p className="text-xs text-slate-400 font-mono">
+                  Session: {session.id} ({session.sample?.name || (session as any).sampleName || 'sample'})
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed font-sans">
+              This will immediately halt QEMU micro-VM execution, dismantle memory bridges, and persist complete telemetry, PCAP traces, and generated IOCs to the Threat Vault.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#143554] font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setShowConfirmTerminate(false)}
+                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer transition-colors"
+              >
+                Cancel (Esc)
+              </button>
+              <button
+                type="button"
+                id="btn-confirm-terminate"
+                onClick={() => {
+                  setShowConfirmTerminate(false);
+                  terminateSession();
+                }}
+                className="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer transition-colors shadow-sm flex items-center gap-1.5"
+              >
+                <span>🛑 Terminate Session</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

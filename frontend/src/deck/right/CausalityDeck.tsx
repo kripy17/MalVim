@@ -168,6 +168,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           </div>
 
           <div
+            id="tab-causality-network"
             onClick={() => handleSelectTab('network')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'network' ? 'active' : ''}`}
             title="Network Sinks & Intercepted Connections"

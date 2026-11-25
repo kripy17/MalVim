@@ -194,8 +194,20 @@ const AppLayout: React.FC = () => {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(target.closest?.('#vnc-canvas, .novnc-canvas, [data-novnc], canvas, .noVNC_canvas')))
       ) {
+        return;
+      }
+
+      // If in Cockpit (/sandbox), tactical hotkeys (1-3 layout, Space pause, X terminate, C cyberchef) take precedence
+      if (location.pathname.startsWith('/sandbox')) {
+        if (e.key === '?') {
+          setShowHotkeyHelpModal((prev) => !prev);
+        } else if (e.key === 'Escape') {
+          setShowDetonateModal(false);
+          setShowHotkeyHelpModal(false);
+        }
         return;
       }
 

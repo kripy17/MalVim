@@ -959,15 +959,21 @@ async def download_session_pcap(session_id: str) -> FileResponse:
 
 
 @router.get("/{session_id}/sslkeys")
+@router.get("/{session_id}/sslkeylog")
 @router.get("/{session_id}/network/sslkeys")
 async def download_session_sslkeys(session_id: str) -> Response:
     """Download Wireshark SSLKEYLOGFILE (TLS pre-master secrets) for decrypted HTTPS inspection."""
     manager = get_manager()
     session = manager.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    if session:
+        sslkeylog_text = session.get_ssl_keylog()
+    else:
+        disk_path = manager.sessions_dir / session_id / "sslkeylog.txt"
+        if disk_path.exists():
+            sslkeylog_text = disk_path.read_text(encoding="utf-8", errors="replace")
+        else:
+            raise HTTPException(status_code=404, detail=f"SSL keylog not found for session {session_id}")
 
-    sslkeylog_text = session.get_ssl_keylog()
     return Response(
         content=sslkeylog_text,
         media_type="text/plain",

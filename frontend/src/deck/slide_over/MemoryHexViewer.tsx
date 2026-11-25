@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Download, Binary, Zap, Copy, X } from 'lucide-react';
 
 export interface MemoryHexViewerProps {
@@ -28,6 +29,7 @@ export const MemoryHexViewer: React.FC<MemoryHexViewerProps> = ({
   onClose,
   showToast,
 }) => {
+  const navigate = useNavigate();
   const isPe = React.useMemo(() => {
     if (!hexLines || hexLines.length === 0) return false;
     const firstHex = hexLines[0]?.hex || '';
@@ -70,16 +72,32 @@ export const MemoryHexViewer: React.FC<MemoryHexViewerProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           {/* Rebuild & Download Runnable EXE Button when MZ/PE header detected */}
           {isPe && (
-            <button
-              type="button"
-              id="btn-carve-runnable-pe"
-              onClick={handleCarveExecutable}
-              className="px-2.5 py-1 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-[10px] cursor-pointer transition-all flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.5)] animate-pulse"
-              title="Un-map virtual memory alignments & rebuild runnable disk executable for Ghidra / IDA"
-            >
-              <Download className="w-3.5 h-3.5 text-white" />
-              <span>🛠️ Rebuild &amp; Download Runnable EXE</span>
-            </button>
+            <>
+              <button
+                type="button"
+                id="btn-carve-runnable-pe"
+                onClick={handleCarveExecutable}
+                className="px-2.5 py-1 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-[10px] cursor-pointer transition-all flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.5)] animate-pulse"
+                title="Un-map virtual memory alignments & rebuild runnable disk executable for Ghidra / IDA"
+              >
+                <Download className="w-3.5 h-3.5 text-white" />
+                <span>🛠️ Rebuild &amp; Download Runnable EXE</span>
+              </button>
+              <button
+                type="button"
+                id="btn-cyberchef-carve-pe"
+                onClick={() => {
+                  const hexBlob = hexLines.map((l) => l.hex).join(' ');
+                  if (onSendToCyberChef) onSendToCyberChef(hexBlob);
+                  if (showToast) showToast('🧪 Staged in-flight PE memory into CyberChef Studio (Parse_PE)');
+                  navigate('/cyberchef?recipe=Parse_PE');
+                }}
+                className="px-2.5 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold text-[10px] cursor-pointer transition-all flex items-center gap-1.5 shadow-sm"
+                title="Inspect in CyberChef with Parse_PE recipe"
+              >
+                <span>🧪 Inspect in CyberChef ↗</span>
+              </button>
+            </>
           )}
 
           {onSendToCyberChef && (
