@@ -130,46 +130,54 @@ async def test_concurrency_limit_enqueues_and_auto_promotes(temp_sessions_dir):
     """When active sessions reach MAX_CONCURRENT_SESSIONS, new ones are queued and auto-promoted upon termination."""
     orig_max = settings.MAX_CONCURRENT_SESSIONS
     object.__setattr__(settings, "MAX_CONCURRENT_SESSIONS", 2)
+    mock_vm = MagicMock()
+    mock_vm.total = 32 * 1024 * 1024 * 1024
+    mock_vm.available = 16 * 1024 * 1024 * 1024
+    mock_vm.used = 16 * 1024 * 1024 * 1024
+    mock_vm.free = 16 * 1024 * 1024 * 1024
+    mock_vm.percent = 50.0
+
     try:
-        manager = SessionManager(sessions_dir=temp_sessions_dir)
+        with patch("psutil.virtual_memory", return_value=mock_vm):
+            manager = SessionManager(sessions_dir=temp_sessions_dir)
 
-        # Create 2 sessions that immediately go active
-        cfg1 = SessionConfig(session_id="sess_c1", custom_sessions_dir=temp_sessions_dir)
-        cfg2 = SessionConfig(session_id="sess_c2", custom_sessions_dir=temp_sessions_dir)
+            # Create 2 sessions that immediately go active
+            cfg1 = SessionConfig(session_id="sess_c1", custom_sessions_dir=temp_sessions_dir)
+            cfg2 = SessionConfig(session_id="sess_c2", custom_sessions_dir=temp_sessions_dir)
 
-        s1 = await manager.create_session(cfg1)
-        s2 = await manager.create_session(cfg2)
+            s1 = await manager.create_session(cfg1)
+            s2 = await manager.create_session(cfg2)
 
-        # Mark them as active
-        s1.status.state = SessionState.RUNNING
-        s2.status.state = SessionState.RUNNING
-        assert manager.active_sessions_count == 2
+            # Mark them as active
+            s1.status.state = SessionState.RUNNING
+            s2.status.state = SessionState.RUNNING
+            assert manager.active_sessions_count == 2
 
-        # 3rd session should be enqueued due to concurrency limit
-        cfg3 = SessionConfig(session_id="sess_c3", custom_sessions_dir=temp_sessions_dir)
-        s3 = await manager.create_session(cfg3)
+            # 3rd session should be enqueued due to concurrency limit
+            cfg3 = SessionConfig(session_id="sess_c3", custom_sessions_dir=temp_sessions_dir)
+            s3 = await manager.create_session(cfg3)
 
-        assert s3.status.state == SessionState.QUEUED
-        assert s3.status.queue_position == 1
-        assert s3.status.queue_reason == "max_concurrent_sessions_reached"
-        assert len(manager.get_queued_sessions()) == 1
+            assert s3.status.state == SessionState.QUEUED
+            assert s3.status.queue_position == 1
+            assert s3.status.queue_reason == "max_concurrent_sessions_reached"
+            assert len(manager.get_queued_sessions()) == 1
 
-        # Now terminate s1; this releases a slot and triggers queue worker
-        from unittest.mock import AsyncMock
-        with patch.object(s3, "initialize", new_callable=AsyncMock), patch.object(s3, "spawn", new_callable=AsyncMock):
-            await manager.terminate_session("sess_c1")
+            # Now terminate s1; this releases a slot and triggers queue worker
+            from unittest.mock import AsyncMock
+            with patch.object(s3, "initialize", new_callable=AsyncMock), patch.object(s3, "spawn", new_callable=AsyncMock):
+                await manager.terminate_session("sess_c1")
 
-            # Allow queue worker event loop tick to promote s3
-            for _ in range(20):
-                if s3.status.queue_position == 0 and len(manager.get_queued_sessions()) == 0:
-                    break
-                await asyncio.sleep(0.05)
+                # Allow queue worker event loop tick to promote s3
+                for _ in range(20):
+                    if s3.status.queue_position == 0 and len(manager.get_queued_sessions()) == 0:
+                        break
+                    await asyncio.sleep(0.05)
 
-            assert len(manager.get_queued_sessions()) == 0
-            assert s3.vnc_display > 0
-            assert s3.ws_port > 0
+                assert len(manager.get_queued_sessions()) == 0
+                assert s3.vnc_display > 0
+                assert s3.ws_port > 0
 
-        await manager.shutdown_all()
+            await manager.shutdown_all()
     finally:
         object.__setattr__(settings, "MAX_CONCURRENT_SESSIONS", orig_max)
 

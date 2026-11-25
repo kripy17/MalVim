@@ -775,6 +775,86 @@ class InGuestAgent:
         except Exception as err:
             logger.error("Error executing SIGKILL on PID %d: %s", pid, err)
 
+    def suspend_process(self, pid: int) -> None:
+        """Execute SIGSTOP on target PID to freeze execution."""
+        logger.info("Executing SIGSTOP on PID %d", pid)
+        try:
+            os.kill(pid, signal.SIGSTOP)
+            self.channel.emit({
+                "type": "process:suspend",
+                "category": "process",
+                "action": "suspend",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": pid},
+                "target": {"type": "process", "details": {"signal": "SIGSTOP", "status": "SUSPENDED"}},
+                "tags": ["process:suspended", "analyst:action"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+            logger.info("Successfully suspended PID %d", pid)
+        except Exception as err:
+            logger.error("Error executing SIGSTOP on PID %d: %s", pid, err)
+
+    def resume_process(self, pid: int) -> None:
+        """Execute SIGCONT on target PID to resume execution."""
+        logger.info("Executing SIGCONT on PID %d", pid)
+        try:
+            os.kill(pid, signal.SIGCONT)
+            self.channel.emit({
+                "type": "process:resume",
+                "category": "process",
+                "action": "resume",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": pid},
+                "target": {"type": "process", "details": {"signal": "SIGCONT", "status": "RESUMED"}},
+                "tags": ["process:resumed", "analyst:action"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
+            logger.info("Successfully resumed PID %d", pid)
+        except Exception as err:
+            logger.error("Error executing SIGCONT on PID %d: %s", pid, err)
+
+    def kill_process_tree(self, root_pid: int) -> None:
+        """Recursively terminate target PID and all its descendant child processes."""
+        logger.info("Executing recursive kill_tree on PID %d", root_pid)
+        try:
+            pids_to_kill = [root_pid]
+            try:
+                for entry in os.listdir("/proc"):
+                    if entry.isdigit():
+                        p = int(entry)
+                        try:
+                            stat_content = Path(f"/proc/{p}/stat").read_text()
+                            ppid = int(stat_content.split()[3])
+                            if ppid in pids_to_kill and p not in pids_to_kill:
+                                pids_to_kill.append(p)
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+            for p in reversed(pids_to_kill):
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except Exception:
+                    pass
+
+            self.channel.emit({
+                "type": "process:kill_tree",
+                "category": "process",
+                "action": "kill_tree",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": root_pid},
+                "target": {"type": "process", "details": {"killed_pids": pids_to_kill, "status": "TREE_TERMINATED"}},
+                "tags": ["process:kill_tree", "analyst:action"],
+                "severity": "warning",
+                "source": "virtio_serial",
+            })
+            logger.info("Successfully killed process tree rooted at %d (total: %d)", root_pid, len(pids_to_kill))
+        except Exception as err:
+            logger.error("Error executing kill_tree on PID %d: %s", root_pid, err)
+
     def emit_memory_map(self, pid: int) -> None:
         """Emit parsed memory map segments and flag RWX regions over VirtIO channel."""
         logger.info("Extracting live memory map for PID %d", pid)
@@ -1149,6 +1229,18 @@ class InGuestAgent:
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:
                                 self.kill_process(pid)
+                        elif action == "suspend":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 1:
+                                self.suspend_process(pid)
+                        elif action == "resume":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 1:
+                                self.resume_process(pid)
+                        elif action == "kill_tree":
+                            pid = int(cmd_data.get("pid", 0))
+                            if pid > 1:
+                                self.kill_process_tree(pid)
                         elif action == "dump_strings":
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:

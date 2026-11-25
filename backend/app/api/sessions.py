@@ -1139,6 +1139,62 @@ async def dump_session_process_memory(
     )
 
 
+class ProcessControlPayload(BaseModel):
+    action: str | None = None
+
+
+@router.post("/{session_id}/processes/{pid}/control")
+async def control_session_process(
+    session_id: str,
+    pid: int,
+    action: str | None = Query(default=None),
+    body: ProcessControlPayload | None = None,
+) -> dict[str, Any]:
+    """Control an in-flight guest process: suspend, resume, kill, or kill_tree."""
+    act = action or (body.action if body else None)
+    if not act:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Action is required. Must be one of: suspend, resume, kill_tree, kill",
+        )
+    if act not in ("suspend", "resume", "kill_tree", "kill"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid action '{act}'. Must be one of: suspend, resume, kill_tree, kill",
+        )
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    # Security Validation: Protect system-critical processes (PID <= 1 on Linux; PID <= 4 on Windows)
+    is_windows = bool(
+        getattr(session, "os_profile", None)
+        and "win" in str(getattr(session, "os_profile", "")).lower()
+    )
+    min_pid = 4 if is_windows else 1
+    if pid <= min_pid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot control system-critical process with PID {pid} (minimum controllable PID is {min_pid + 1})",
+        )
+
+    if hasattr(session, "control_process"):
+        await session.control_process(pid=pid, action=act)
+    elif hasattr(session, "kill_process") and act == "kill":
+        await session.kill_process(pid=pid)
+    elif getattr(session, "_virtio_reader", None):
+        await session._virtio_reader.send_command({"action": act, "pid": pid})
+
+    return {
+        "status": "ok",
+        "action": act,
+        "pid": pid,
+        "session_id": session_id,
+    }
+
+
 @router.get("/{session_id}/processes/{pid}/carve_pe")
 async def carve_session_process_pe(
     session_id: str,

@@ -87,6 +87,40 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [eventsFilter, setEventsFilter] = useState<string>('');
 
+  // Process Lifecycle Controls State
+  const [isSuspended, setIsSuspended] = useState<boolean>(false);
+  const [isSubtreeKilled, setIsSubtreeKilled] = useState<boolean>(false);
+  const [isControlling, setIsControlling] = useState<boolean>(false);
+
+  const handleProcessControl = async (action: 'suspend' | 'resume' | 'kill_tree') => {
+    if (!session?.id || session.id === 'standby' || isControlling) return;
+    setIsControlling(true);
+    try {
+      const res = await fetch(`/api/v1/sessions/${session.id}/processes/${node.pid}/control?action=${action}`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.detail || `Process control failed (${res.status})`);
+      }
+      if (action === 'suspend') {
+        setIsSuspended(true);
+        if (showToast) showToast(`⏸️ Frozen process PID ${node.pid} (SIGSTOP)`);
+      } else if (action === 'resume') {
+        setIsSuspended(false);
+        if (showToast) showToast(`▶️ Resumed process PID ${node.pid} (SIGCONT)`);
+      } else if (action === 'kill_tree') {
+        setIsSubtreeKilled(true);
+        if (onKillPid) onKillPid(node.pid);
+        if (showToast) showToast(`🛑 Terminated process subtree rooted at PID ${node.pid}`);
+      }
+    } catch (err: any) {
+      if (showToast) showToast(err?.message || `Failed to execute ${action} on PID ${node.pid}`);
+    } finally {
+      setIsControlling(false);
+    }
+  };
+
   // Memory & Strings Forensics State
   const [memorySegments, setMemorySegments] = useState<Array<{
     start: string;
@@ -629,6 +663,44 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
           >
             <span>🍳 Chef</span>
           </button>
+
+          {/* In-Flight Process Controls */}
+          {isSuspended ? (
+            <button
+              type="button"
+              id="btn-process-resume"
+              onClick={() => handleProcessControl('resume')}
+              disabled={isControlling || isSubtreeKilled || isKilled}
+              className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/50 text-emerald-300 font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+              title="Resume frozen process execution (SIGCONT / NtResumeProcess)"
+            >
+              <span>▶️ Resume</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              id="btn-process-freeze"
+              onClick={() => handleProcessControl('suspend')}
+              disabled={isControlling || isSubtreeKilled || isKilled}
+              className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/50 text-amber-300 font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+              title="Freeze process execution in-flight without terminating (SIGSTOP / NtSuspendProcess)"
+            >
+              <span>⏸️ Freeze</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            id="btn-process-kill-tree"
+            onClick={() => handleProcessControl('kill_tree')}
+            disabled={isControlling || isSubtreeKilled || isKilled}
+            className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/50 cursor-pointer disabled:opacity-50"
+            title="Recursively terminate process and all spawned descendants"
+          >
+            <XCircle className="w-3 h-3" />
+            <span>Kill Subtree</span>
+          </button>
+
           {onKillPid && !isKilled && (
             <button
               onClick={() => onKillPid(node.pid)}
@@ -793,7 +865,21 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                 <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1.5 flex-wrap mt-0.5">
                   <span>Start: <strong id="pdr-start-time" className="text-white">+{node.startTimeSec.toFixed(2)}s</strong></span>
                   <span className="text-slate-600">·</span>
-                  <span>Status: <strong id="pdr-user" className="text-white capitalize">{isKilled ? 'killed' : node.status}</strong></span>
+                  <span>
+                    Status:{' '}
+                    <strong
+                      id="pdr-user"
+                      className={`capitalize ${
+                        isSubtreeKilled || isKilled
+                          ? 'text-rose-400 font-bold'
+                          : isSuspended
+                          ? 'text-amber-400 font-bold'
+                          : 'text-white'
+                      }`}
+                    >
+                      {isSubtreeKilled ? 'tree_terminated' : isKilled ? 'killed' : isSuspended ? 'suspended' : node.status}
+                    </strong>
+                  </span>
                   <span className="text-slate-600">·</span>
                   <span>
                     Parent:{' '}

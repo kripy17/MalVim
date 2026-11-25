@@ -980,6 +980,69 @@ class WindowsAgent:
                     "severity": "info",
                 })
 
+        elif action == "suspend":
+            pid = int(cmd.get("pid", 0))
+            if pid > 4:
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["powershell.exe", "-Command", f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinAPI {{ [DllImport(\"ntdll.dll\")] public static extern uint NtSuspendProcess(IntPtr h); }}'; [WinAPI]::NtSuspendProcess($p.Handle) }}"],
+                        capture_output=True,
+                    )
+                else:
+                    try:
+                        os.kill(pid, signal.SIGSTOP)
+                    except Exception:
+                        pass
+                self.channel.emit({
+                    "type": "process:suspend",
+                    "category": "process",
+                    "action": "suspend",
+                    "actor": {"pid": pid, "exe": "win_agent.py"},
+                    "target": {"type": "process", "details": {"pid": pid, "status": "SUSPENDED"}},
+                    "severity": "info",
+                })
+
+        elif action == "resume":
+            pid = int(cmd.get("pid", 0))
+            if pid > 4:
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["powershell.exe", "-Command", f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinAPI {{ [DllImport(\"ntdll.dll\")] public static extern uint NtResumeProcess(IntPtr h); }}'; [WinAPI]::NtResumeProcess($p.Handle) }}"],
+                        capture_output=True,
+                    )
+                else:
+                    try:
+                        os.kill(pid, signal.SIGCONT)
+                    except Exception:
+                        pass
+                self.channel.emit({
+                    "type": "process:resume",
+                    "category": "process",
+                    "action": "resume",
+                    "actor": {"pid": pid, "exe": "win_agent.py"},
+                    "target": {"type": "process", "details": {"pid": pid, "status": "RESUMED"}},
+                    "severity": "info",
+                })
+
+        elif action == "kill_tree":
+            pid = int(cmd.get("pid", 0))
+            if pid > 4:
+                if sys.platform == "win32":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+                else:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except Exception:
+                        pass
+                self.channel.emit({
+                    "type": "process:kill_tree",
+                    "category": "process",
+                    "action": "kill_tree",
+                    "actor": {"pid": pid, "exe": "win_agent.py"},
+                    "target": {"type": "process", "details": {"pid": pid, "status": "TREE_TERMINATED"}},
+                    "severity": "warning",
+                })
+
         elif action == "fast_forward":
             seconds = int(cmd.get("seconds", 60))
             if sys.platform == "win32":

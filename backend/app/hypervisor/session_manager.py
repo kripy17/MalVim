@@ -859,6 +859,12 @@ class HypervisorSession:
             return False
         return await self._virtio_reader.send_command({"action": "kill", "pid": pid})
 
+    async def control_process(self, pid: int, action: str) -> bool:
+        """Send in-flight process control action (suspend, resume, kill, kill_tree) to guest agent."""
+        if not self._virtio_reader:
+            return False
+        return await self._virtio_reader.send_command({"action": action, "pid": pid})
+
     async def dump_process_strings(self, pid: int) -> bool:
         """Send dump_strings command to guest agent for target PID."""
         if not self._virtio_reader:

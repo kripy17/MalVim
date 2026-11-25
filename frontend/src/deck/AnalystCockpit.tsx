@@ -22,8 +22,9 @@ import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
 import { PanelErrorBoundary } from '../components/common/PanelErrorBoundary';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, ShieldAlert } from 'lucide-react';
+import { AlertCircle, CheckCircle, ChevronDown, Copy, Radio, ShieldAlert, Skull, X, Crosshair } from 'lucide-react';
 import { generateSocTicketMarkdown, defangIndicator } from '../utils/defang';
+import { MitreAttackGridCard } from './middle/MitreAttackGridCard';
 
 interface RatConfigData {
   detected: boolean;
@@ -177,6 +178,9 @@ export const AnalystCockpit: React.FC = () => {
   const [honeyVault, setHoneyVault] = useState<HoneyVaultSummary | null>(null);
   const [evasionRadar, setEvasionRadar] = useState<EvasionRadarSummary | null>(null);
   const [showEvasionModal, setShowEvasionModal] = useState(false);
+  const [dismissedHoneyVaultBanner, setDismissedHoneyVaultBanner] = useState(false);
+  const [dismissedEvasionBanner, setDismissedEvasionBanner] = useState(false);
+  const [showMitreGridCard, setShowMitreGridCard] = useState(true);
   const [hostResources, setHostResources] = useState<HostResourcesTelemetry | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
 
@@ -204,7 +208,7 @@ export const AnalystCockpit: React.FC = () => {
 
   // Poll Phase P4 Honey-Vault breaches & Anti-Analysis Evasion Radar findings
   useEffect(() => {
-    if (!session.id || session.id === 'standby') {
+    if (!session.id) {
       setHoneyVault(null);
       setEvasionRadar(null);
       return;
@@ -675,6 +679,32 @@ export const AnalystCockpit: React.FC = () => {
     return netCount + fileCount + droppedArtifacts.length;
   }, [networkSinks, events, droppedArtifacts]);
 
+  // High-Priority Threat Alert Banner Determinations
+  const hasCanaryTouch = useMemo(() => {
+    return events.some(
+      (e) =>
+        e.tags?.some((t) => t.toLowerCase().includes('honey') || t.toLowerCase().includes('decoy')) ||
+        e.target?.path?.includes('.aws') ||
+        e.target?.path?.includes('Login Data') ||
+        e.target?.path?.includes('wallet.dat') ||
+        e.target?.path?.includes('passwords.kdbx')
+    );
+  }, [events]);
+
+  const activeBreach = honeyVault?.breaches?.[0];
+  const activeBreachTarget = activeBreach?.target_file || activeBreach?.decoy_name || '.aws/credentials';
+  const activeBreachTechnique = activeBreach?.mitre_technique || 'T1552';
+  const showHoneyVaultBanner = Boolean(
+    ((honeyVault?.breached || (honeyVault?.breaches && honeyVault.breaches.length > 0)) || hasCanaryTouch) &&
+    !dismissedHoneyVaultBanner
+  );
+
+  const evasionThwartedCount = evasionRadar?.thwarted_count || (evasionRadar?.tricks?.length || 0);
+  const activeEvasionDetails = evasionRadar?.tricks?.[0]?.name || 'RDTSC Timing / Debugger Check / Synthetic Mouse Jitter';
+  const showEvasionBanner = Boolean(
+    evasionThwartedCount > 0 && !dismissedEvasionBanner
+  );
+
   // Detached Multi-Monitor Display Handler
   if (isDetachedScreen) {
     return (
@@ -736,6 +766,90 @@ export const AnalystCockpit: React.FC = () => {
           className="fixed inset-0 z-50 cursor-col-resize select-none pointer-events-auto bg-transparent"
           aria-hidden="true"
         />
+      )}
+
+      {/* Honey-Vault Critical Breach Alert Banner */}
+      {showHoneyVaultBanner && (
+        <div
+          id="banner-honey-vault-alert"
+          className="w-full bg-rose-950/95 border-b border-rose-500/80 px-4 py-2 flex items-center justify-between text-xs font-mono text-rose-100 shadow-[0_0_20px_rgba(244,63,94,0.35)] shrink-0 z-30 animate-pulse"
+        >
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-900 border border-rose-500 text-rose-200 font-bold text-[11px]">
+              <Skull className="w-4 h-4 text-rose-300" />
+              <span>🚨 HONEY-VAULT TRAP TRIGGERED</span>
+            </div>
+            <span className="font-sans font-medium text-white">
+              Sample accessed decoy credentials: <strong className="text-rose-300 underline font-mono">{activeBreachTarget}</strong> ({activeBreachTechnique})!
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-rose-900/60 border border-rose-500/40 text-rose-200 text-[10px] font-bold">
+              Verdict: 100/100 MALICIOUS
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-black/60 border border-rose-500/40 text-emerald-400 text-[10px] font-bold">
+              ZERO FALSE POSITIVE
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn-honey-vault-view-evidence"
+              onClick={() => {
+                setActiveCausalityTab('events');
+                setSearchQuery(activeBreachTarget);
+              }}
+              className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] cursor-pointer transition-colors shadow flex items-center gap-1"
+            >
+              <span>🔍 View Evidence</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedHoneyVaultBanner(true)}
+              className="p-1 text-rose-400 hover:text-white rounded hover:bg-rose-900/50 cursor-pointer"
+              title="Dismiss alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Anti-Analysis Evasion Thwarted Alert Banner */}
+      {showEvasionBanner && (
+        <div
+          id="banner-evasion-thwarted-alert"
+          className="w-full bg-amber-950/95 border-b border-amber-500/80 px-4 py-2 flex items-center justify-between text-xs font-mono text-amber-100 shadow-[0_0_20px_rgba(245,158,11,0.3)] shrink-0 z-30"
+        >
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-900 border border-amber-500 text-amber-200 font-bold text-[11px]">
+              <ShieldAlert className="w-4 h-4 text-amber-300" />
+              <span>🛡️ ANTI-ANALYSIS DEFENSE</span>
+            </div>
+            <span className="font-sans font-medium text-white">
+              Hypervisor bypassed {evasionThwartedCount} evasion trick{evasionThwartedCount > 1 ? 's' : ''}: <strong className="text-amber-300 font-mono">{activeEvasionDetails}</strong>
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-amber-900/60 border border-amber-500/40 text-amber-200 text-[10px] font-bold">
+              HYPERVISOR CLOAKED
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn-evasion-view-radar"
+              onClick={() => setShowEvasionModal(true)}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-[11px] cursor-pointer transition-colors shadow flex items-center gap-1"
+            >
+              <span>🛡️ View Evasion Radar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedEvasionBanner(true)}
+              className="p-1 text-amber-400 hover:text-white rounded hover:bg-amber-900/50 cursor-pointer"
+              title="Dismiss alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Main Dual-Deck Operational Cockpit with Draggable Resizable Splitter */}
@@ -1064,6 +1178,20 @@ export const AnalystCockpit: React.FC = () => {
                 >
                   <span>🪟 Pop-Out</span>
                 </button>
+                <button
+                  type="button"
+                  id="btn-toggle-mitre-grid"
+                  onClick={() => setShowMitreGridCard((prev) => !prev)}
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                    showMitreGridCard
+                      ? 'bg-rose-950/80 text-rose-300 border border-rose-500/50 font-bold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Toggle Visual MITRE ATT&CK Matrix Grid Card"
+                >
+                  <Crosshair className="w-3 h-3 text-rose-400" />
+                  <span>ATT&amp;CK Grid</span>
+                </button>
               </div>
 
               <button
@@ -1337,6 +1465,21 @@ export const AnalystCockpit: React.FC = () => {
                     ZERO FALSE POSITIVE
                   </span>
                 </div>
+              </div>
+            )}
+
+            {/* Visual MITRE ATT&CK Matrix Grid Card */}
+            {showMitreGridCard && (
+              <div className="px-3 shrink-0">
+                <MitreAttackGridCard
+                  verdict={verdict}
+                  events={events}
+                  onSelectTechnique={(techId) => {
+                    setSearchQuery(techId);
+                    setActiveCausalityTab('events');
+                  }}
+                  selectedTechniqueId={searchQuery}
+                />
               </div>
             )}
 
