@@ -1,0 +1,31 @@
+[Unit]
+Description=OpenWare (MalVim) Production Analysis Backend Service
+After=network.target
+Documentation=https://github.com/openware/openware
+
+[Service]
+Type=simple
+User=kripy
+Group=kripy
+SupplementaryGroups=kvm
+WorkingDirectory=/home/kripy/Projects/MalVim/backend
+Environment="PATH=/home/kripy/Projects/MalVim/.venv/bin:/home/kripy/.venv_py312/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/home/kripy/Projects/MalVim/backend"
+Environment="PORT=8000"
+Environment="HOST=127.0.0.1"
+Environment="MALVIM_IMAGE_DIR=/home/kripy/Projects/MalVim/guest/images"
+Environment="MALVIM_VAULT_DB_PATH=/home/kripy/.malvim/vault.db"
+Environment="MALVIM_SESSIONS_DIR=/tmp/malvim/sessions"
+
+ExecStart=/home/kripy/Projects/MalVim/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=always
+RestartSec=5s
+
+# Hardware Virtualization Access & Limits
+DeviceAllow=/dev/kvm rw
+LimitNOFILE=65535
+LimitNPROC=4096
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

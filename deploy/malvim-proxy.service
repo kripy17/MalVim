@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenWare (MalVim) Appliance Nginx Reverse Proxy Gateway
+After=network.target malvim-backend.service
+Wants=malvim-backend.service
+Documentation=https://github.com/openware/openware
+
+[Service]
+Type=forking
+ExecStartPre=/usr/sbin/nginx -t -c /home/kripy/Projects/MalVim/deploy/nginx.conf
+ExecStart=/usr/sbin/nginx -c /home/kripy/Projects/MalVim/deploy/nginx.conf
+ExecReload=/bin/kill -s HUP $MAINPID
+ExecStop=/bin/kill -s QUIT $MAINPID
+PrivateTmp=true
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

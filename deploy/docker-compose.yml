@@ -1,0 +1,39 @@
+# OpenWare (MalVim) Production Appliance Compose Stack
+# Single-command turnkey deployment with KVM hardware passthrough and persistent threat vault storage.
+
+services:
+  openware:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: openware/appliance:latest
+    container_name: openware-appliance
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    devices:
+      - "/dev/kvm:/dev/kvm"
+    volumes:
+      - ./guest/images:/app/guest/images
+      - vault_data:/app/data
+      - sessions_temp:/tmp/malvim/sessions
+    environment:
+      - MALVIM_IMAGE_DIR=/app/guest/images
+      - MALVIM_VAULT_DB_PATH=/app/data/vault.db
+      - MALVIM_SESSIONS_DIR=/tmp/malvim/sessions
+      - MALVIM_MAX_CONCURRENT_SESSIONS=16
+      - MALVIM_AUTH_ENABLED=true
+      - MALVIM_ADMIN_API_KEY=openware-admin-secret-key
+      - MALVIM_ANALYST_API_KEY=openware-analyst-secret-key
+      - MALVIM_JWT_SECRET=malvim-soc-jwt-secret-token-32bytes-hex
+    cap_add:
+      - NET_ADMIN
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+
+volumes:
+  vault_data:
+    name: openware_vault_data
+  sessions_temp:
+    name: openware_sessions_temp
