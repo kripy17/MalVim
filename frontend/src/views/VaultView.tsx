@@ -36,7 +36,18 @@ export const VaultView: React.FC = () => {
   const [entries, setEntries] = useState<VaultSessionEntry[]>([]);
   const [loadingReDetonateId, setLoadingReDetonateId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
   const [showFilterFlyout, setShowFilterFlyout] = useState(false);
+
+  // 150ms search debounce
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const [filterVerdicts, setFilterVerdicts] = useState<Record<string, boolean>>({
     Malicious: true,
     Suspicious: true,
@@ -482,9 +493,9 @@ export const VaultView: React.FC = () => {
   const filteredEntries = useMemo(() => {
     return entries
       .filter((entry) => {
-        // Text search
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
+        // Text search with debounce
+        if (debouncedQuery.trim()) {
+          const q = debouncedQuery.toLowerCase();
           const matchesName = entry.sample_name.toLowerCase().includes(q);
           const matchesSha = entry.sample_sha256.toLowerCase().includes(q);
           const matchesTags = entry.tags?.some((t) => t.toLowerCase().includes(q));
@@ -519,11 +530,28 @@ export const VaultView: React.FC = () => {
         else if (sortBy === 'duration') cmp = (a.duration || '').localeCompare(b.duration || '');
         return sortAsc ? cmp : -cmp;
       });
-  }, [entries, searchQuery, filterVerdicts, filterEnvs, sortBy, sortAsc]);
+  }, [entries, debouncedQuery, filterVerdicts, filterEnvs, sortBy, sortAsc]);
+
+  // True Pagination Metrics & Slices
+  const totalFiltered = filteredEntries.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
+  // Auto-clamp page if filter narrows results
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [totalPages, currentPage]);
+
+  const paginatedEntries = useMemo(() => {
+    const start = (safeCurrentPage - 1) * pageSize;
+    return filteredEntries.slice(start, start + pageSize);
+  }, [filteredEntries, safeCurrentPage, pageSize]);
 
   // Deep IOC & Cross-Pivot Search Query Effect
   useEffect(() => {
-    const q = searchQuery.trim();
+    const q = debouncedQuery.trim();
     if (q.length < 3) {
       setDeepSearchResults([]);
       setIsDeepSearching(false);
@@ -554,7 +582,7 @@ export const VaultView: React.FC = () => {
       setDeepSearchResults([]);
       setIsDeepSearching(false);
     }
-  }, [searchQuery, filteredEntries.length, forceDeepSearch]);
+  }, [debouncedQuery, filteredEntries.length, forceDeepSearch]);
 
   const counts = useMemo(() => {
     let mal = 0, susp = 0, clean = 0;
@@ -1149,7 +1177,7 @@ export const VaultView: React.FC = () => {
             </div>
           )
         ) : (
-          filteredEntries.map((entry) => {
+          paginatedEntries.map((entry) => {
           const thumb = getThumbData(entry);
           const isMal = entry.verdict_severity === 'MALICIOUS' || entry.verdict_score >= 70;
           const isSusp = entry.verdict_severity === 'SUSPICIOUS' || (entry.verdict_score >= 30 && entry.verdict_score < 70);
@@ -1200,7 +1228,7 @@ export const VaultView: React.FC = () => {
                     {entry.duration || '02:00'}
                   </span>
                 </div>
-                <div className="sub-thumb-tooltip">
+                <div className="sub-thumb-tooltip" id={`thumb-tooltip-${entry.session_id}`}>
                   <div
                     style={{
                       height: '24px',
@@ -1213,9 +1241,10 @@ export const VaultView: React.FC = () => {
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      flexShrink: 0,
                     }}
                   >
-                    <span>DESKTOP SNAPSHOT</span>
+                    <span className="flex items-center gap-1"><span>🖥️</span> <span>DESKTOP PREVIEW</span></span>
                     <span style={{ color: isMal ? '#e74c3c' : isSusp ? '#f39c12' : '#2ecc71', fontWeight: 800 }}>
                       {entry.verdict_severity} ({entry.verdict_score}/100)
                     </span>
@@ -1223,28 +1252,43 @@ export const VaultView: React.FC = () => {
                   <div
                     style={{
                       flex: 1,
-                      background:
-                        thumb.type === 'ransom'
-                          ? 'radial-gradient(circle, #5a0d0d 0%, #1a0202 100%)'
-                          : thumb.type === 'phish'
-                          ? '#0c2338'
-                          : thumb.type === 'script'
-                          ? '#01121c'
-                          : '#0a3d62',
+                      position: 'relative',
+                      background: '#02050b',
                       display: 'flex',
-                      flexDirection: 'column',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      padding: '10px',
-                      textAlign: 'center',
+                      overflow: 'hidden',
                     }}
                   >
-                    <div style={{ fontSize: '26px' }}>{thumb.icon}</div>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#ff7d86', marginTop: '4px' }}>
-                      {thumb.title}
-                    </div>
-                    <div style={{ fontSize: '9.5px', color: '#cfddec', marginTop: '2px' }}>
-                      {thumb.note}
+                    <img
+                      src={`/api/v1/vault/${entry.session_id}/screenshot`}
+                      alt={`Desktop preview for ${entry.sample_name}`}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLElement).style.display = 'none';
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '10px',
+                        textAlign: 'center',
+                        zIndex: -1,
+                      }}
+                    >
+                      <div style={{ fontSize: '26px' }}>{thumb.icon}</div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#ff7d86', marginTop: '4px' }}>
+                        {thumb.title}
+                      </div>
+                      <div style={{ fontSize: '9.5px', color: '#cfddec', marginTop: '2px' }}>
+                        {thumb.note}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1347,7 +1391,7 @@ export const VaultView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Column 8: Actions */}
+              {/* Column 8: Actions with Pivot Buttons */}
               <div className="sub-actions-cell relative z-10 shrink-0 flex items-center gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
@@ -1359,6 +1403,30 @@ export const VaultView: React.FC = () => {
                 >
                   <span>{loadingReDetonateId === entry.session_id ? '⏳' : '⚡'}</span>
                   <span>Re-Detonate</span>
+                </button>
+                <button
+                  type="button"
+                  id={`btn-cyberchef-${entry.session_id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/cyberchef?input=${encodeURIComponent(entry.sample_sha256)}`);
+                  }}
+                  className="px-1.5 py-0.5 text-[10px] bg-indigo-950/50 hover:bg-indigo-900 border border-indigo-500/50 text-indigo-300 rounded font-mono cursor-pointer transition-colors flex items-center gap-0.5"
+                  title="Pivot SHA-256 into CyberChef Studio"
+                >
+                  <span>⚡ CyberChef</span>
+                </button>
+                <button
+                  type="button"
+                  id={`btn-intel-${entry.session_id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/intel?query=${encodeURIComponent(entry.sample_sha256)}`);
+                  }}
+                  className="px-1.5 py-0.5 text-[10px] bg-amber-950/50 hover:bg-amber-900 border border-amber-500/50 text-amber-300 rounded font-mono cursor-pointer transition-colors flex items-center gap-0.5"
+                  title="Search Threat Intel for sample SHA-256"
+                >
+                  <span>🔍 Intel</span>
                 </button>
                 <button
                   onClick={(e) => handleExportSingleBundle(e, entry.session_id)}
@@ -1388,12 +1456,61 @@ export const VaultView: React.FC = () => {
       )}
       </div>
 
-      {/* Centered Pagination Strip */}
-      <div className="sub-pagination-strip mt-2">
-        <div className="sub-pag-pill">
-          <button className="sub-pag-btn">‹</button>
-          <span>{`1 OF ${Math.max(1, Math.ceil(filteredEntries.length / 20))}`}</span>
-          <button className="sub-pag-btn">›</button>
+      {/* Interactive True Pagination Toolbar */}
+      <div className="sub-pagination-strip mt-3 py-2.5 px-4 bg-[#030712] border border-[#143554] rounded-xl flex items-center justify-between gap-4 flex-wrap text-xs font-mono text-slate-400 select-none shadow-lg">
+        <div className="flex items-center gap-2">
+          <span>
+            Showing <strong className="text-white">{totalFiltered === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1}</strong> - <strong className="text-white">{Math.min(safeCurrentPage * pageSize, totalFiltered)}</strong> of <strong className="text-cyan-400">{totalFiltered}</strong> sessions
+          </span>
+          {selectedSessionIds.size > 0 && (
+            <span className="text-[11px] text-cyan-400 bg-cyan-950/50 px-2 py-0.5 rounded border border-cyan-500/30">
+              ({selectedSessionIds.size} selected)
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            id="btn-pagination-prev"
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            disabled={safeCurrentPage <= 1}
+            className="px-2.5 py-1 rounded bg-[#071322] hover:bg-[#0c1f38] border border-[#143554] text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center gap-1"
+          >
+            ‹ Prev
+          </button>
+
+          <span className="px-3 py-1 rounded bg-[#071322] border border-[#143554] text-cyan-400 font-bold">
+            Page {safeCurrentPage} of {totalPages}
+          </span>
+
+          <button
+            type="button"
+            id="btn-pagination-next"
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            disabled={safeCurrentPage >= totalPages}
+            className="px-2.5 py-1 rounded bg-[#071322] hover:bg-[#0c1f38] border border-[#143554] text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center gap-1"
+          >
+            Next ›
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label htmlFor="select-page-size" className="text-slate-400">Per Page:</label>
+          <select
+            id="select-page-size"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            className="bg-[#071322] border border-[#143554] text-slate-200 text-xs rounded px-2 py-1 outline-none cursor-pointer focus:border-cyan-500"
+          >
+            <option value={10}>10</option>
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
         </div>
       </div>
 
@@ -1407,9 +1524,9 @@ export const VaultView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#0b1726] border border-[#1a3654] rounded-xl w-full max-w-md shadow-2xl overflow-hidden font-mono text-xs select-none"
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-md shadow-2xl shadow-cyan-950/40 overflow-hidden font-mono text-xs select-none animate-in zoom-in-95 duration-150"
           >
-            <div className="h-11 bg-[#071320] border-b border-[#143554] px-4 flex items-center justify-between">
+            <div className="h-11 bg-[#071322] border-b border-[#143554] px-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-rose-400 font-bold text-sm">🗑️</span>
                 <span className="font-bold text-white text-sm">Confirm Session Deletion</span>
@@ -1438,7 +1555,7 @@ export const VaultView: React.FC = () => {
                 )}
               </div>
             </div>
-            <div className="h-12 bg-[#071320] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
+            <div className="h-12 bg-[#071322] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
               <button
                 onClick={() => {
                   setShowDeleteConfirmModal(false);
@@ -1470,9 +1587,9 @@ export const VaultView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#0b1726] border border-[#1a3654] rounded-xl w-full max-w-lg shadow-2xl overflow-hidden font-mono text-xs select-none"
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-lg shadow-2xl shadow-cyan-950/40 overflow-hidden font-mono text-xs select-none animate-in zoom-in-95 duration-150"
           >
-            <div className="h-11 bg-[#071320] border-b border-[#143554] px-4 flex items-center justify-between">
+            <div className="h-11 bg-[#071322] border-b border-[#143554] px-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-amber-400 font-bold text-sm">🧹</span>
                 <span className="font-bold text-white text-sm">Threat Vault Maintenance &amp; Pruning</span>
@@ -1527,7 +1644,7 @@ export const VaultView: React.FC = () => {
                 </label>
               </div>
             </div>
-            <div className="h-12 bg-[#071320] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
+            <div className="h-12 bg-[#071322] border-t border-[#143554] px-4 flex items-center justify-end gap-2">
               <button
                 onClick={() => setShowPruneModal(false)}
                 className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"

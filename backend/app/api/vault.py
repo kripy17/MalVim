@@ -141,6 +141,17 @@ async def get_vault_session(session_id: str) -> dict[str, Any]:
     return entry.to_dict(include_bundle=True)
 
 
+@router.get("/{session_id}/screenshot")
+async def get_vault_session_screenshot(session_id: str) -> Response:
+    """Retrieve historical guest desktop screenshot or synthetic frame for vault session."""
+    from ..api.sessions import get_manager, get_historical_or_fallback_screenshot, get_session_screenshot
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if session:
+        return await get_session_screenshot(session_id)
+    return get_historical_or_fallback_screenshot(session_id, manager)
+
+
 @router.get("/{session_id}/sample")
 async def get_vault_session_sample(session_id: str) -> Response:
     """Download original sample binary from active memory, session directory, or vault bundle."""
