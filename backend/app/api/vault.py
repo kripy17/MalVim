@@ -128,6 +128,18 @@ async def get_retro_hunt_history(
     }
 
 
+@router.delete("/retro_hunt/history")
+async def clear_retro_hunt_history_endpoint() -> dict[str, Any]:
+    """Clear historical retrospective threat hunt logs."""
+    vault = ThreatVault.get_instance()
+    deleted_count = vault.clear_retro_hunt_history()
+    return {
+        "status": "success",
+        "deleted_count": deleted_count,
+        "message": f"Cleared {deleted_count} retrospective threat hunt records.",
+    }
+
+
 @router.get("/{session_id}")
 async def get_vault_session(session_id: str) -> dict[str, Any]:
     """Retrieve full historical detonation record including rehydratable bundle."""

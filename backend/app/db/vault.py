@@ -1033,3 +1033,11 @@ class ThreatVault:
                     "created_at_iso": r["created_at_iso"],
                 })
             return history
+
+    def clear_retro_hunt_history(self) -> int:
+        """Clear all historical retrospective threat hunt records."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM vault_retro_hunts")
+            return cursor.rowcount
+
