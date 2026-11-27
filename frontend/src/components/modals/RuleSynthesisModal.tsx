@@ -125,23 +125,23 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl bg-[#08121f] border border-[#143554] rounded-xl shadow-2xl flex flex-col max-h-[88vh] overflow-hidden"
+        className="relative w-full max-w-4xl bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/40 text-slate-200 flex flex-col max-h-[88vh] overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-4 bg-[#0a1829] border-b border-[#143554] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
+        <div className="p-4 bg-slate-950/70 border-b border-slate-800/80 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-400">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
               <div className="text-sm font-bold text-white tracking-wide flex items-center gap-2">
                 AUTOMATED DETECTION RULE SYNTHESIZER
-                <span className="text-[10px] px-2 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
                   &lt; 2% FP Validated
                 </span>
               </div>
@@ -159,7 +159,7 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
         </div>
 
         {/* Format Selector Bar */}
-        <div className="p-3 bg-[#060c16] border-b border-[#143554] flex items-center justify-between text-xs">
+        <div className="p-3 bg-[#02050b] border-b border-slate-800/80 flex items-center justify-between text-xs">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setSelectedFormat('sigma')}
@@ -303,13 +303,13 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-[#0a1424] border-t border-[#143554] flex items-center justify-between text-xs">
+        <div className="p-3 bg-slate-950/70 border-t border-slate-800/80 flex items-center justify-between text-xs">
           <div className="text-slate-400 font-mono text-[11px]">
             Rules auto-verified against {report?.validation_summary?.corpus_size || 50} benign system images
           </div>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded cursor-pointer transition-colors"
+            className="px-4 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg border border-slate-700/60 cursor-pointer transition-colors"
           >
             Close
           </button>

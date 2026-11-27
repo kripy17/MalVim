@@ -1706,6 +1706,8 @@ def _rebuild_report_from_vault(
                 "sha256": entry.sample_sha256 or bundle.get("sample_sha256") or "",
             },
         )
+        sa_kwargs.setdefault("mime_type", bundle.get("mime_type") or "application/octet-stream")
+        sa_kwargs.setdefault("architecture", entry.os_profile or bundle.get("os_profile") or "Unknown")
         static_res = StaticAnalysisResult(**sa_kwargs)
     else:
         static_res = StaticAnalysisResult(
@@ -1716,6 +1718,7 @@ def _rebuild_report_from_vault(
                 "sha1": "",
                 "sha256": entry.sample_sha256 or bundle.get("sample_sha256") or "",
             },
+            mime_type=bundle.get("mime_type") or "application/octet-stream",
             architecture=entry.os_profile or bundle.get("os_profile") or "Unknown",
         )
 

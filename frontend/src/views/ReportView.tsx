@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { X, Folder } from 'lucide-react';
+import { X, Folder, ExternalLink, Shield, Filter, Search, ArrowUpDown, FileText, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
-import { ExportReportModal, DownloadSampleModal, RuleSynthesisModal } from '../components/modals';
+import { ExportReportModal, DownloadSampleModal, RuleSynthesisModal, SocTicketModal, MitreMatrixModal } from '../components/modals';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
-import { generateSocTicketMarkdown } from '../utils/defang';
+import { generateSocTicketMarkdown, SocTicketData } from '../utils/defang';
 
 export const ReportView: React.FC = () => {
   const navigate = useNavigate();
@@ -18,6 +18,12 @@ export const ReportView: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showRuleModal, setShowRuleModal] = useState(false);
+  const [showSocTicketModal, setShowSocTicketModal] = useState(false);
+  const [showMitreMatrixModal, setShowMitreMatrixModal] = useState(false);
+  const [selectedMitreTech, setSelectedMitreTech] = useState<any | null>(null);
+  const [noteSeverityFilter, setNoteSeverityFilter] = useState<string>('ALL');
+  const [noteSortOrder, setNoteSortOrder] = useState<'newest' | 'oldest' | 'severity'>('newest');
+  const [noteSearchQuery, setNoteSearchQuery] = useState<string>('');
   const [c2SinksData, setC2SinksData] = useState<any>(null);
   const [botnetData, setBotnetData] = useState<any>(null);
   const [reportJsonData, setReportJsonData] = useState<any>(null);
@@ -102,6 +108,18 @@ export const ReportView: React.FC = () => {
       isMounted = false;
     };
   }, [targetSessionId, session.id, rehydrateSession, loadSession]);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedMitreTech(null);
+        setShowNoteModal(false);
+        setShowVaultPickerModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   const isStandby = session.id === 'standby';
   const effectiveScore = isStandby ? 0 : verdict.score;
@@ -326,6 +344,92 @@ export const ReportView: React.FC = () => {
   const hiddenProcs = memoryScanData?.hidden_processes || [];
   const memorySockets = memoryScanData?.network_sockets || [];
 
+  // Multi-Platform SOC Incident Ticket Payload
+  const socTicketData = useMemo<SocTicketData>(() => {
+    const c2Endpoints = networkSinks
+      .filter((s) => s.type !== 'dns')
+      .map((s) => s.sni || s.request)
+      .filter(Boolean);
+    const dnsQueries = networkSinks
+      .filter((s) => s.type === 'dns')
+      .map((s) => s.request)
+      .filter(Boolean);
+    return {
+      sessionId: activeSessionId,
+      target: sampleName,
+      profile: osDisplayLabel,
+      verdict: effectiveVerdict,
+      threatScore: effectiveScore,
+      sha256: sha256 !== 'N/A' ? sha256 : undefined,
+      md5: md5 !== 'N/A' ? md5 : undefined,
+      c2Endpoints,
+      dnsQueries,
+      mitreTechniques: observedMitre.map((m) => `${m.id}: ${m.name || ''}`),
+      droppedFiles: droppedFiles.map((f: any) => f.path || f.name).filter(Boolean),
+    };
+  }, [networkSinks, activeSessionId, sampleName, osDisplayLabel, effectiveVerdict, effectiveScore, sha256, md5, observedMitre, droppedFiles]);
+
+  // Analyst Field Notes Filtering & Sorting
+  const filteredNotes = useMemo(() => {
+    let result = [...notes];
+    if (noteSeverityFilter !== 'ALL') {
+      result = result.filter((n) => {
+        const sev = (n.severity || 'INFO').toUpperCase();
+        if (noteSeverityFilter === 'INFO') {
+          return sev === 'INFO' || sev === 'LOW';
+        }
+        return sev === noteSeverityFilter;
+      });
+    }
+    if (noteSearchQuery.trim()) {
+      const q = noteSearchQuery.toLowerCase();
+      result = result.filter(
+        (n) =>
+          n.title.toLowerCase().includes(q) ||
+          n.content.toLowerCase().includes(q) ||
+          n.author.toLowerCase().includes(q) ||
+          (n.tags && n.tags.some((t) => t.toLowerCase().includes(q)))
+      );
+    }
+    const sevWeight: Record<string, number> = {
+      CRITICAL: 4,
+      HIGH: 3,
+      MEDIUM: 2,
+      LOW: 1,
+      INFO: 0,
+    };
+    result.sort((a, b) => {
+      if (noteSortOrder === 'newest') {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      if (noteSortOrder === 'oldest') {
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      }
+      if (noteSortOrder === 'severity') {
+        const wa = sevWeight[(a.severity || 'INFO').toUpperCase()] || 0;
+        const wb = sevWeight[(b.severity || 'INFO').toUpperCase()] || 0;
+        return wb - wa;
+      }
+      return 0;
+    });
+    return result;
+  }, [notes, noteSeverityFilter, noteSortOrder, noteSearchQuery]);
+
+  const noteCounts = useMemo(() => {
+    let critical = 0;
+    let high = 0;
+    let medium = 0;
+    let info = 0;
+    for (const n of notes) {
+      const sev = (n.severity || 'INFO').toUpperCase();
+      if (sev === 'CRITICAL') critical++;
+      else if (sev === 'HIGH') high++;
+      else if (sev === 'MEDIUM') medium++;
+      else info++;
+    }
+    return { all: notes.length, critical, high, medium, info };
+  }, [notes]);
+
   // Note CRUD Actions
   const openAddNoteModal = () => {
     setEditingNoteId(null);
@@ -544,31 +648,8 @@ export const ReportView: React.FC = () => {
             <button
               id="btn-copy-soc-ticket"
               className="hbtn"
-              onClick={() => {
-                const c2Endpoints = networkSinks
-                  .filter((s) => s.type !== 'dns')
-                  .map((s) => s.sni || s.request)
-                  .filter(Boolean);
-                const dnsQueries = networkSinks
-                  .filter((s) => s.type === 'dns')
-                  .map((s) => s.request)
-                  .filter(Boolean);
-                const ticketMd = generateSocTicketMarkdown({
-                  sessionId: activeSessionId,
-                  target: sampleName,
-                  profile: osDisplayLabel,
-                  verdict: effectiveVerdict,
-                  threatScore: effectiveScore,
-                  sha256: sha256 !== 'N/A' ? sha256 : undefined,
-                  md5: md5 !== 'N/A' ? md5 : undefined,
-                  c2Endpoints,
-                  dnsQueries,
-                  mitreTechniques: observedMitre.map((m) => `${m.id}: ${m.name || ''}`),
-                  droppedFiles: droppedFiles.map((f: any) => f.path || f.name).filter(Boolean),
-                });
-                handleCopy(ticketMd, 'SOC Incident Ticket');
-              }}
-              title="Copy Defanged SOC Incident Ticket (Markdown)"
+              onClick={() => setShowSocTicketModal(true)}
+              title="Preview, format & copy SOC Incident Ticket (Markdown, JIRA, ServiceNow)"
             >
               📋 Copy SOC Ticket
             </button>
@@ -771,12 +852,24 @@ export const ReportView: React.FC = () => {
                 {observedMitre.length === 1 ? 'Technique' : 'Techniques'})
               </span>
             </div>
-            <button
-              className="hbtn"
-              onClick={() => navigate(activeSessionId !== 'standby' ? `/sandbox?session=${activeSessionId}` : '/sandbox')}
-            >
-              Open Live Cockpit ATT&amp;CK ›
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                id="btn-open-mitre-matrix"
+                className="hbtn"
+                style={{ background: 'rgba(231, 76, 60, 0.15)', color: '#ff6b6b', border: '1px solid rgba(231, 76, 60, 0.4)', fontWeight: 600 }}
+                onClick={() => setShowMitreMatrixModal(true)}
+                title="Open comprehensive 12-tactic ATT&CK Matrix Grid"
+              >
+                🎯 Full ATT&amp;CK Matrix
+              </button>
+              <button
+                className="hbtn"
+                onClick={() => navigate(activeSessionId !== 'standby' ? `/sandbox?session=${activeSessionId}` : '/sandbox')}
+              >
+                Open Live Cockpit ATT&amp;CK ›
+              </button>
+            </div>
           </div>
           <div className="report-mitre-horizontal">
             {mitreMatrixColumns.map((col) => (
@@ -795,9 +888,15 @@ export const ReportView: React.FC = () => {
                     col.items.map((tech, tIdx) => (
                       <div
                         key={`${tech.id}-${tIdx}`}
-                        className={`mitre-technique-card ${(tech.confidence || 0.8) >= 0.85 ? 'danger' : 'warning'}`}
+                        id={`mitre-card-${tech.id}`}
+                        onClick={() => setSelectedMitreTech({ ...tech, tactic: col.tactic })}
+                        className={`mitre-technique-card cursor-pointer hover:border-cyan-400 hover:scale-[1.02] transition-all group ${(tech.confidence || 0.8) >= 0.85 ? 'danger' : 'warning'}`}
+                        title="Click to view technique details, telemetry evidence & MITRE reference"
                       >
-                        <div className="mitre-tech-id">{tech.id}</div>
+                        <div className="mitre-tech-id flex items-center justify-between">
+                          <span>{tech.id}</span>
+                          <span className="text-[10px] text-cyan-400 opacity-0 group-hover:opacity-100 transition-opacity">↗</span>
+                        </div>
                         <div className="mitre-tech-name">{tech.name}</div>
                       </div>
                     ))
@@ -1422,13 +1521,113 @@ export const ReportView: React.FC = () => {
             </button>
           </div>
 
+          {/* Tactical Notes Filter & Search Bar */}
+          <div className="p-3 bg-[#06111e] border-b border-[#143554] flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+            {/* Severity Filter Pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                id="filter-note-all"
+                onClick={() => setNoteSeverityFilter('ALL')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                  noteSeverityFilter === 'ALL'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 shadow-sm shadow-cyan-950/60'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                All ({noteCounts.all})
+              </button>
+              <button
+                type="button"
+                id="filter-note-critical"
+                onClick={() => setNoteSeverityFilter('CRITICAL')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                  noteSeverityFilter === 'CRITICAL'
+                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-sm shadow-rose-950/60'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                Critical ({noteCounts.critical})
+              </button>
+              <button
+                type="button"
+                id="filter-note-high"
+                onClick={() => setNoteSeverityFilter('HIGH')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                  noteSeverityFilter === 'HIGH'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-sm shadow-amber-950/60'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                High ({noteCounts.high})
+              </button>
+              <button
+                type="button"
+                id="filter-note-medium"
+                onClick={() => setNoteSeverityFilter('MEDIUM')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                  noteSeverityFilter === 'MEDIUM'
+                    ? 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/50 shadow-sm shadow-yellow-950/60'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                Medium ({noteCounts.medium})
+              </button>
+              <button
+                type="button"
+                id="filter-note-info"
+                onClick={() => setNoteSeverityFilter('INFO')}
+                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                  noteSeverityFilter === 'INFO'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-sm shadow-emerald-950/60'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                Info ({noteCounts.info})
+              </button>
+            </div>
+
+            {/* Sort & Search Controls */}
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 text-slate-400">
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />
+                <select
+                  id="select-note-sort"
+                  value={noteSortOrder}
+                  onChange={(e) => setNoteSortOrder(e.target.value as any)}
+                  className="bg-[#030912] border border-slate-700 rounded px-2 py-1 text-slate-200 outline-none focus:border-cyan-500 text-xs cursor-pointer"
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="severity">Severity High-to-Low</option>
+                </select>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-500 pointer-events-none" />
+                <input
+                  id="input-note-search"
+                  type="text"
+                  placeholder="Filter by tag, title, author..."
+                  value={noteSearchQuery}
+                  onChange={(e) => setNoteSearchQuery(e.target.value)}
+                  className="pl-8 pr-3 py-1 bg-[#030912] border border-slate-700 rounded text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-500 w-52 sm:w-64 font-sans"
+                />
+              </div>
+            </div>
+          </div>
+
           {notes.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '32px', color: '#799ab8', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
               No analyst field notes recorded for this investigation yet. Click &quot;➕ Add Field Note&quot; to annotate keyframes, threat indicators, or remediation steps.
             </div>
+          ) : filteredNotes.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '32px', color: '#799ab8', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+              No field notes match the selected severity filter or search criteria.
+            </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px' }}>
-              {notes.map((note) => {
+              {filteredNotes.map((note) => {
                 const sev = (note.severity || 'info').toUpperCase();
                 const sevColor =
                   sev === 'CRITICAL' ? '#e74c3c' : sev === 'HIGH' ? '#e67e22' : sev === 'MEDIUM' ? '#f39c12' : '#2ecc71';
@@ -1591,44 +1790,49 @@ export const ReportView: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-[#040c14]/85 backdrop-blur-sm flex items-center justify-center z-[1100] p-4 select-none animate-in fade-in duration-150"
+          className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[1100] p-4 select-none animate-in fade-in duration-150"
           onClick={() => setShowNoteModal(false)}
         >
           <div
-            className="w-full max-w-[560px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl p-5 flex flex-col gap-3 font-mono text-xs"
+            className="w-full max-w-[560px] bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/40 text-slate-200 p-6 flex flex-col gap-3.5 font-mono text-xs animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#143554] pb-2 text-sm font-bold text-white">
-              <span id="note-modal-title">{editingNoteId ? '✏️ Edit Analyst Field Note' : '➕ Add Analyst Field Note'}</span>
+            <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3 text-sm font-bold text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-400">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <span id="note-modal-title">{editingNoteId ? 'Edit Analyst Field Note' : 'Add Analyst Field Note'}</span>
+              </div>
               <button
                 onClick={() => setShowNoteModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer text-base px-1"
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
                 aria-label="Close"
               >
-                &times;
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">Title</label>
+              <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Title</label>
               <input
                 id="note-input-title"
                 type="text"
                 value={noteForm.title}
                 onChange={(e) => setNoteForm((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="e.g. Reverse Shell C2 Beacon Observed"
-                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+                className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-3 py-2 text-white outline-none focus:border-cyan-500 font-sans text-xs"
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-slate-400 mb-1">Severity</label>
+                <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Severity</label>
                 <select
                   id="note-select-severity"
                   value={noteForm.severity}
                   onChange={(e) => setNoteForm((prev) => ({ ...prev, severity: e.target.value }))}
-                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2 py-1.5 text-white outline-none focus:border-cyan-500 cursor-pointer"
+                  className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-2.5 py-2 text-white outline-none focus:border-cyan-500 cursor-pointer"
                 >
                   <option value="CRITICAL">CRITICAL</option>
                   <option value="HIGH">HIGH</option>
@@ -1638,65 +1842,67 @@ export const ReportView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Timestamp Anchor</label>
+                <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Timestamp</label>
                 <input
                   id="note-input-anchor"
                   type="text"
                   value={noteForm.timestampAnchor}
                   onChange={(e) => setNoteForm((prev) => ({ ...prev, timestampAnchor: e.target.value }))}
                   placeholder="T+12.4s"
-                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500"
+                  className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-2.5 py-2 text-white outline-none focus:border-cyan-500"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Author</label>
+                <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Author</label>
                 <input
                   id="note-input-author"
                   type="text"
                   value={noteForm.author}
                   onChange={(e) => setNoteForm((prev) => ({ ...prev, author: e.target.value }))}
                   placeholder="SecOps Analyst"
-                  className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500"
+                  className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-2.5 py-2 text-white outline-none focus:border-cyan-500"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">Tags (comma-separated)</label>
+              <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Tags (comma-separated)</label>
               <input
                 id="note-input-tags"
                 type="text"
                 value={noteForm.tags}
                 onChange={(e) => setNoteForm((prev) => ({ ...prev, tags: e.target.value }))}
                 placeholder="c2, powershell, persistence"
-                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+                className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-3 py-2 text-white outline-none focus:border-cyan-500 font-sans text-xs"
               />
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">Observations &amp; Markdown Content</label>
+              <label className="block text-slate-400 mb-1 font-bold text-[11px] uppercase tracking-wider">Observations &amp; Markdown Content</label>
               <textarea
                 id="note-input-content"
                 rows={4}
                 value={noteForm.content}
                 onChange={(e) => setNoteForm((prev) => ({ ...prev, content: e.target.value }))}
                 placeholder="Observed base64 encoded stager payload communicating with remote endpoint..."
-                className="w-full bg-[#050e18] border border-slate-700 rounded px-2.5 py-1.5 text-white outline-none focus:border-cyan-500 font-sans text-xs"
+                className="w-full bg-[#010409] border border-slate-700/80 rounded-lg px-3 py-2 text-white outline-none focus:border-cyan-500 font-sans text-xs"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-[#143554]">
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-cyan-500/20">
               <button
+                type="button"
                 onClick={() => setShowNoteModal(false)}
-                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer text-xs"
+                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer text-xs transition-colors"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 id="btn-save-field-note"
                 onClick={handleSaveNote}
-                className="px-4 py-1.5 rounded bg-[#00b4d8] hover:bg-[#0096b4] text-black font-bold cursor-pointer text-xs"
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold cursor-pointer text-xs shadow-md shadow-cyan-950/40 active:scale-95 transition-all"
               >
                 Save Field Note
               </button>
@@ -1824,6 +2030,142 @@ export const ReportView: React.FC = () => {
                 type="button"
                 onClick={() => setShowVaultPickerModal(false)}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Format SOC Incident Ticket Modal */}
+      <SocTicketModal
+        isOpen={showSocTicketModal}
+        onClose={() => setShowSocTicketModal(false)}
+        ticketData={socTicketData}
+      />
+
+      {/* 12-Tactic Interactive MITRE ATT&CK Enterprise Matrix Modal */}
+      <MitreMatrixModal
+        isOpen={showMitreMatrixModal}
+        onClose={() => setShowMitreMatrixModal(false)}
+      />
+
+      {/* MITRE ATT&CK Technique Detail Modal */}
+      {selectedMitreTech && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150 select-none"
+          onClick={() => setSelectedMitreTech(null)}
+        >
+          <div
+            id="modal-mitre-technique-detail"
+            className="relative w-full max-w-2xl bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/40 text-slate-200 flex flex-col max-h-[90vh] overflow-hidden animate-in zoom-in-95 duration-150 font-mono text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-4 bg-slate-950/70 border-b border-slate-800/80 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-white tracking-wide flex items-center gap-2">
+                    <span id="mitre-detail-title">{selectedMitreTech.id}: {selectedMitreTech.name}</span>
+                  </div>
+                  <div className="text-xs text-slate-400 flex items-center gap-2 mt-0.5">
+                    <span>Tactic: <strong className="text-cyan-400">{selectedMitreTech.tactic || 'Execution'}</strong></span>
+                    <span>•</span>
+                    <span>Confidence: <strong className="text-emerald-400">{Math.round((selectedMitreTech.confidence || 0.85) * 100)}%</strong></span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-close-mitre-detail"
+                onClick={() => setSelectedMitreTech(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <div className="p-3 rounded-xl bg-[#071322] border border-slate-800 space-y-1.5">
+                <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider">
+                  Official MITRE Knowledgebase
+                </div>
+                <div className="text-slate-300 text-xs leading-relaxed font-sans">
+                  Observed adversarial behavior mapping directly to enterprise technique <strong>{selectedMitreTech.id}</strong> ({selectedMitreTech.name}).
+                </div>
+                <div className="pt-1">
+                  <a
+                    id="link-mitre-external"
+                    href={`https://attack.mitre.org/techniques/${selectedMitreTech.id.replace('.', '/')}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-400 hover:text-cyan-300 underline underline-offset-4"
+                  >
+                    <span>↗ View {selectedMitreTech.id} on MITRE ATT&amp;CK</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Correlated Evidence */}
+              <div className="space-y-2">
+                <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider flex items-center justify-between">
+                  <span>Correlated Sandbox Telemetry Evidence</span>
+                  <span className="text-cyan-400 font-mono text-[10px]">
+                    {events.filter((e) => e.tags && (e.tags.includes(selectedMitreTech.id) || e.tags.some((t: string) => t.toLowerCase() === selectedMitreTech.id.toLowerCase()))).length} Events
+                  </span>
+                </div>
+                <div className="border border-slate-800 rounded-xl bg-[#010409] p-3 max-h-48 overflow-y-auto space-y-2 font-mono text-[11px]">
+                  {events.filter((e) => e.tags && (e.tags.includes(selectedMitreTech.id) || e.tags.some((t: string) => t.toLowerCase() === selectedMitreTech.id.toLowerCase()))).length > 0 ? (
+                    events
+                      .filter((e) => e.tags && (e.tags.includes(selectedMitreTech.id) || e.tags.some((t: string) => t.toLowerCase() === selectedMitreTech.id.toLowerCase())))
+                      .map((e, idx) => (
+                        <div key={idx} className="p-2 rounded bg-slate-900/60 border border-slate-800 flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-cyan-400 font-bold">PID {e.actor?.pid || '?'}: </span>
+                            <span className="text-slate-200">{e.action} </span>
+                            <span className="text-slate-400">({e.actor?.cmdline || e.actor?.exe || e.category})</span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 whitespace-nowrap">T+{e.relative_sec?.toFixed(1) || 0}s</span>
+                        </div>
+                      ))
+                  ) : (
+                    <div className="text-slate-500 py-3 text-center">
+                      Technique attributed via behavioral rule / signature: <code className="text-amber-400">{selectedMitreTech.name}</code>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Recommended SOC Countermeasures */}
+              <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 space-y-1">
+                <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Detection &amp; Mitigation Guidance</span>
+                </div>
+                <ul className="list-disc list-inside text-[11px] text-slate-300 space-y-1 font-sans pl-1">
+                  <li>Configure EDR sensor rules to alert on parent-child process anomalies matching {selectedMitreTech.id}.</li>
+                  <li>Enable PowerShell ScriptBlock / Bash audit logging on targeted endpoints.</li>
+                  <li>Incorporate auto-synthesized Sigma and YARA rules into SIEM streaming pipeline.</li>
+                </ul>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-slate-950/70 border-t border-slate-800/80 flex items-center justify-between text-xs">
+              <span className="text-slate-500 font-mono text-[11px]">MITRE ATT&amp;CK v14.1 Enterprise</span>
+              <button
+                type="button"
+                onClick={() => setSelectedMitreTech(null)}
+                className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors cursor-pointer"
               >
                 Close
               </button>

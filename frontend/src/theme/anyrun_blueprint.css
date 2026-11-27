@@ -3455,13 +3455,19 @@
 
     /* Print-Optimized Styles for Forensic Dossier */
     @media print {
+      @page {
+        margin: 1.5cm;
+        size: auto;
+      }
       body {
         background: #ffffff !important;
-        color: #000000 !important;
+        color: #0f172a !important;
       }
       .report-dossier-toolbar,
+      #banner-report-standby-mode,
       nav,
       aside,
+      header,
       .sidebar,
       button,
       .hbtn,
@@ -3472,21 +3478,56 @@
         padding: 0 !important;
         margin: 0 !important;
         max-width: 100% !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
       }
       .report-section-card,
       .report-card,
       .report-exec-banner,
-      .report-hash-grid {
-        break-inside: avoid;
-        border: 1px solid #d1d5db !important;
+      .report-hash-grid,
+      .analyst-note-card {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        border: 1px solid #cbd5e1 !important;
         background: #ffffff !important;
-        color: #111827 !important;
+        color: #0f172a !important;
         box-shadow: none !important;
+        margin-bottom: 1.5rem !important;
       }
       .report-table th,
       .report-table td {
-        border-color: #e5e7eb !important;
-        color: #111827 !important;
+        border-color: #e2e8f0 !important;
+        color: #0f172a !important;
+        background: #ffffff !important;
+      }
+      .report-meta-pill,
+      .exec-tag {
+        border: 1px solid #94a3b8 !important;
+        background: #f1f5f9 !important;
+        color: #0f172a !important;
+      }
+      .hash-grid-cell {
+        border-color: #cbd5e1 !important;
+        background: #ffffff !important;
+      }
+      .hash-key {
+        color: #64748b !important;
+      }
+      .hash-val-sha256,
+      .hash-val-normal,
+      .hash-val-md5 {
+        color: #0f172a !important;
+      }
+      .mitre-technique-card {
+        border: 1px solid #cbd5e1 !important;
+        background: #f8fafc !important;
+        color: #0f172a !important;
+      }
+      .mitre-tech-id {
+        color: #0f172a !important;
+      }
+      .mitre-tech-name {
+        color: #475569 !important;
       }
     }
 
