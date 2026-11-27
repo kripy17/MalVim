@@ -79,10 +79,10 @@ export const DetonationFinishModal: React.FC<DetonationFinishModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-2xl shadow-2xl shadow-cyan-950/40 text-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/70">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-cyan-500/20 bg-[#071322]">
           <div className="flex items-center gap-3">
             <div
               className={`p-2 rounded-xl border ${
@@ -356,10 +356,10 @@ export const DetonationFinishModal: React.FC<DetonationFinishModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-slate-800 bg-slate-950/70 font-mono text-xs">
+        <div className="flex items-center justify-between px-6 py-4 border-t border-cyan-500/20 bg-[#071322] font-mono text-xs">
           <button
             onClick={onClose}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 transition-colors"
           >
             <span>Review Workbench</span>
           </button>
@@ -369,7 +369,7 @@ export const DetonationFinishModal: React.FC<DetonationFinishModalProps> = ({
               onClose();
               onDetonateNew();
             }}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white font-bold transition-all shadow-md active:scale-95"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold transition-all shadow-md shadow-cyan-950/40 active:scale-95"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>Detonate Another Sample</span>

@@ -299,6 +299,7 @@ const AppLayout: React.FC = () => {
             <Route path="/" element={<Navigate to="/welcome" replace />} />
             <Route path="/welcome" element={<WelcomeView />} />
             <Route path="/vault" element={<VaultView />} />
+            <Route path="/cockpit" element={<Navigate to="/sandbox" replace />} />
             <Route path="/sandbox" element={<SandboxView />} />
             <Route path="/sandbox/:sessionId" element={<SandboxView />} />
             <Route path="/tools/cyberchef" element={<CyberChefView />} />

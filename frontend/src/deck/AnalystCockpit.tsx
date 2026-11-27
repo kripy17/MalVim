@@ -233,12 +233,17 @@ export const AnalystCockpit: React.FC = () => {
         .catch(() => {});
     };
     fetchP4Status();
+    if (session.status === 'completed') {
+      return () => {
+        cancelled = true;
+      };
+    }
     const interval = setInterval(fetchP4Status, 3000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [session.id, events.length]);
+  }, [session.id, session.status, events.length]);
 
   useEffect(() => {
     if (!session.id || session.id === 'standby') {
@@ -257,12 +262,31 @@ export const AnalystCockpit: React.FC = () => {
         .catch(() => {});
     };
     fetchRatConfig();
+    if (session.status === 'completed') {
+      return () => {
+        cancelled = true;
+      };
+    }
     const interval = setInterval(fetchRatConfig, 5000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [session.id]);
+  }, [session.id, session.status]);
+
+  // Auto-trigger Detonation Finish Wrap-Up Modal once on completion
+  const hasAutoOpenedFinishModalRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      session.id &&
+      session.id !== 'standby' &&
+      session.status === 'completed' &&
+      hasAutoOpenedFinishModalRef.current !== session.id
+    ) {
+      hasAutoOpenedFinishModalRef.current = session.id;
+      setIsFinishModalOpen(true);
+    }
+  }, [session.id, session.status, setIsFinishModalOpen]);
 
   const handleCopyRatConfigJson = () => {
     if (!ratConfig) return;
@@ -982,18 +1006,33 @@ export const AnalystCockpit: React.FC = () => {
           </div>
         </div>
 
-        {/* Draggable Divider Splitter Bar (30% to 70% bounds) */}
+        {/* Draggable Divider Splitter Bar (30% to 70% bounds) with a11y & Keyboard Controls */}
         <div
+          role="separator"
+          tabIndex={0}
+          aria-valuenow={Math.round(leftWidthPct)}
+          aria-valuemin={30}
+          aria-valuemax={70}
+          aria-label="Resize dual deck layout"
           onMouseDown={handleMouseDown}
           onDoubleClick={handleDoubleClickSplitter}
-          className={`${layoutMode !== 'split' ? 'hidden' : 'hidden md:flex'} w-2.5 -mx-1 relative z-20 cursor-col-resize items-center justify-center group shrink-0 transition-colors`}
-          title="Drag to resize decks (30% - 70%) • Double-click to reset (55/45)"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              setLeftWidthPct((prev) => Math.max(30, Math.min(70, prev - 2)));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              setLeftWidthPct((prev) => Math.max(30, Math.min(70, prev + 2)));
+            }
+          }}
+          className={`${layoutMode !== 'split' ? 'hidden' : 'hidden md:flex'} w-2.5 -mx-1 relative z-20 cursor-col-resize items-center justify-center group shrink-0 transition-colors focus:outline-none focus:ring-1 focus:ring-cyan-500`}
+          title="Drag to resize decks (30% - 70%) • Double-click to reset (55/45) • Arrow keys to adjust"
         >
           <div
             className={`w-1 h-12 rounded-full transition-all duration-150 ${
               isDragging
                 ? 'bg-cyan-400 w-1.5 shadow-[0_0_8px_rgba(6,182,212,0.6)]'
-                : 'bg-slate-700/80 group-hover:bg-cyan-400/90'
+                : 'bg-slate-700/80 group-hover:bg-cyan-400/90 group-focus:bg-cyan-400'
             }`}
           />
         </div>
@@ -1202,6 +1241,20 @@ export const AnalystCockpit: React.FC = () => {
                 </button>
               </div>
 
+              {/* Prominent Wrap-Up Dossier Button when session completes or countdown expires */}
+              {(session.status === 'completed' || session.timeRemainingSec <= 0) && session.id !== 'standby' && (
+                <button
+                  type="button"
+                  id="btn-view-wrap-up"
+                  onClick={() => setIsFinishModalOpen(true)}
+                  className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-amber-300 hover:text-amber-200 font-bold font-mono transition-all cursor-pointer flex items-center gap-1.5 shadow-[0_0_10px_rgba(245,158,11,0.3)] animate-pulse shrink-0"
+                  title="Detonation complete: Review forensic dossier wrap-up & triage decisions"
+                >
+                  <span>🏁</span>
+                  <span>Wrap-Up Dossier</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 id="btn-evasion-radar"
@@ -1304,6 +1357,7 @@ export const AnalystCockpit: React.FC = () => {
               </button>
               <button
                 type="button"
+                id="btn-fork-session"
                 onClick={() => setShowForkModal(true)}
                 className="hidden 2xl:flex px-1.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-300 font-semibold transition-colors cursor-pointer"
                 title="Branch Detonation into Child Fork"
@@ -1757,25 +1811,32 @@ export const AnalystCockpit: React.FC = () => {
 
       {/* Phase P4: Anti-Analysis Evasion Radar Scorecard Modal */}
       {showEvasionModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-150 select-none"
+          onClick={() => setShowEvasionModal(false)}
+        >
           <div
             id="evasion-radar-modal"
-            className="bg-[#081422] border border-[#143554] rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden font-mono"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl shadow-cyan-950/40 text-slate-200 overflow-hidden font-mono animate-in zoom-in-95 duration-150"
           >
             {/* Header */}
-            <div className="p-4 bg-[#0c1f33] border-b border-[#143554] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                  <ShieldAlert className="w-4 h-4" />
+            <div className="p-4 bg-[#071322] border-b border-[#143554] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 shadow-sm">
+                  <ShieldAlert className="w-5 h-5 text-emerald-400" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-white tracking-wide">Anti-Analysis Evasion Radar</h2>
-                  <p className="text-[11px] text-slate-400">Real-time malware evasion detection & hypervisor countermeasures</p>
+                  <p className="text-[11px] text-slate-400 font-sans">Real-time malware evasion detection &amp; hypervisor countermeasures</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowEvasionModal(false)}
-                className="p-1 rounded-lg bg-[#081422] text-slate-400 hover:text-white border border-[#143554] text-xs px-2.5 cursor-pointer"
+                className="p-1 rounded-lg bg-[#071322] text-slate-400 hover:text-white border border-[#143554] text-xs px-2.5 cursor-pointer"
               >
                 ✕
               </button>

@@ -2413,6 +2413,18 @@ async def get_session_rat_config(session_id: str) -> dict[str, Any]:
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+            if entry:
+                return {
+                    "session_id": session_id,
+                    "detected": bool(entry.detected_rat),
+                    "rat_family": entry.detected_rat or None,
+                    "config": {},
+                }
+        except Exception:
+            pass
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
     from ..analysis.rat_config import RatConfigExtractor
@@ -3684,7 +3696,22 @@ async def revert_checkpoint_p4(
 @router.get("/{session_id}/checkpoints")
 async def get_checkpoints_p4(session_id: str) -> dict[str, Any]:
     """Retrieve all saved micro-checkpoints for this session."""
-    session = _require_live_session(session_id)
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        # Check vault entry if historical
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+            if entry:
+                cps = getattr(entry, "checkpoints", None)
+                if not cps and isinstance(entry.full_bundle, dict):
+                    cps = entry.full_bundle.get("checkpoints")
+                if cps:
+                    return {"session_id": session_id, "checkpoints": cps, "count": len(cps)}
+        except Exception:
+            pass
+        return {"session_id": session_id, "checkpoints": [], "count": 0}
     return {
         "session_id": session_id,
         "checkpoints": list(session.checkpoints),
@@ -3698,6 +3725,19 @@ async def get_honey_vault_status(session_id: str) -> dict[str, Any]:
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+            if entry:
+                return {
+                    "session_id": session_id,
+                    "active_canaries": [],
+                    "breaches": [],
+                    "breach_count": 0,
+                    "status": "archived",
+                }
+        except Exception:
+            pass
         raise HTTPException(status_code=404, detail="Session not found")
     if not hasattr(session, "honey_vault") or not session.honey_vault:
         from ..analysis.honey_vault import HoneyVaultManager
@@ -3741,6 +3781,22 @@ async def get_evasion_radar_status(session_id: str) -> dict[str, Any]:
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
+        try:
+            from ..db.vault import ThreatVault
+            entry = ThreatVault.get_instance().get_entry(session_id)
+            if entry:
+                card = {}
+                if isinstance(entry.full_bundle, dict):
+                    card = entry.full_bundle.get("verdict", {}).get("evasionScorecard", {})
+                return {
+                    "session_id": session_id,
+                    "tricks_detected": [],
+                    "resistance_score": card.get("resistance_score", 100),
+                    "mitigations_applied": card.get("cloaking_features", []),
+                    "status": "archived",
+                }
+        except Exception:
+            pass
         raise HTTPException(status_code=404, detail="Session not found")
     if not hasattr(session, "evasion_radar") or not session.evasion_radar:
         from ..analysis.evasion_radar import EvasionRadar

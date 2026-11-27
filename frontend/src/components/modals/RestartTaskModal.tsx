@@ -41,21 +41,23 @@ export const RestartTaskModal: React.FC<RestartTaskModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="restart-task-modal-title"
-      className="fixed inset-0 bg-[#040c14]/85 backdrop-blur-sm flex items-center justify-center z-[1000] p-4 select-none animate-in fade-in duration-150"
+      className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[1000] p-4 select-none animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[560px] bg-[#091a2b] border border-[#14466b] rounded-lg shadow-2xl flex flex-col overflow-hidden font-mono"
+        className="w-full max-w-[560px] bg-[#030712] border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/40 flex flex-col overflow-hidden font-mono text-slate-200 animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="h-11 bg-[#071524] border-b border-[#143554] flex items-center justify-between px-4 text-[13.5px] font-bold text-white flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="text-[#00b4d8]">🔄</span>
+        <div className="h-12 bg-[#071322] border-b border-[#143554] flex items-center justify-between px-5 text-sm font-bold text-white flex-shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+              <span className="text-base">🔄</span>
+            </div>
             <span id="restart-task-modal-title">Restart Detonation Task</span>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white text-lg cursor-pointer px-1"
+            className="text-slate-400 hover:text-white text-lg cursor-pointer px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
             aria-label="Close"
           >
             &times;

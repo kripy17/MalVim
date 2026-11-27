@@ -168,6 +168,28 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(isPausedProp);
   const [isControlBusy, setIsControlBusy] = useState<boolean>(false);
   const [checkpoints, setCheckpoints] = useState<Array<{ tag: string; created_at?: string }>>([]);
+
+  // Fetch persisted session micro-checkpoints on mount or session switch
+  useEffect(() => {
+    if (!sessionId || sessionId === 'standby') {
+      setCheckpoints([]);
+      return;
+    }
+    let isCancelled = false;
+    fetch(`/api/v1/sessions/${sessionId}/checkpoints`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!isCancelled && data && Array.isArray(data.checkpoints)) {
+          setCheckpoints(data.checkpoints);
+        }
+      })
+      .catch((err) => {
+        console.debug('Failed loading session checkpoints:', err);
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, [sessionId]);
   const [cmdInput, setCmdInput] = useState<string>('');
   const [isExecRunning, setIsExecRunning] = useState<boolean>(false);
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
@@ -1634,16 +1656,18 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           <button
             id="btn-revert-checkpoint"
             type="button"
-            disabled={!isLiveMode || isControlBusy}
+            disabled={!isLiveMode || isControlBusy || checkpoints.length === 0}
             className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             onClick={handleRevertCheckpoint}
             title={
               !isLiveMode
                 ? 'Available only during live VM detonation'
-                : 'Revert VM state to latest COW snapshot in <500ms'
+                : checkpoints.length === 0
+                ? 'No COW snapshots available to revert'
+                : `Revert VM state to latest COW snapshot "${checkpoints[checkpoints.length - 1]?.tag || 'snap_1'}" in <500ms`
             }
           >
-            ⏪ Revert (400ms)
+            ⏪ Revert ({checkpoints.length})
           </button>
           <button
             type="button"

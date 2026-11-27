@@ -9,13 +9,20 @@ interface KeybindingsHelpModalProps {
 interface KeybindingItem {
   keys: string[];
   description: string;
-  category: 'layout' | 'execution' | 'telemetry' | 'system';
+  category: 'layout' | 'execution' | 'telemetry' | 'tabs' | 'system';
 }
 
 const SHORTCUTS: KeybindingItem[] = [
   { keys: ['1'], description: 'Switch to Split Layout (55/45 VM & Data)', category: 'layout' },
   { keys: ['2'], description: 'Switch to Max VM Layout (100% Screen)', category: 'layout' },
   { keys: ['3'], description: 'Switch to Max Data Layout (100% Telemetry)', category: 'layout' },
+  { keys: ['4'], description: 'Switch to Registry Modifications tab', category: 'tabs' },
+  { keys: ['5'], description: 'Switch to Extracted IOCs & Sinks tab', category: 'tabs' },
+  { keys: ['6'], description: 'Switch to MITRE ATT&CK Matrix Grid tab', category: 'tabs' },
+  { keys: ['7'], description: 'Switch to C2 Activity & Network Sinks tab', category: 'tabs' },
+  { keys: ['8'], description: 'Switch to SQL Threat Hunting (DuckDB) tab', category: 'tabs' },
+  { keys: ['9'], description: 'Switch to Memory Forensics (Volatility 3) tab', category: 'tabs' },
+  { keys: ['0'], description: 'Switch to Interactive Process DAG tab', category: 'tabs' },
   { keys: ['Space'], description: 'Toggle Pause / Resume micro-VM execution', category: 'execution' },
   { keys: ['X'], description: 'Open Terminate Session Confirmation modal', category: 'execution' },
   { keys: ['C'], description: 'Direct Pipe selected event / carved memory to CyberChef', category: 'execution' },
