@@ -303,7 +303,7 @@ const AppLayout: React.FC = () => {
             <Route path="/sandbox" element={<SandboxView />} />
             <Route path="/sandbox/:sessionId" element={<SandboxView />} />
             <Route path="/tools/cyberchef" element={<CyberChefView />} />
-            <Route path="/cyberchef" element={<Navigate to="/tools/cyberchef" replace />} />
+            <Route path="/cyberchef" element={<CyberChefView />} />
             <Route path="/report" element={<ReportView />} />
             <Route path="/report/:sessionId" element={<ReportView />} />
             <Route path="/differential" element={<DifferentialView />} />

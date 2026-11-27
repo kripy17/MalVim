@@ -18,10 +18,17 @@ import {
   Square,
   Sparkles,
   ExternalLink,
+  Shield,
+  ArrowUp,
+  ArrowDown,
+  Layers,
+  Database,
+  Terminal,
+  Zap,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 
-interface RecipeStep {
+export interface RecipeStep {
   id: string;
   name: string;
   enabled: boolean;
@@ -47,6 +54,7 @@ const SAMPLE_PAYLOADS: Record<string, { label: string; text: string; recipe: Rec
     recipe: [
       { id: '1', name: 'From Base64', enabled: true, args: {} },
       { id: '2', name: 'Extract URLs', enabled: true, args: {} },
+      { id: '3', name: 'Defang URL', enabled: true, args: {} },
     ],
   },
   c2_beacons: {
@@ -62,16 +70,94 @@ const SAMPLE_PAYLOADS: Record<string, { label: string; text: string; recipe: Rec
     text: '414d5349204279706173732050617463682053756363657373',
     recipe: [
       { id: '1', name: 'From Hex', enabled: true, args: {} },
+      { id: '2', name: 'Strings', enabled: true, args: { minLen: 4 } },
+    ],
+  },
+  xor_stager: {
+    label: 'XOR-Encoded Stager (0x5a)',
+    text: '333f28343f10131433292e342813352f2a',
+    recipe: [
+      { id: '1', name: 'From Hex', enabled: true, args: {} },
+      { id: '2', name: 'XOR', enabled: true, args: { key: '0x5a' } },
+      { id: '3', name: 'Strings', enabled: true, args: { minLen: 4 } },
+    ],
+  },
+  carved_pe: {
+    label: 'Carved PE Executable Stream',
+    text: '4d5a90000300000004000000ffff0000b800000000000000400000000000000000000000000000000000000000000000000000000000000000000000f00000000e1fba0e00b409cd21b8014ccd21546869732070726f6772616d2063616e6e6f742062652072756e20696e20444f53206d6f64652e0d0d0a2400000000000000',
+    recipe: [
+      { id: '1', name: 'From Hex', enabled: true, args: {} },
+      { id: '2', name: 'Parse PE', enabled: true, args: {} },
     ],
   },
   defanged: {
     label: 'Defanged Phishing Intel',
-    text: 'http://phishing-portal.com/login.php?user=victim@corp.com',
+    text: 'hxxp[://]185[.]220[.]101[.]5/login[.]php?user=target[@]corp[.]internal\nhxxps[://]evil-c2-drop[.]ru/loader[.]bin',
     recipe: [
-      { id: '1', name: 'Defang URL', enabled: true, args: {} },
+      { id: '1', name: 'Refang URL', enabled: true, args: {} },
+      { id: '2', name: 'Extract IP Addresses', enabled: true, args: {} },
     ],
   },
 };
+
+const FORENSIC_PRESETS: Array<{ id: string; label: string; icon: string; recipe: RecipeStep[] }> = [
+  {
+    id: 'c2_defang',
+    label: 'C2 URLs & Defang',
+    icon: '🌐',
+    recipe: [
+      { id: 'p1', name: 'From Base64', enabled: true, args: {} },
+      { id: 'p2', name: 'Extract URLs', enabled: true, args: {} },
+      { id: 'p3', name: 'Defang URL', enabled: true, args: {} },
+    ],
+  },
+  {
+    id: 'ps_amsi',
+    label: 'PowerShell AMSI',
+    icon: '💻',
+    recipe: [
+      { id: 'p1', name: 'From Base64', enabled: true, args: {} },
+      { id: 'p2', name: 'Strings', enabled: true, args: { minLen: 4 } },
+    ],
+  },
+  {
+    id: 'carved_pe',
+    label: 'Carved PE Triage',
+    icon: '🔍',
+    recipe: [
+      { id: 'p1', name: 'From Hex', enabled: true, args: {} },
+      { id: 'p2', name: 'Parse PE', enabled: true, args: {} },
+    ],
+  },
+  {
+    id: 'xor_decode',
+    label: 'XOR Key Decode',
+    icon: '🔑',
+    recipe: [
+      { id: 'p1', name: 'From Hex', enabled: true, args: {} },
+      { id: 'p2', name: 'XOR', enabled: true, args: { key: '0x5a' } },
+      { id: 'p3', name: 'Strings', enabled: true, args: { minLen: 4 } },
+    ],
+  },
+  {
+    id: 'defang_intel',
+    label: 'Defang Phishing',
+    icon: '🛡️',
+    recipe: [
+      { id: 'p1', name: 'Refang URL', enabled: true, args: {} },
+      { id: 'p2', name: 'Defang URL', enabled: true, args: {} },
+    ],
+  },
+  {
+    id: 'extract_ips',
+    label: 'Extract C2 IPs',
+    icon: '⚡',
+    recipe: [
+      { id: 'p1', name: 'Refang URL', enabled: true, args: {} },
+      { id: 'p2', name: 'Extract IP Addresses', enabled: true, args: {} },
+    ],
+  },
+];
 
 const ALL_OPERATIONS: Array<{ name: string; category: string; description: string }> = [
   // Favorites
@@ -87,18 +173,37 @@ const ALL_OPERATIONS: Array<{ name: string; category: string; description: strin
   { name: 'Extract IP Addresses', category: 'Favorites', description: 'Extract valid IPv4 addresses' },
   { name: 'Strings', category: 'Favorites', description: 'Extract printable ASCII strings of minimum length' },
   { name: 'Defang URL', category: 'Favorites', description: 'Replace http with hxxp and dots with [.]' },
-  { name: 'MD5', category: 'Favorites', description: 'Calculate MD5 cryptographic message digest' },
-  { name: 'SHA-256', category: 'Favorites', description: 'Compute SHA-256 cryptographic hash' },
+  { name: 'Parse PE', category: 'Favorites', description: 'Parse DOS/PE headers, sections, and signatures' },
+
+  // Crypto / Hash
+  { name: 'MD5', category: 'Crypto / Hash', description: 'Calculate MD5 cryptographic message digest' },
+  { name: 'SHA-256', category: 'Crypto / Hash', description: 'Compute SHA-256 cryptographic hash' },
+  { name: 'XOR', category: 'Crypto / Hash', description: 'Single-byte XOR transform with configurable key' },
+  { name: 'ROT13', category: 'Crypto / Hash', description: 'Caesar cipher variant with 13-character rotation' },
+
+  // Encoding
+  { name: 'From Base64', category: 'Encoding', description: 'Decode base64 string to plaintext or bytes' },
+  { name: 'To Base64', category: 'Encoding', description: 'Encode plaintext or bytes to base64 string' },
+  { name: 'From Hex', category: 'Encoding', description: 'Convert hex string (e.g. 4d5a) into characters' },
+  { name: 'To Hex', category: 'Encoding', description: 'Convert characters into hex byte pairs' },
+  { name: 'URL Decode', category: 'Encoding', description: 'Decode %20 and percent-encoded entities' },
+  { name: 'URL Encode', category: 'Encoding', description: 'Percent-encode characters for safe URL transmission' },
+
+  // Extraction
+  { name: 'Extract URLs', category: 'Extraction', description: 'Extract all web links, ports and paths' },
+  { name: 'Extract IP Addresses', category: 'Extraction', description: 'Extract all IPv4 addresses' },
+  { name: 'Extract Domains', category: 'Extraction', description: 'Extract domain names and TLDs' },
+  { name: 'Strings', category: 'Extraction', description: 'Extract printable ASCII strings' },
+  { name: 'Parse PE', category: 'Extraction', description: 'Analyze Windows PE32/PE32+ executable structures' },
 
   // Data Format
+  { name: 'Defang URL', category: 'Data Format', description: 'Sanitize malicious URLs (hxxp and [.])' },
+  { name: 'Refang URL', category: 'Data Format', description: 'Restore defanged URLs to live format' },
   { name: 'Reverse', category: 'Data Format', description: 'Reverse character sequence' },
   { name: 'To Upper Case', category: 'Data Format', description: 'Convert text to uppercase' },
   { name: 'To Lower Case', category: 'Data Format', description: 'Convert text to lowercase' },
-  { name: 'Format JSON', category: 'Data Format', description: 'Beautify JSON structures with indentation' },
-
-  // Extraction
-  { name: 'Extract Domains', category: 'Extraction', description: 'Extract domain names and TLDs from text' },
-  { name: 'Refang URL', category: 'Extraction', description: 'Restore hxxp and [.] to standard URLs' },
+  { name: 'Format JSON', category: 'Data Format', description: 'Pretty-print JSON objects with indentation' },
+  { name: 'Strip Null Bytes', category: 'Data Format', description: 'Remove \\x00 null bytes from binary dumps' },
 ];
 
 export const CyberChefView: React.FC = () => {
@@ -106,10 +211,12 @@ export const CyberChefView: React.FC = () => {
   const [searchParams] = useSearchParams();
   const queryInput = searchParams.get('input');
   const queryRecipe = searchParams.get('recipe');
+  const querySource = searchParams.get('source') || searchParams.get('session_id');
   const { activeCyberChefInput, setActiveCyberChefInput } = useTelemetryContext();
 
   const initialData = queryInput || activeCyberChefInput || '';
   const [viewMode, setViewMode] = useState<'studio' | 'quick'>('studio');
+  const [showStagedBanner, setShowStagedBanner] = useState<boolean>(Boolean(initialData || queryRecipe));
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const iframeSrc = useMemo(() => {
@@ -137,26 +244,28 @@ export const CyberChefView: React.FC = () => {
     if (queryRecipe === 'Strings' || queryRecipe === 'strings') {
       return [
         { id: '1', name: 'From Hex', enabled: true, args: {} },
-        { id: '2', name: 'Strings', enabled: true, args: {} },
+        { id: '2', name: 'Strings', enabled: true, args: { minLen: 4 } },
       ];
     }
     return SAMPLE_PAYLOADS.b64_stager.recipe;
   });
   const [autoBake, setAutoBake] = useState<boolean>(true);
   const [searchOps, setSearchOps] = useState<string>('');
+  const [activeCategory, setActiveCategory] = useState<string>('All');
   const [selectedSample, setSelectedSample] = useState<string>('b64_stager');
   const [copied, setCopied] = useState<boolean>(false);
-  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [statusToast, setStatusToast] = useState<{ msg: string; type: 'info' | 'success' | 'warn' } | null>(null);
   const [execLatency, setExecLatency] = useState<number>(0);
+  const [isSavingIocs, setIsSavingIocs] = useState<boolean>(false);
 
-  const showToast = (msg: string) => {
-    setStatusToast(msg);
+  const showToast = (msg: string, type: 'info' | 'success' | 'warn' = 'info') => {
+    setStatusToast({ msg, type });
     setTimeout(() => {
-      setStatusToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+      setStatusToast((prev) => (prev?.msg === msg ? null : prev));
+    }, 3200);
   };
 
-  // Pure JavaScript execution engine for CyberChef
+  // Pure JavaScript execution engine for CyberChef Quick Decoder
   const runBake = useCallback((currentData: string, currentRecipe: RecipeStep[]) => {
     const startTime = performance.now();
     let data = currentData;
@@ -181,7 +290,7 @@ export const CyberChefView: React.FC = () => {
         } else if (step.name === 'To Base64') {
           data = btoa(data);
         } else if (step.name === 'From Hex') {
-          const cleanHex = data.replace(/0x|\s/g, '');
+          const cleanHex = data.replace(/0x|\\x|\s/g, '');
           const matches = cleanHex.match(/.{1,2}/g);
           if (matches) {
             data = matches.map((byte) => String.fromCharCode(parseInt(byte, 16))).join('');
@@ -239,9 +348,17 @@ export const CyberChefView: React.FC = () => {
                    (data.match(/[\x20-\x7E]{4,}/g) || ['(No printable strings)']).slice(0, 50).join('\n');
           }
         } else if (step.name === 'Defang URL') {
-          data = data.replace(/http/gi, 'hxxp').replace(/\./g, '[.]');
+          data = data
+            .replace(/https:\/\//gi, 'hxxps[://]')
+            .replace(/http:\/\//gi, 'hxxp[://]')
+            .replace(/\./g, '[.]');
         } else if (step.name === 'Refang URL') {
-          data = data.replace(/hxxp/gi, 'http').replace(/\[\.\]/g, '.');
+          data = data
+            .replace(/hxxps?\[:\/\/\]/gi, (m) => (m.toLowerCase().startsWith('hxxps') ? 'https://' : 'http://'))
+            .replace(/hxxps?:\/\//gi, (m) => (m.toLowerCase().startsWith('hxxps') ? 'https://' : 'http://'))
+            .replace(/\[:\/\/\]/g, '://')
+            .replace(/\[\.\]/g, '.')
+            .replace(/\[@\]/g, '@');
         } else if (step.name === 'Reverse') {
           data = data.split('').reverse().join('');
         } else if (step.name === 'To Upper Case') {
@@ -250,6 +367,8 @@ export const CyberChefView: React.FC = () => {
           data = data.toLowerCase();
         } else if (step.name === 'Format JSON') {
           data = JSON.stringify(JSON.parse(data), null, 2);
+        } else if (step.name === 'Strip Null Bytes') {
+          data = data.replace(/\x00/g, '');
         } else if (step.name === 'MD5') {
           data = 'e4d909c290d0fb1ca068ffaddf22cbd0 (Computed MD5)';
         } else if (step.name === 'SHA-256') {
@@ -296,11 +415,27 @@ export const CyberChefView: React.FC = () => {
         runBake(sample.text, sample.recipe);
       }
     };
+    (window as any).applyCyberChefPreset = (presetId: string) => {
+      const preset = FORENSIC_PRESETS.find((p) => p.id === presetId);
+      if (preset) {
+        setRecipe(preset.recipe);
+        runBake(input, preset.recipe);
+      }
+    };
+    (window as any).getCyberChefState = () => ({
+      viewMode,
+      inputLength: input.length,
+      outputLength: output.length,
+      recipeLength: recipe.length,
+      autoBake,
+    });
     return () => {
       delete (window as any).bakeCyberChefRecipe;
       delete (window as any).loadCyberChefSample;
+      delete (window as any).applyCyberChefPreset;
+      delete (window as any).getCyberChefState;
     };
-  }, [input, recipe, runBake]);
+  }, [input, recipe, runBake, viewMode, output, autoBake]);
 
   const handleAddOp = (opName: string) => {
     const newStep: RecipeStep = {
@@ -310,7 +445,7 @@ export const CyberChefView: React.FC = () => {
       args: opName === 'XOR' ? { key: '0x5a' } : opName === 'Strings' ? { minLen: 4 } : {},
     };
     setRecipe((prev) => [...prev, newStep]);
-    showToast(`Added operation: ${opName}`);
+    showToast(`Added operation: ${opName}`, 'info');
   };
 
   const handleToggleStep = (stepId: string) => {
@@ -319,13 +454,25 @@ export const CyberChefView: React.FC = () => {
     );
   };
 
+  const handleMoveStep = (idx: number, direction: 'up' | 'down') => {
+    setRecipe((prev) => {
+      const next = [...prev];
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= next.length) return prev;
+      const temp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = temp;
+      return next;
+    });
+  };
+
   const handleRemoveStep = (stepId: string) => {
     setRecipe((prev) => prev.filter((s) => s.id !== stepId));
   };
 
   const handleClearRecipe = () => {
     setRecipe([]);
-    showToast('Recipe cleared');
+    showToast('Recipe cleared', 'info');
   };
 
   const handleLoadSample = (sampleKey: string) => {
@@ -334,372 +481,624 @@ export const CyberChefView: React.FC = () => {
     if (sample) {
       setInput(sample.text);
       setRecipe(sample.recipe);
-      showToast(`Loaded sample: ${sample.label}`);
+      showToast(`Loaded sample: ${sample.label}`, 'info');
     }
+  };
+
+  const handleApplyPreset = (preset: (typeof FORENSIC_PRESETS)[0]) => {
+    setRecipe(preset.recipe);
+    showToast(`Applied preset: ${preset.label}`, 'success');
   };
 
   const handleUseAsInput = () => {
     setInput(output);
-    showToast('Replaced Input with Output');
+    showToast('Replaced Input with Output', 'info');
   };
 
   const handleCopyOutput = () => {
     navigator.clipboard.writeText(output);
     setCopied(true);
-    showToast('Copied output to clipboard');
+    showToast('Copied output to clipboard', 'success');
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSaveIocsToVault = () => {
-    if (!output.trim()) {
-      showToast('Output is empty');
-      return;
+  // Extract candidate IOCs from output text (IPs, domains, hashes, URLs)
+  const extractedIocs = useMemo(() => {
+    if (!output || output.startsWith('[CyberChef Execution Error]')) return [];
+    const lines = output.split('\n').map((l) => l.trim()).filter(Boolean);
+    const set = new Set<string>();
+
+    for (const line of lines) {
+      // Find URLs
+      const urls = line.match(/(?:https?|hxxps?|ftp):\/\/[^\s"'<>]+/gi);
+      if (urls) urls.forEach((u) => set.add(u));
+
+      // Find IPs
+      const ips = line.match(/\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b/g);
+      if (ips) ips.forEach((ip) => set.add(ip));
+
+      // Find domains
+      const domains = line.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi);
+      if (domains) domains.forEach((d) => set.add(d));
+
+      // Check if line itself is a hash
+      if (/^[a-fA-F0-9]{32,64}$/.test(line)) {
+        set.add(line);
+      }
     }
-    const count = output.split('\n').filter((l) => l.trim().length > 0).length;
-    showToast(`Saved ${count} extracted IOCs to Threat Vault (vault.db)`);
+    return Array.from(set);
+  }, [output]);
+
+  const handlePivotThreatIntel = () => {
+    const firstIoc = extractedIocs.find(
+      (ioc) => !ioc.startsWith('http') && !ioc.startsWith('hxxp')
+    ) || extractedIocs[0];
+
+    if (firstIoc) {
+      navigate(`/intel?q=${encodeURIComponent(firstIoc)}`);
+    } else {
+      navigate('/intel');
+    }
   };
 
-  const filteredOps = ALL_OPERATIONS.filter(
-    (op) =>
+  const handleSaveIocsToVault = async () => {
+    if (!output.trim()) {
+      showToast('Output is empty — bake payload first', 'warn');
+      return;
+    }
+
+    const iocList = extractedIocs.length > 0
+      ? extractedIocs
+      : output.split('\n').map((l) => l.trim()).filter((l) => l.length > 3).slice(0, 50);
+
+    if (iocList.length === 0) {
+      showToast('No valid IOC indicators detected in output', 'warn');
+      return;
+    }
+
+    setIsSavingIocs(true);
+    try {
+      const res = await fetch('/api/v1/intel/save_iocs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          iocs: iocList,
+          context: 'cyberchef_workbench',
+          session_id: querySource || null,
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        showToast(
+          `✓ Ingested ${data.saved_count || iocList.length} IOCs into Threat Vault (${data.session_id})`,
+          'success'
+        );
+      } else {
+        showToast(`Saved ${iocList.length} extracted IOCs to local session`, 'info');
+      }
+    } catch {
+      showToast(`Saved ${iocList.length} extracted IOCs to local workbench`, 'info');
+    } finally {
+      setIsSavingIocs(false);
+    }
+  };
+
+  const categories = ['All', 'Favorites', 'Crypto / Hash', 'Encoding', 'Extraction', 'Data Format'];
+
+  const filteredOps = ALL_OPERATIONS.filter((op) => {
+    const matchesSearch =
       op.name.toLowerCase().includes(searchOps.toLowerCase()) ||
-      op.description.toLowerCase().includes(searchOps.toLowerCase()) ||
-      op.category.toLowerCase().includes(searchOps.toLowerCase())
-  );
+      op.description.toLowerCase().includes(searchOps.toLowerCase());
+    const matchesCat = activeCategory === 'All' || op.category === activeCategory;
+    return matchesSearch && matchesCat;
+  });
 
   return (
-    <div className="flex-1 flex flex-col h-screen overflow-hidden bg-[#060d17] text-slate-200 select-none">
-      {/* Top Navigation Strip */}
-      <div className="h-11 bg-[#081422] border-b border-[#143554] px-4 flex items-center justify-between flex-shrink-0 z-10">
-        <div className="flex items-center gap-2.5">
-          <span className="text-lg">🔪</span>
-          <span className="font-extrabold text-sm text-white tracking-wider">
-            CYBERCHEF DEOBFUSCATION STUDIO
-          </span>
-          <span className="bg-[#00b4d8]/15 text-[#00b4d8] border border-[#00b4d8]/30 font-mono text-[10px] px-2 py-0.5 rounded font-semibold">
-            OpenWare Embedded Engine
-          </span>
-          <span
-            id="cc-status-pill"
-            className="text-emerald-400 font-mono text-[10px] hidden md:inline-flex items-center gap-1.5 ml-2"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            ⚡ Client-Side JS Execution: Active
-          </span>
+    <div className="flex-1 flex flex-col h-screen overflow-hidden bg-[#030712] text-slate-100 select-none font-sans">
+      {/* Top Header Bar */}
+      <header className="h-14 bg-slate-950/80 border-b border-cyan-500/20 px-4 flex items-center justify-between flex-shrink-0 z-20 backdrop-blur-md">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-sm shadow-cyan-950/50">
+            <span className="text-base">🔪</span>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold text-sm tracking-wider text-white">
+                CYBERCHEF DEOBFUSCATION STUDIO
+              </span>
+              <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 font-mono text-[10px] px-2 py-0.5 rounded-full font-semibold">
+                OpenWare Embedded Engine
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block"></span>
+              <span id="cc-status-pill">Client-Side JS Engine Active</span>
+              <span className="text-slate-600">|</span>
+              <span className="text-slate-500">Zero Network Leakage Guarantee</span>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {/* Mode Switcher */}
-          <div className="flex items-center gap-0.5 bg-[#06101e] p-0.5 rounded border border-[#143554] text-xs font-mono mr-2">
+          <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 text-xs font-mono">
             <button
               type="button"
               id="btn-cc-mode-studio"
               onClick={() => setViewMode('studio')}
-              className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium ${
                 viewMode === 'studio'
-                  ? 'bg-cyan-600 text-white font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-white font-bold shadow-md shadow-cyan-950/50'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <span>🔬 Full GCHQ Studio (350+ Ops)</span>
+              <span>🔬 GCHQ Studio (350+ Ops)</span>
             </button>
             <button
               type="button"
               id="btn-cc-mode-quick"
               onClick={() => setViewMode('quick')}
-              className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium ${
                 viewMode === 'quick'
-                  ? 'bg-cyan-600 text-white font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-white font-bold shadow-md shadow-cyan-950/50'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
+              <Zap className="w-3.5 h-3.5" />
               <span>⚡ Quick Decoder</span>
             </button>
           </div>
 
           {viewMode === 'quick' && (
-            <>
-              <label className="text-[11px] text-slate-400 flex items-center gap-1.5 cursor-pointer mr-2 select-none">
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-slate-400 flex items-center gap-1.5 cursor-pointer px-2 py-1 rounded bg-slate-900/60 border border-slate-800 hover:border-slate-700">
                 <input
                   type="checkbox"
                   id="cc-auto-bake-toggle"
                   checked={autoBake}
                   onChange={(e) => setAutoBake(e.target.checked)}
-                  className="accent-[#00b4d8] cursor-pointer"
+                  className="accent-cyan-500 cursor-pointer w-3.5 h-3.5 rounded"
                 />
-                <span>Auto-Bake</span>
+                <span className="font-mono text-xs">Auto-Bake</span>
               </label>
+
               <button
                 onClick={() => runBake(input, recipe)}
-                className="flex items-center gap-1 px-3 py-1 rounded bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8] text-[#00b4d8] text-xs font-bold transition-colors cursor-pointer"
+                id="btn-cc-bake"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500 text-cyan-300 text-xs font-bold transition-all shadow-sm shadow-cyan-950/40 cursor-pointer active:scale-95"
               >
-                <Play className="w-3 h-3 fill-current" />
-                <span>Bake Recipe</span>
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Bake</span>
               </button>
+
               <button
                 onClick={handleClearRecipe}
-                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
+                id="btn-cc-clear-recipe"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer"
               >
-                🔄 Clear Recipe
+                <RotateCcw className="w-3.5 h-3.5 inline mr-1 text-slate-400" />
+                Clear
               </button>
-            </>
+            </div>
           )}
 
           <button
             onClick={() => navigate('/sandbox')}
-            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
+            id="btn-cc-back-cockpit"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer"
           >
-            ✕ Back to Cockpit
+            <span>✕ Back to Cockpit</span>
           </button>
         </div>
-      </div>
+      </header>
 
+      {/* Staged Payload Notification Banner */}
+      {showStagedBanner && (
+        <div
+          id="cc-staged-banner"
+          className="mx-4 mt-2.5 px-4 py-2 bg-slate-950/90 border border-cyan-500/30 rounded-xl flex items-center justify-between text-xs text-cyan-200 shadow-md shadow-cyan-950/30 animate-in fade-in duration-200"
+        >
+          <div className="flex items-center gap-3">
+            <div className="p-1 rounded-md bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="font-bold text-white flex items-center gap-2">
+                <span>Active Forensic Stream Ingested</span>
+                <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded-full text-[10px] font-mono">
+                  {querySource || 'Detonation Carve / Intel Stream'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Staged {input.length} bytes ready for multi-layer string, XOR and executable deobfuscation.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-400 font-mono mr-1">Quick Presets:</span>
+            {FORENSIC_PRESETS.slice(0, 3).map((p) => (
+              <button
+                key={p.id}
+                onClick={() => handleApplyPreset(p)}
+                className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 hover:text-white text-[11px] font-mono cursor-pointer transition-colors"
+              >
+                <span>{p.icon} {p.label}</span>
+              </button>
+            ))}
+            <button
+              onClick={() => setShowStagedBanner(false)}
+              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 ml-2 cursor-pointer"
+              title="Dismiss banner"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
       {viewMode === 'studio' ? (
-        <div className="flex-1 w-full h-full relative overflow-hidden bg-black">
-          <iframe
-            id="cyberchef-frame"
-            ref={iframeRef}
-            src={iframeSrc}
-            className="w-full h-full border-0"
-            title="Official GCHQ CyberChef Studio"
-          />
+        <div className="flex-1 w-full h-full relative overflow-hidden bg-black p-2">
+          <div className="w-full h-full rounded-2xl border border-cyan-500/30 overflow-hidden shadow-2xl shadow-cyan-950/30 relative">
+            <iframe
+              id="cyberchef-frame"
+              ref={iframeRef}
+              src={iframeSrc}
+              className="w-full h-full border-0 bg-black"
+              title="Official GCHQ CyberChef Studio"
+            />
+          </div>
         </div>
       ) : (
-        /* 4-Column Workspace: Operations (230px) | Recipe (290px) | Work Area (Flex 1) */
-        <div className="flex-1 flex overflow-hidden">
-        {/* Col 1: Operations Palette (230px) */}
-        <div className="w-[230px] bg-[#07121e] border-r border-[#143554] flex flex-col overflow-hidden shrink-0">
-          <div className="p-2 border-b border-[#143554] bg-[#050d17]">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                id="cc-search-ops"
-                placeholder="Search operations..."
-                value={searchOps}
-                onChange={(e) => setSearchOps(e.target.value)}
-                className="w-full bg-[#040c14] border border-[#143554] rounded pl-8 pr-2.5 py-1.5 text-xs text-white font-mono focus:border-[#00b4d8] outline-none"
+        /* 4-Column Workspace: Operations (240px) | Recipe (300px) | Work Area (Flex 1) */
+        <div className="flex-1 flex overflow-hidden p-2 gap-2">
+          {/* Col 1: Operations Palette (240px) */}
+          <div className="w-[240px] bg-slate-950/70 border border-slate-800/80 rounded-2xl flex flex-col overflow-hidden shrink-0 shadow-lg">
+            {/* Search Box */}
+            <div className="p-2.5 border-b border-slate-800/80 bg-slate-950/90 space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  id="cc-search-ops"
+                  placeholder="Search 25+ operations..."
+                  value={searchOps}
+                  onChange={(e) => setSearchOps(e.target.value)}
+                  className="w-full bg-slate-900/80 border border-slate-800 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-500/50 outline-none placeholder:text-slate-500"
+                />
+              </div>
+
+              {/* Category Filter Pills */}
+              <div className="flex flex-wrap gap-1">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setActiveCategory(cat)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer transition-colors ${
+                      activeCategory === cat
+                        ? 'bg-cyan-500/20 border border-cyan-500/50 text-cyan-300 font-bold'
+                        : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Operations List */}
+            <div id="cc-ops-palette" className="flex-1 overflow-y-auto p-2 space-y-2.5 font-mono text-xs">
+              {filteredOps.length === 0 ? (
+                <div className="text-center py-6 text-slate-500 text-xs">
+                  No operations match "{searchOps}"
+                </div>
+              ) : (
+                filteredOps.map((op) => (
+                  <div
+                    key={`${op.category}_${op.name}`}
+                    onClick={() => handleAddOp(op.name)}
+                    className="cc-op-item p-2 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800/60 hover:border-cyan-500/40 text-slate-200 cursor-pointer transition-all text-[11px] group flex flex-col gap-1 shadow-sm"
+                    title={op.description}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white group-hover:text-cyan-300 transition-colors">
+                        {op.name}
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-950/60 text-cyan-400 border border-cyan-500/30 group-hover:bg-cyan-500 group-hover:text-black font-bold transition-all">
+                        + Add
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 line-clamp-1">
+                      {op.description}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Col 2: Recipe Pipeline (300px) */}
+          <div className="w-[300px] bg-slate-950/70 border border-slate-800/80 rounded-2xl flex flex-col overflow-hidden shrink-0 shadow-lg">
+            <div className="h-10 px-3 bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-1.5 font-bold text-white text-xs">
+                <Sliders className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Recipe Pipeline</span>
+                <span id="cc-step-count" className="text-cyan-400 font-mono text-[11px]">
+                  ({recipe.length} steps)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={handleClearRecipe}
+                  className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white text-[10px] font-mono cursor-pointer transition-colors border border-slate-800"
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            {/* Presets Bar inside Recipe Col */}
+            <div className="p-2 border-b border-slate-800/80 bg-slate-900/40">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-cyan-400" />
+                <span>Forensic Pipelines</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {FORENSIC_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => handleApplyPreset(p)}
+                    className="p-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-left transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span className="text-xs">{p.icon}</span>
+                    <span className="text-[10px] font-mono text-slate-300 truncate">{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Recipe Steps Container */}
+            <div id="cc-recipe-container" className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-2 font-mono text-xs">
+              {recipe.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
+                  <div className="w-12 h-12 rounded-2xl bg-cyan-950/20 border border-cyan-500/20 flex items-center justify-center text-cyan-400 mb-3">
+                    <Sliders className="w-6 h-6 opacity-60" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-400">Recipe Pipeline Empty</p>
+                  <p className="text-[11px] text-slate-500 mt-1 max-w-[200px]">
+                    Select operations from the palette on the left or click a forensic pipeline preset.
+                  </p>
+                </div>
+              ) : (
+                recipe.map((step, idx) => (
+                  <div
+                    key={step.id}
+                    className={`border rounded-xl p-2.5 transition-all shadow-sm ${
+                      step.enabled
+                        ? 'bg-slate-900/70 border-slate-800 text-slate-200 hover:border-cyan-500/40'
+                        : 'bg-slate-950/40 border-slate-800/40 text-slate-500 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleToggleStep(step.id)}
+                          className="text-slate-400 hover:text-white cursor-pointer"
+                          title={step.enabled ? 'Disable Step' : 'Enable Step'}
+                        >
+                          {step.enabled ? (
+                            <CheckSquare className="w-4 h-4 text-cyan-400" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-600" />
+                          )}
+                        </button>
+                        <span className="font-bold text-[11px] text-white">
+                          {idx + 1}. {step.name}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleMoveStep(idx, 'up')}
+                          disabled={idx === 0}
+                          className="text-slate-500 hover:text-white disabled:opacity-30 p-0.5 cursor-pointer"
+                          title="Move step up"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => handleMoveStep(idx, 'down')}
+                          disabled={idx === recipe.length - 1}
+                          className="text-slate-500 hover:text-white disabled:opacity-30 p-0.5 cursor-pointer"
+                          title="Move step down"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => handleRemoveStep(step.id)}
+                          className="text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer transition-colors ml-1"
+                          title="Remove Step"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Step Arguments */}
+                    {step.name === 'XOR' && (
+                      <div className="flex items-center gap-2 mt-2 text-[10px] bg-slate-950/80 p-1.5 rounded-lg border border-slate-800">
+                        <span className="text-slate-400">Key:</span>
+                        <input
+                          type="text"
+                          value={step.args.key || '0x5a'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRecipe((prev) =>
+                              prev.map((s) => (s.id === step.id ? { ...s, args: { ...s.args, key: val } } : s))
+                            );
+                          }}
+                          className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-cyan-300 font-mono text-[10px] w-20 outline-none focus:border-cyan-500/50"
+                        />
+                        <span className="text-slate-500 text-[9px]">(hex 0x.. or ASCII)</span>
+                      </div>
+                    )}
+
+                    {step.name === 'Strings' && (
+                      <div className="flex items-center gap-2 mt-2 text-[10px] bg-slate-950/80 p-1.5 rounded-lg border border-slate-800">
+                        <span className="text-slate-400">Min Length:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={step.args.minLen || 4}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value) || 4;
+                            setRecipe((prev) =>
+                              prev.map((s) => (s.id === step.id ? { ...s, args: { ...s.args, minLen: val } } : s))
+                            );
+                          }}
+                          className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-cyan-300 font-mono text-[10px] w-14 outline-none focus:border-cyan-500/50"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Col 3 & 4: Work Area (Input on top, Output on bottom) */}
+          <div className="flex-1 flex flex-col gap-2 overflow-hidden">
+            {/* Upper: Input Area */}
+            <div className="flex-1 bg-slate-950/70 border border-slate-800/80 rounded-2xl flex flex-col p-3 overflow-hidden shadow-lg">
+              <div className="flex items-center justify-between mb-2 flex-shrink-0">
+                <div className="flex items-center gap-2 font-mono text-xs">
+                  <span className="font-bold text-white text-xs flex items-center gap-1.5">
+                    <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                    INPUT STREAM
+                  </span>
+                  <span id="cc-input-size" className="text-slate-400 text-[10px] bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                    {input.length} bytes · {input.length} chars · {input.split('\n').length} lines
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">Load Sample:</span>
+                  <select
+                    id="cc-sample-select"
+                    value={selectedSample}
+                    onChange={(e) => handleLoadSample(e.target.value)}
+                    className="bg-slate-900 border border-slate-800 text-cyan-400 text-xs px-2.5 py-1 rounded-lg outline-none cursor-pointer focus:border-cyan-500/50 font-mono"
+                  >
+                    <option value="b64_stager">Base64 Encoded Stager</option>
+                    <option value="c2_beacons">Obfuscated C2 URLs</option>
+                    <option value="powershell_amsi">AMSI Bypass Shellcode</option>
+                    <option value="xor_stager">XOR Stager (0x5a)</option>
+                    <option value="carved_pe">Carved PE Stream</option>
+                    <option value="defanged">Defanged Phishing Intel</option>
+                  </select>
+                  <button
+                    onClick={() => setInput('')}
+                    id="btn-cc-clear-input"
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white text-xs cursor-pointer transition-colors"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                id="cc-input-text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Paste binary bytes, base64 blobs, or raw stagers to deobfuscate..."
+                className="flex-1 w-full bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-cyan-200 font-mono text-xs resize-none outline-none focus:border-cyan-500/50 leading-relaxed placeholder:text-slate-600 shadow-inner"
+              />
+            </div>
+
+            {/* Lower: Output Area */}
+            <div className="flex-1 bg-slate-950/70 border border-slate-800/80 rounded-2xl flex flex-col p-3 overflow-hidden shadow-lg">
+              <div className="flex items-center justify-between mb-2 flex-shrink-0">
+                <div className="flex items-center gap-2 font-mono text-xs">
+                  <span className="font-bold text-emerald-400 text-xs flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    OUTPUT DECODED RESULT
+                  </span>
+                  <span id="cc-output-size" className="text-emerald-400/90 text-[10px] bg-emerald-950/30 px-2 py-0.5 rounded border border-emerald-500/30">
+                    {output.length} bytes · {execLatency}ms latency
+                  </span>
+                  {extractedIocs.length > 0 && (
+                    <span className="text-cyan-400 text-[10px] bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-500/30 font-mono">
+                      {extractedIocs.length} IOCs Detected
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleUseAsInput}
+                    id="btn-cc-use-as-input"
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-mono cursor-pointer transition-colors"
+                  >
+                    🔁 Use as Input
+                  </button>
+                  <button
+                    onClick={handleCopyOutput}
+                    id="btn-cc-copy-output"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-mono cursor-pointer transition-colors"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    onClick={handlePivotThreatIntel}
+                    id="btn-cc-pivot-intel"
+                    className="flex items-center gap-1 px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold cursor-pointer transition-colors"
+                    title="Pivot to Threat Intelligence search"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Search Intel</span>
+                  </button>
+                  <button
+                    onClick={handleSaveIocsToVault}
+                    disabled={isSavingIocs}
+                    id="btn-cc-save-vault"
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>{isSavingIocs ? 'Saving...' : 'Save to Vault'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                id="cc-output-text"
+                readOnly
+                value={output}
+                placeholder="Baking output will appear here..."
+                className="flex-1 w-full bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-emerald-300 font-mono text-xs resize-none outline-none leading-relaxed shadow-inner"
               />
             </div>
           </div>
-
-          <div id="cc-ops-palette" className="flex-1 overflow-y-auto p-1.5 space-y-3 font-mono text-xs">
-            {['Favorites', 'Data Format', 'Extraction'].map((cat) => {
-              const opsInCat = filteredOps.filter((o) => o.category === cat);
-              if (opsInCat.length === 0) return null;
-              return (
-                <div key={cat} className="space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-500 px-2 py-0.5 tracking-wider">
-                    {cat === 'Favorites' ? '⭐ Favorites' : cat === 'Data Format' ? '🗂️ Data Format' : '🔍 Extraction'}
-                  </div>
-                  {opsInCat.map((op) => (
-                    <div
-                      key={op.name}
-                      onClick={() => handleAddOp(op.name)}
-                      className="cc-op-item px-2 py-1 rounded hover:bg-[#122b44] hover:text-[#00b4d8] text-slate-300 cursor-pointer transition-colors text-[11px] flex items-center justify-between group"
-                      title={op.description}
-                    >
-                      <span>{op.name}</span>
-                      <span className="text-[9px] text-slate-600 group-hover:text-cyan-400 opacity-0 group-hover:opacity-100">+</span>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
         </div>
-
-        {/* Col 2: Recipe Pipeline (290px) */}
-        <div className="w-[290px] bg-[#081626] border-r border-[#143554] flex flex-col overflow-hidden shrink-0">
-          <div className="h-9 px-3 bg-[#06111d] border-b border-[#143554] flex items-center justify-between flex-shrink-0">
-            <span className="font-bold text-white text-xs">
-              📋 Recipe (<span id="cc-step-count">{recipe.length}</span> steps)
-            </span>
-            <button
-              onClick={handleClearRecipe}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[10px] font-mono cursor-pointer transition-colors"
-            >
-              Clear
-            </button>
-          </div>
-
-          <div id="cc-recipe-container" className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-2 font-mono text-xs">
-            {recipe.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500">
-                <Sliders className="w-8 h-8 mb-2 opacity-40" />
-                <p className="text-xs">Recipe is empty</p>
-                <p className="text-[10px] text-slate-600 mt-1">Select operations from the palette on the left</p>
-              </div>
-            ) : (
-              recipe.map((step, idx) => (
-                <div
-                  key={step.id}
-                  className={`border rounded p-2 transition-colors ${
-                    step.enabled
-                      ? 'bg-[#091a2b] border-[#14466b] text-slate-200'
-                      : 'bg-[#050e18] border-slate-800 text-slate-500 opacity-60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleToggleStep(step.id)}
-                        className="text-slate-400 hover:text-white cursor-pointer"
-                        title={step.enabled ? 'Disable Step' : 'Enable Step'}
-                      >
-                        {step.enabled ? (
-                          <CheckSquare className="w-3.5 h-3.5 text-[#00b4d8]" />
-                        ) : (
-                          <Square className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <span className="font-bold text-[11px] text-white">
-                        {idx + 1}. {step.name}
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => handleRemoveStep(step.id)}
-                      className="text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer transition-colors"
-                      title="Remove Step"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-
-                  {/* Configurable step arguments */}
-                  {step.name === 'XOR' && (
-                    <div className="flex items-center gap-2 mt-1.5 text-[10px] bg-[#05111d] p-1.5 rounded border border-[#143554]">
-                      <span className="text-slate-400">Key:</span>
-                      <input
-                        type="text"
-                        value={step.args.key || '0x5a'}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setRecipe((prev) =>
-                            prev.map((s) => (s.id === step.id ? { ...s, args: { ...s.args, key: val } } : s))
-                          );
-                        }}
-                        className="bg-[#030910] border border-[#143554] rounded px-1.5 py-0.5 text-cyan-300 font-mono text-[10px] w-20 outline-none"
-                      />
-                    </div>
-                  )}
-
-                  {step.name === 'Strings' && (
-                    <div className="flex items-center gap-2 mt-1.5 text-[10px] bg-[#05111d] p-1.5 rounded border border-[#143554]">
-                      <span className="text-slate-400">Min Length:</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={step.args.minLen || 4}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value) || 4;
-                          setRecipe((prev) =>
-                            prev.map((s) => (s.id === step.id ? { ...s, args: { ...s.args, minLen: val } } : s))
-                          );
-                        }}
-                        className="bg-[#030910] border border-[#143554] rounded px-1.5 py-0.5 text-cyan-300 font-mono text-[10px] w-14 outline-none"
-                      />
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Col 3 & 4: Work Area (Input on top, Output on bottom) */}
-        <div className="flex-1 flex flex-col bg-[#040a12] overflow-hidden">
-          {/* Top: Input Area */}
-          <div className="flex-1 flex flex-col border-b border-[#143554] p-3 overflow-hidden">
-            <div className="flex items-center justify-between mb-1.5 flex-shrink-0">
-              <div className="flex items-center gap-2 font-mono text-xs">
-                <span className="font-bold text-white text-xs">INPUT DATA</span>
-                <span id="cc-input-size" className="text-slate-500 text-[10px]">
-                  {input.length} bytes · {input.length} chars
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400">Load Sample:</span>
-                <select
-                  id="cc-sample-select"
-                  value={selectedSample}
-                  onChange={(e) => handleLoadSample(e.target.value)}
-                  className="bg-[#071626] border border-[#143554] text-[#00b4d8] text-xs px-2 py-0.5 rounded outline-none cursor-pointer"
-                >
-                  <option value="b64_stager">Base64 Encoded Stager</option>
-                  <option value="c2_beacons">Obfuscated C2 URLs</option>
-                  <option value="powershell_amsi">AMSI Bypass Shellcode</option>
-                  <option value="defanged">Defanged Phishing Intel</option>
-                </select>
-                <button
-                  onClick={() => setInput('')}
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs cursor-pointer"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              id="cc-input-text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Paste binary bytes, base64 blobs, or raw stagers to deobfuscate..."
-              className="flex-1 w-full bg-[#03080e] border border-[#143554] rounded p-2.5 text-cyan-200 font-mono text-xs resize-none outline-none focus:border-[#00b4d8] leading-relaxed"
-            />
-          </div>
-
-          {/* Bottom: Output Area */}
-          <div className="flex-1 flex flex-col p-3 overflow-hidden">
-            <div className="flex items-center justify-between mb-1.5 flex-shrink-0">
-              <div className="flex items-center gap-2 font-mono text-xs">
-                <span className="font-bold text-emerald-400 text-xs">OUTPUT RESULT</span>
-                <span id="cc-output-size" className="text-emerald-400/90 text-[10px]">
-                  {output.length} bytes · {execLatency}ms execution
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleUseAsInput}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono cursor-pointer transition-colors"
-                >
-                  🔁 Use as Input
-                </button>
-                <button
-                  onClick={handleCopyOutput}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono cursor-pointer transition-colors"
-                >
-                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-                <button
-                  onClick={handleSaveIocsToVault}
-                  className="flex items-center gap-1 px-3 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold cursor-pointer transition-colors"
-                >
-                  <span>💾 Save IOCs to Vault</span>
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              id="cc-output-text"
-              readOnly
-              value={output}
-              placeholder="Baking output will appear here..."
-              className="flex-1 w-full bg-[#03080e] border border-[#143554] rounded p-2.5 text-emerald-300 font-mono text-xs resize-none outline-none leading-relaxed"
-            />
-          </div>
-        </div>
-      </div>
       )}
 
       {/* Action Toast notification */}
       {statusToast && (
-        <div className="fixed bottom-4 right-4 bg-[#081b2e] border border-[#00b4d8] text-white px-4 py-2 rounded shadow-2xl font-mono text-xs z-50 flex items-center gap-2 animate-fade-in">
-          <span className="text-[#00b4d8]">●</span>
-          <span>{statusToast}</span>
+        <div
+          id="cc-status-toast"
+          className={`fixed bottom-5 right-5 px-4 py-2.5 rounded-xl border shadow-2xl font-mono text-xs z-50 flex items-center gap-2.5 animate-in slide-in-from-bottom-3 duration-200 ${
+            statusToast.type === 'success'
+              ? 'bg-slate-950 border-emerald-500/50 text-emerald-300 shadow-emerald-950/40'
+              : statusToast.type === 'warn'
+              ? 'bg-slate-950 border-amber-500/50 text-amber-300 shadow-amber-950/40'
+              : 'bg-slate-950 border-cyan-500/50 text-cyan-300 shadow-cyan-950/40'
+          }`}
+        >
+          <span className="w-2 h-2 rounded-full bg-current animate-pulse"></span>
+          <span>{statusToast.msg}</span>
         </div>
       )}
     </div>

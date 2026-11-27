@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Query, Response
+from pydantic import BaseModel, Field
 
 from ..db.vault import ThreatVault
 from .sessions import get_manager
@@ -450,3 +453,93 @@ async def get_intel_stats() -> dict[str, Any]:
         "top_ports": default_ports,
         "recent_c2s": recent_c2s,
     }
+
+
+class SaveIocsRequest(BaseModel):
+    iocs: list[str] = Field(default_factory=list, description="List of IOC strings to persist")
+    context: str = Field(default="cyberchef_extracted", description="Extraction context or forensic source")
+    session_id: str | None = Field(default=None, description="Target session ID or None for workbench")
+
+
+def _classify_ioc(val: str) -> str:
+    """Classify IOC string into standard type: url, ip, domain, hash, or string."""
+    v = val.strip()
+    if v.startswith(("http://", "https://", "ftp://", "hxxp://", "hxxps://", "tcp://")):
+        return "url"
+    try:
+        ipaddress.ip_address(v)
+        return "ip"
+    except ValueError:
+        pass
+    if re.fullmatch(r"[0-9a-fA-F]{32}", v) or re.fullmatch(r"[0-9a-fA-F]{40}", v) or re.fullmatch(r"[0-9a-fA-F]{64}", v):
+        return "hash"
+    if "." in v and " " not in v and len(v) >= 4:
+        return "domain"
+    return "string"
+
+
+@router.post("/save_iocs")
+async def save_iocs_endpoint(req: SaveIocsRequest) -> dict[str, Any]:
+    """Ingest extracted indicators of compromise into ThreatVault (e.g. from CyberChef)."""
+    if not req.iocs:
+        return {
+            "status": "success",
+            "saved_count": 0,
+            "session_id": req.session_id or "cyberchef_workbench",
+            "iocs": [],
+        }
+
+    vault = ThreatVault.get_instance()
+    target_session_id = req.session_id.strip() if req.session_id and req.session_id.strip() else "cyberchef_workbench"
+    now_ts = time.time()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    saved_items: list[dict[str, str]] = []
+
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+
+        # Ensure target session row exists to satisfy foreign key constraint
+        cursor.execute("SELECT session_id FROM sessions WHERE session_id = ?", (target_session_id,))
+        if not cursor.fetchone():
+            cursor.execute("""
+                INSERT INTO sessions (
+                    session_id, created_at, created_at_iso, sample_name, sample_sha256,
+                    os_profile, verdict_score, verdict_severity, detected_rat
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                target_session_id,
+                now_ts,
+                now_iso,
+                "CyberChef Workbench Triage",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                "analyst_workbench",
+                75,
+                "SUSPICIOUS",
+                "Deobfuscated IOCs",
+            ))
+
+        for raw_ioc in req.iocs:
+            clean_val = raw_ioc.strip()
+            if not clean_val or len(clean_val) < 3:
+                continue
+            ioc_type = _classify_ioc(clean_val)
+
+            cursor.execute(
+                "SELECT id FROM vault_iocs WHERE session_id = ? AND ioc_value = ?",
+                (target_session_id, clean_val),
+            )
+            if not cursor.fetchone():
+                cursor.execute("""
+                    INSERT INTO vault_iocs (session_id, ioc_type, ioc_value, context, first_seen)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (target_session_id, ioc_type, clean_val, req.context, now_ts))
+                saved_items.append({"type": ioc_type, "value": clean_val})
+
+    return {
+        "status": "success",
+        "saved_count": len(saved_items),
+        "session_id": target_session_id,
+        "iocs": saved_items,
+    }
+
