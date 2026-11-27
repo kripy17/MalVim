@@ -13,7 +13,7 @@ from ..hypervisor.models import OSProfile
 from ..hypervisor.session_manager import OS_BASE_IMAGES
 from ..cli.doctor import run_doctor_checks
 from ..core.config import settings
-from ..core.auth import User, create_access_token, require_admin
+from ..core.auth import User, create_access_token, require_admin, require_analyst
 from ..db.audit import AuditLogger
 
 logger = logging.getLogger("malvim.api.system")
@@ -431,8 +431,12 @@ class TestSiemRequest(BaseModel):
 
 
 @router.post("/siem/test", status_code=200)
-async def test_siem_configuration(payload: TestSiemRequest) -> dict[str, Any]:
+async def test_siem_configuration(
+    payload: TestSiemRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Validate external SIEM/SOAR endpoint configuration in dry-run mode."""
+    from urllib.parse import urlparse
     from ..integrations.soar_forwarders import forward_session_telemetry
 
     cfg = dict(payload.config)
@@ -444,6 +448,17 @@ async def test_siem_configuration(payload: TestSiemRequest) -> dict[str, Any]:
         cfg["endpoint"] = f"https://{ws_id}.ods.opinsights.azure.com/api/logs?api-version=2016-04-01"
         if not cfg.get("secret") and cfg.get("sharedKey"):
             cfg["secret"] = cfg["sharedKey"]
+
+    endpoint = cfg.get("endpoint", "").strip()
+    if not endpoint:
+        raise HTTPException(status_code=400, detail=f"Endpoint URL is required for {target}")
+
+    parsed = urlparse(endpoint)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid URL scheme '{parsed.scheme}'. Only HTTP and HTTPS are permitted for SIEM destinations.",
+        )
 
     dummy_session_data = {
         "session_id": "test_ping_session",

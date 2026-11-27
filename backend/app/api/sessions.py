@@ -508,6 +508,7 @@ async def get_detonation_queue() -> dict[str, Any]:
 
 
 @router.get("/{session_id}")
+@router.get("/{session_id}/status")
 async def get_session(session_id: str) -> dict[str, Any]:
     """Get live status and telemetry metrics for a session (falling back to ThreatVault if archived)."""
     manager = get_manager()

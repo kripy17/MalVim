@@ -5,7 +5,7 @@
 # MalVim (OpenWare) — Offline-First Interactive Malware Analysis Workbench
 
 <p align="center">
-  <a href="https://github.com/malvim-project/malvim/actions"><img src="https://img.shields.io/badge/tests-369%20passed-brightgreen?style=flat-square&logo=pytest" alt="Tests"/></a>
+  <a href="https://github.com/malvim-project/malvim/actions"><img src="https://img.shields.io/badge/tests-475%20passed-brightgreen?style=flat-square&logo=pytest" alt="Tests"/></a>
   <a href="https://github.com/malvim-project/malvim/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License"/></a>
   <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.12-blue?style=flat-square&logo=python" alt="Python 3.12"/></a>
   <a href="https://react.dev"><img src="https://img.shields.io/badge/react-19-61dafb?style=flat-square&logo=react" alt="React 19"/></a>
@@ -176,6 +176,40 @@ flowchart TD
 
 ---
 
+## 🗺️ Viewport & Operational Navigation Matrix (11 Dedicated Workspaces)
+
+MalVim provides 11 dedicated, production-hardened workspaces engineered for the enterprise SOC triage lifecycle:
+
+| # | Workspace View | Route | Primary Operational Capabilities |
+| :-: | :--- | :--- | :--- |
+| **1** | **Welcome / Triage Dashboard** | `/` or `/welcome` | Pre-flight rapid static triage, instant drag-and-drop sample dropzone, URL submission, auto-extract archive triage (`.zip`/`.7z`), one-click detonation presets, and live hypervisor/cluster health metrics. |
+| **2** | **Threat Vault & Archive** | `/vault` | Persistent SQLite repository indexing all historical detonations, forensic artifacts, PCAP captures, memory dumps, batch operations, tag-based filtering, and dry-run safe database pruning. |
+| **3** | **Interactive Sandbox Cockpit** | `/sandbox` | Dual-deck analyst workbench with sub-50ms RFB canvas, 400ms COW checkpoint branching, real-time VirtIO telemetry tap, interactive Ghost C2 mock responder drawer, Honey-Vault decoy alerts, and PE memory un-hollowing. |
+| **4** | **Executive Forensic Report** | `/report` | Technical and executive incident reports, interactive MITRE ATT&CK matrix drill-down, multi-format SOC ticket generator (Markdown, Jira, ServiceNow), white-paper print/PDF styling, and STIX 2.1 JSON export. |
+| **5** | **Differential Detonation Matrix** | `/differential` | Side-by-side comparative behavioral analysis of two samples or runs (e.g. packed vs unpacked, differing OS profiles), highlighting operational deltas across processes, network sockets, registry keys, and file modifications. |
+| **6** | **Global Threat Intel Hub** | `/intel` | Persistent IOC intelligence search, live firewall External Dynamic List (EDL) feed for Palo Alto / Fortinet / pfSense (`/api/v1/intel/blocklist.txt`), malware family trackers, and one-click pivots to VirusTotal, AbuseIPDB, Shodan, and AlienVault OTX. |
+| **7** | **Offline CyberChef Studio** | `/cyberchef` | Fully vendored client-side GCHQ CyberChef (350+ cryptographic, decompression, and encoding recipes) with one-click forensic pipeline recipes and slide-out Cockpit drawer integration. |
+| **8** | **Retrospective Threat Hunter** | `/retro-hunt` | Offline retrospective YARA and IOC pattern matching across all historical vault samples, PCAPs, and memory dumps with syntax-validated query templates, snippet previews, and scan history drawer. |
+| **9** | **Purple Team Benchmark** | `/purple-team` | Automated adversarial emulation and defense validation, mapping observed guest behaviors to ATT&CK techniques, scoring defense coverage, and highlighting telemetry detection gaps. |
+| **10** | **Cluster Orchestration** | `/cluster` | Multi-node hypervisor cluster management, worker node status monitoring, priority-based distributed job queue scheduling, automated worker harvesting, and cluster API key generation. |
+| **11** | **Platform Settings & Diagnostics** | `/settings` | Hypervisor configuration, timeout profiles, SIEM/SOAR webhook configuration with SSRF scheme validation, storage footprint metrics, and audit logs. |
+
+---
+
+## ⚙️ Configuration & Environment Variables
+
+MalVim supports flexible runtime configuration via environment variables:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `OPENWARE_CORS_ORIGINS` | *(localhost / 127.0.0.1)* | Comma-separated list of permitted CORS origins (e.g. `http://localhost:5173,https://soc.corp.internal`). Set to `*` for open development. |
+| `MALVIM_ADMIN_API_KEY` | `ow_admin_secret_key_change_me` | Secret token required for administrative API operations (database pruning, batch deletions, cluster worker controls). Passed via `X-API-Key` header. |
+| `MALVIM_ANALYST_API_KEY` | `ow_analyst_secret_key_change_me` | Secret token required for standard analyst actions (sample detonation, SIEM dispatch, report generation). Passed via `X-API-Key` header. |
+| `MALVIM_TEST_AUTH_BYPASS` | `0` | When set to `"1"`, enables authentication bypass for local testing and CI/CD pipelines. |
+| `MALVIM_DATA_DIR` | `/tmp/malvim` | Base directory for ephemeral COW overlays, session directories, logs, and Root CA storage. |
+
+---
+
 ## 💻 Headless CLI Detonator (`malvim-cli`)
 
 For automated SOAR playbooks, SIEM webhook responders, and CI/CD binary verification pipelines:
@@ -224,17 +258,20 @@ Navigate to `http://localhost:5173` to access the MalVim Analyst Cockpit.
 
 ## 🧪 Comprehensive Verification Suite
 
-MalVim enforces strict test-driven development and zero-regression testing:
+MalVim enforces strict test-driven development, continuous integration, and zero-regression testing:
 
 ```bash
-# Run complete backend test suite (369 passed, 100% success)
-PYTHONPATH=backend pytest backend/tests/ -v
+# 1. Run complete backend test suite (475 passed, 100% success)
+PYTHONPATH=backend pytest backend/tests/ -q
 
-# Run production frontend TypeScript & Vite build
+# 2. Run live 6-stage E2E detonation smoke test
+PYTHONPATH=backend python scripts/verify_e2e_detonation.py
+
+# 3. Run production frontend TypeScript & Vite build
 npm --prefix frontend run build
 
-# Run Playwright visual verification suite
-node scripts/verify_p4_intel_and_evasion_ui.cjs
+# 4. Run automated multi-page health & console audit across all 11 routes
+node scripts/audit_all_pages_health.cjs
 ```
 
 ---

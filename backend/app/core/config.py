@@ -79,6 +79,13 @@ class Settings:
     WEBHOOK_MIN_SCORE: int = int(os.environ.get("MALVIM_WEBHOOK_MIN_SCORE", "0"))
 
     @property
+    def cors_origins(self) -> list[str]:
+        raw = os.environ.get("OPENWARE_CORS_ORIGINS", "")
+        if raw.strip():
+            return [o.strip() for o in raw.split(",") if o.strip()]
+        return ["http://localhost:5173", "http://127.0.0.1:5173", "*"]
+
+    @property
     def base_image_path(self) -> Path:
         return self.GUEST_IMAGE_DIR / self.BASE_IMAGE_FILENAME
 

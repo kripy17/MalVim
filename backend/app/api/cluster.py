@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Header, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Header, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
+from ..core.auth import User, require_analyst
 from ..auth.rbac import (
     ApiKeyRecord,
     UserRole,
@@ -159,7 +160,10 @@ async def get_task_details(task_id: str) -> dict[str, Any]:
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_200_OK)
-async def cancel_cluster_task(task_id: str) -> dict[str, Any]:
+async def cancel_cluster_task(
+    task_id: str,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Cancel a pending queued task."""
     cancelled = global_task_queue.cancel_task(task_id)
     if not cancelled:
@@ -178,7 +182,9 @@ async def get_harvester_status() -> dict[str, Any]:
 
 
 @router.post("/harvester/poll", status_code=status.HTTP_200_OK)
-async def trigger_harvester_poll() -> dict[str, Any]:
+async def trigger_harvester_poll(
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Trigger an immediate OSINT threat feed crawl."""
     new_samples = global_threat_harvester.poll_once()
     return {
@@ -189,7 +195,10 @@ async def trigger_harvester_poll() -> dict[str, Any]:
 
 
 @router.post("/harvester/toggle", status_code=status.HTTP_200_OK)
-async def toggle_threat_harvester(payload: HarvesterToggleRequest) -> dict[str, Any]:
+async def toggle_threat_harvester(
+    payload: HarvesterToggleRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Enable or disable threat feed ingestion and individual upstream feeds."""
     global_threat_harvester.toggle_active(payload.enabled)
     if payload.feeds:

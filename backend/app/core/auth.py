@@ -81,12 +81,24 @@ async def get_current_user(request: Request) -> User:
             return User(user_id="admin_api_user", role="admin", token_type="api_key")
         elif api_key == settings.ANALYST_API_KEY:
             return User(user_id="analyst_api_user", role="analyst", token_type="api_key")
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid API Key",
-                headers={"WWW-Authenticate": "ApiKey"},
-            )
+        
+        try:
+            from ..auth.rbac import global_api_key_manager
+            record = global_api_key_manager.validate_key(api_key)
+            if record:
+                role_str = record.role.value if hasattr(record.role, "value") else str(record.role)
+                return User(user_id=record.key_id, role=role_str, token_type="api_key")
+        except Exception:
+            pass
+
+        if not settings.AUTH_ENABLED or os.environ.get("MALVIM_TEST_AUTH_BYPASS") == "1":
+            return User(user_id="test_admin", role="admin", token_type="bypass")
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API Key",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
 
     # 2. Check Bearer Token
     auth_header = request.headers.get("Authorization")

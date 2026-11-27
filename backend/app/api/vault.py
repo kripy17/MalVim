@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
-from ..core.auth import User, require_admin
+from ..core.auth import User, require_admin, require_analyst
 from ..db.audit import AuditLogger
 from ..db.vault import ThreatVault
 from ..db.vault_search import get_session_cross_pivots, search_vault_cross_pivots
@@ -129,7 +129,9 @@ async def get_retro_hunt_history(
 
 
 @router.delete("/retro_hunt/history")
-async def clear_retro_hunt_history_endpoint() -> dict[str, Any]:
+async def clear_retro_hunt_history_endpoint(
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Clear historical retrospective threat hunt logs."""
     vault = ThreatVault.get_instance()
     deleted_count = vault.clear_retro_hunt_history()
@@ -293,7 +295,10 @@ async def clear_threat_vault_history(
 
 
 @router.delete("/{session_id}")
-async def delete_vault_session(session_id: str) -> dict[str, Any]:
+async def delete_vault_session(
+    session_id: str,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Remove a detonation session record from the Threat Vault and clean up on-disk telemetry."""
     import shutil
     vault = ThreatVault.get_instance()
@@ -324,7 +329,10 @@ class BatchExportRequest(BaseModel):
 
 @router.post("/batch_delete")
 @router.post("/batch/delete")
-async def batch_delete_vault_sessions(req: BatchDeleteRequest) -> dict[str, Any]:
+async def batch_delete_vault_sessions(
+    req: BatchDeleteRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Delete multiple detonation records and their on-disk telemetry concurrently."""
     import shutil
     vault = ThreatVault.get_instance()
@@ -424,7 +432,10 @@ class PruneVaultRequest(BaseModel):
 
 
 @router.post("/prune")
-async def prune_vault_endpoint(req: PruneVaultRequest = PruneVaultRequest()) -> dict[str, Any]:
+async def prune_vault_endpoint(
+    req: PruneVaultRequest = PruneVaultRequest(),
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Execute real Threat Vault maintenance: prune clean sessions, old sessions, or orphaned files."""
     import shutil
     import time
