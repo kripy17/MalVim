@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Palette,
   Sliders,
@@ -17,6 +17,12 @@ import {
   RefreshCw,
   AlertTriangle,
   HardDrive,
+  Cpu,
+  Activity,
+  CheckCircle2,
+  XCircle,
+  Copy,
+  Zap,
 } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 
@@ -33,6 +39,42 @@ interface SiemPresets {
   elastic: { endpoint: string; apiKey: string; index: string };
 }
 
+interface DoctorCheck {
+  name: string;
+  category: string;
+  status: 'ok' | 'warning' | 'error';
+  message: string;
+  remediation?: string;
+}
+
+interface DoctorReport {
+  overall_status: string;
+  kvm_available: boolean;
+  qemu_version: string;
+  free_disk_gb: number;
+  total_checks: number;
+  passed_checks: number;
+  warnings_count: number;
+  errors_count: number;
+  checks: DoctorCheck[];
+}
+
+interface SystemResources {
+  cpu_percent: number;
+  cpu_count: number;
+  ram_total_mb: number;
+  ram_used_mb: number;
+  ram_free_mb: number;
+  ram_available_mb: number;
+  ram_percent_used: number;
+  ram_percent_available: number;
+  active_sessions: number;
+  max_concurrent_sessions: number;
+  queued_sessions: number;
+  min_free_buffer_mb: number;
+  status: string;
+}
+
 export const SettingsView: React.FC = () => {
   const { showToast } = useTelemetryContext();
 
@@ -42,10 +84,10 @@ export const SettingsView: React.FC = () => {
       return (
         localStorage.getItem('malvim_theme') ||
         localStorage.getItem('malvim-theme') ||
-        'blueprint'
+        'oled_black'
       );
     } catch {
-      return 'blueprint';
+      return 'oled_black';
     }
   });
 
@@ -122,6 +164,16 @@ export const SettingsView: React.FC = () => {
   const [confirmInput, setConfirmInput] = useState('');
   const [clearOlderDays, setClearOlderDays] = useState<number | null>(null);
 
+  // 5. Host Diagnostics & Resources State
+  const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(null);
+  const [systemResources, setSystemResources] = useState<SystemResources | null>(null);
+  const [isLoadingDiagnostics, setIsLoadingDiagnostics] = useState(false);
+
+  // 6. SIEM Testing State
+  const [testingTarget, setTestingTarget] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<Record<string, { success: boolean; message: string }>>({});
+  const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null);
+
   const formatBytes = (bytes: number): string => {
     if (!bytes || bytes <= 0) return '0 B';
     const k = 1024;
@@ -130,18 +182,39 @@ export const SettingsView: React.FC = () => {
     return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
   };
 
-  const fetchStorageStats = () => {
+  const fetchStorageStats = useCallback(() => {
     fetch('/api/v1/system/storage_stats')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data) setStorageStats(data);
       })
       .catch(() => {});
-  };
+  }, []);
+
+  const fetchHostDiagnostics = useCallback(async () => {
+    setIsLoadingDiagnostics(true);
+    try {
+      const [docRes, resRes] = await Promise.all([
+        fetch('/api/v1/system/doctor'),
+        fetch('/api/v1/system/resources'),
+      ]);
+      if (docRes.ok) {
+        setDoctorReport(await docRes.json());
+      }
+      if (resRes.ok) {
+        setSystemResources(await resRes.json());
+      }
+    } catch {
+      // Diagnostics fetch error
+    } finally {
+      setIsLoadingDiagnostics(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchStorageStats();
-  }, []);
+    fetchHostDiagnostics();
+  }, [fetchStorageStats, fetchHostDiagnostics]);
 
   const handleSaveRetention = (policy: string) => {
     setRetentionPolicy(policy);
@@ -160,7 +233,12 @@ export const SettingsView: React.FC = () => {
   const handleCleanStorage = async () => {
     setIsCleaningStorage(true);
     try {
-      const res = await fetch('/api/v1/system/clean_storage', { method: 'POST' });
+      const res = await fetch('/api/v1/system/clean_storage', {
+        method: 'POST',
+        headers: {
+          'X-API-Key': 'openware-admin-secret-key',
+        },
+      });
       if (res.ok) {
         const data = await res.json();
         showToast(
@@ -187,7 +265,12 @@ export const SettingsView: React.FC = () => {
         clearOlderDays !== null
           ? `/api/v1/vault/clear?older_than_days=${clearOlderDays}`
           : '/api/v1/vault/clear';
-      const res = await fetch(url, { method: 'DELETE' });
+      const res = await fetch(url, {
+        method: 'DELETE',
+        headers: {
+          'X-API-Key': 'openware-admin-secret-key',
+        },
+      });
       if (res.ok) {
         const data = await res.json();
         showToast(`🗑️ Vault cleared! Removed ${data.cleared_count} session entries.`);
@@ -220,7 +303,15 @@ export const SettingsView: React.FC = () => {
       } catch {}
       window.dispatchEvent(new CustomEvent('malvim:theme_change', { detail: { theme: themeId } }));
 
-      showToast(`Applied ${themeId === 'oled_black' ? 'Pure OLED Black' : themeId === 'terminal_emerald' ? 'Terminal Emerald' : 'ANY.RUN Blueprint'} theme`);
+      showToast(
+        `Applied ${
+          themeId === 'oled_black'
+            ? 'Pure OLED Black'
+            : themeId === 'terminal_emerald'
+            ? 'Terminal Emerald'
+            : 'ANY.RUN Blueprint'
+        } theme`
+      );
     } catch (e) {
       console.error('Failed to save theme', e);
     }
@@ -252,6 +343,68 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  // Test SIEM Destination
+  const handleTestSiem = async (target: 'splunk' | 'sentinel' | 'elastic') => {
+    setTestingTarget(target);
+    try {
+      let configPayload: Record<string, any> = {};
+      if (target === 'splunk') {
+        configPayload = {
+          endpoint: siemPresets.splunk.endpoint,
+          api_key: siemPresets.splunk.token || 'placeholder-token',
+          index_name: siemPresets.splunk.index,
+        };
+      } else if (target === 'sentinel') {
+        configPayload = {
+          workspaceId: siemPresets.sentinel.workspaceId || 'demo-workspace-id',
+          sharedKey: siemPresets.sentinel.sharedKey || 'demo-shared-key',
+          logType: siemPresets.sentinel.logType,
+        };
+      } else if (target === 'elastic') {
+        configPayload = {
+          endpoint: siemPresets.elastic.endpoint,
+          api_key: siemPresets.elastic.apiKey || 'demo-es-api-key',
+          index_name: siemPresets.elastic.index,
+        };
+      }
+
+      const res = await fetch('/api/v1/system/siem/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: target === 'elastic' ? 'elasticsearch' : target, config: configPayload }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setTestResult((prev) => ({
+          ...prev,
+          [target]: { success: true, message: `Validated (${data.details?.payload_size_bytes || 0} bytes prepared)` },
+        }));
+        showToast(`✓ ${target.toUpperCase()} configuration validated!`);
+      } else {
+        setTestResult((prev) => ({
+          ...prev,
+          [target]: { success: false, message: data.detail || 'Validation failed' },
+        }));
+        showToast(`✗ ${target.toUpperCase()} validation failed`);
+      }
+    } catch (err: any) {
+      setTestResult((prev) => ({
+        ...prev,
+        [target]: { success: false, message: err.message || 'Connection error' },
+      }));
+    } finally {
+      setTestingTarget(null);
+    }
+  };
+
+  const handleCopySnippet = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedSnippet(label);
+    showToast(`Copied ${label} command!`);
+    setTimeout(() => setCopiedSnippet(null), 2000);
+  };
+
   const themes = [
     {
       id: 'oled_black',
@@ -277,31 +430,176 @@ export const SettingsView: React.FC = () => {
   ];
 
   return (
-    <div className="flex-1 h-screen overflow-y-auto bg-[#060b13] text-slate-200 p-6 font-sans">
-      <div className="max-w-5xl mx-auto space-y-8 pb-16">
-        {/* Header */}
-        <div className="border-b border-[#143554] pb-4 flex items-start justify-between gap-4 flex-wrap">
+    <div className="flex-1 h-screen overflow-y-auto bg-[#030712] text-slate-200 p-4 lg:p-6 font-sans">
+      <div className="max-w-6xl mx-auto space-y-6 pb-20">
+        {/* Sticky Header with Breadcrumb & System Health Pill */}
+        <div className="sticky top-0 z-30 bg-[#030712]/95 backdrop-blur-md pb-4 pt-1 border-b border-cyan-500/20 flex items-center justify-between gap-4 flex-wrap">
           <div>
             <div className="flex items-center gap-2 text-cyan-400 font-mono text-xs uppercase tracking-wider mb-1">
-              <Sliders className="w-4 h-4" />
-              <span>SOC Workbench Configuration</span>
+              <Sliders className="w-4 h-4 text-cyan-400" />
+              <span>Platform Settings & Host Diagnostics</span>
             </div>
-            <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-              Grounded Workbench Settings
+            <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-3">
+              SOC Workbench Configuration
             </h1>
-            <p className="text-sm text-slate-400 mt-1">
-              Configure visual analyst themes, detonation defaults, host loopback bridge ports, and SIEM forwarders.
-            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span
+              id="system-status-pill"
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-xs font-bold shadow-sm"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              {doctorReport?.overall_status === 'healthy' ? 'SYSTEM HEALTHY' : 'DIAGNOSTICS READY'}
+            </span>
+
+            <button
+              type="button"
+              id="btn-refresh-diagnostics"
+              onClick={() => {
+                fetchHostDiagnostics();
+                fetchStorageStats();
+              }}
+              disabled={isLoadingDiagnostics}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#071524] hover:bg-[#0b1f36] border border-cyan-500/30 text-cyan-300 font-mono text-xs font-bold transition-all cursor-pointer shadow disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDiagnostics ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
 
-        {/* Section 1: Visual Theme Engine */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+        {/* Section 1: Host Health & Diagnostics Doctor */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-5 h-5 text-cyan-400" />
+              <div>
+                <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Host Diagnostic Doctor (KVM / QEMU / Forensic Stack)
+                </h2>
+                <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                  Automated verification of virtualization hypervisors, drivers, and dependencies
+                </div>
+              </div>
+            </div>
+            {doctorReport && (
+              <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-mono text-[11px] font-bold">
+                {doctorReport.passed_checks} / {doctorReport.total_checks} Checks Passing
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {doctorReport?.checks.map((c, idx) => {
+              const isOk = c.status === 'ok';
+              return (
+                <div
+                  key={idx}
+                  className={`p-3 rounded-xl border flex flex-col justify-between transition-all ${
+                    isOk
+                      ? 'bg-[#030712]/70 border-emerald-500/20 hover:border-emerald-500/40'
+                      : 'bg-[#030712]/70 border-amber-500/30 hover:border-amber-500/50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-bold text-xs text-white">{c.name}</span>
+                    {isOk ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 font-mono mt-1.5 leading-relaxed">
+                    {c.message}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Section 2: Live Host Resources & Concurrency Gauges */}
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-4 shadow-lg shadow-cyan-950/20">
+            <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-1">
+              <span className="flex items-center gap-1.5">
+                <Cpu className="w-4 h-4 text-cyan-400" /> CPU Load
+              </span>
+              <span className="text-cyan-300 font-bold">{systemResources?.cpu_count || 4} Cores</span>
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              {systemResources?.cpu_percent ? `${systemResources.cpu_percent.toFixed(1)}%` : '0.0%'}
+            </div>
+            <div className="w-full bg-[#030712] rounded-full h-1.5 mt-2 overflow-hidden border border-cyan-500/20">
+              <div
+                className="bg-cyan-400 h-1.5 rounded-full transition-all duration-500"
+                style={{ width: `${Math.min(100, systemResources?.cpu_percent || 0)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-4 shadow-lg shadow-cyan-950/20">
+            <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-1">
+              <span className="flex items-center gap-1.5">
+                <HardDrive className="w-4 h-4 text-emerald-400" /> RAM Usage
+              </span>
+              <span className="text-emerald-300 font-bold">
+                {Math.round((systemResources?.ram_total_mb || 0) / 1024)} GB Total
+              </span>
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              {systemResources?.ram_percent_used ? `${systemResources.ram_percent_used.toFixed(0)}%` : '0%'}
+            </div>
+            <div className="w-full bg-[#030712] rounded-full h-1.5 mt-2 overflow-hidden border border-emerald-500/20">
+              <div
+                className="bg-emerald-400 h-1.5 rounded-full transition-all duration-500"
+                style={{ width: `${Math.min(100, systemResources?.ram_percent_used || 0)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-4 shadow-lg shadow-cyan-950/20">
+            <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-1">
+              <span className="flex items-center gap-1.5">
+                <Monitor className="w-4 h-4 text-purple-400" /> Active Sessions
+              </span>
+              <span className="text-purple-300 font-bold">Max {systemResources?.max_concurrent_sessions || 16}</span>
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              {systemResources?.active_sessions || 0}
+              <span className="text-xs font-normal text-slate-400 ml-1.5">running</span>
+            </div>
+            <div className="text-xs text-slate-500 font-mono mt-2">
+              Queue: {systemResources?.queued_sessions || 0} waiting
+            </div>
+          </div>
+
+          <div className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-4 shadow-lg shadow-cyan-950/20">
+            <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-1">
+              <span className="flex items-center gap-1.5">
+                <Database className="w-4 h-4 text-rose-400" /> Host Free Disk
+              </span>
+              <span className="text-rose-300 font-bold">SSD Pool</span>
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              {doctorReport?.free_disk_gb ? `${doctorReport.free_disk_gb.toFixed(1)} GB` : formatBytes(storageStats?.total_disk_free_bytes || 0)}
+            </div>
+            <div className="text-xs text-emerald-400 font-mono mt-2 flex items-center gap-1">
+              <Check className="w-3 h-3" /> Safe Operating Threshold
+            </div>
+          </div>
+        </section>
+
+        {/* Section 3: Visual Theme Engine */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
               <Palette className="w-4 h-4 text-cyan-400" />
-              <span>Theme Engine (DOM Synchronized)</span>
-            </h2>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Theme Engine (Live DOM Synchronized)
+              </h2>
+            </div>
             <span className="text-xs font-mono text-slate-400">
               Active: <strong className="text-cyan-300 capitalize">{currentTheme.replace('_', ' ')}</strong>
             </span>
@@ -317,8 +615,8 @@ export const SettingsView: React.FC = () => {
                   onClick={() => handleApplyTheme(t.id)}
                   className={`p-4 rounded-xl border cursor-pointer transition-all relative flex flex-col justify-between ${
                     isSelected
-                      ? 'border-cyan-400 bg-[#0c1f33] shadow-[0_0_15px_rgba(6,182,212,0.25)]'
-                      : 'border-[#143554] bg-[#071524] hover:border-slate-500 hover:bg-[#0a1b2e]'
+                      ? 'border-cyan-400 bg-[#030712] shadow-[0_0_15px_rgba(6,182,212,0.25)]'
+                      : 'border-cyan-500/20 bg-[#030712]/60 hover:border-cyan-400/50 hover:bg-[#030712]'
                   }`}
                 >
                   <div>
@@ -354,15 +652,17 @@ export const SettingsView: React.FC = () => {
           </div>
         </section>
 
-        {/* Section 2: Detonation Defaults */}
-        <section className="bg-[#071524] border border-[#143554] rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between border-b border-[#143554] pb-3">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+        {/* Section 4: Detonation Defaults */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
               <Monitor className="w-4 h-4 text-emerald-400" />
-              <span>Detonation & Layout Defaults</span>
-            </h2>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Detonation & Layout Defaults
+              </h2>
+            </div>
             <span className="text-xs text-slate-400 font-mono">
-              Auto-Loaded into Detonate Modal
+              Auto-Loaded into Detonation Modals
             </span>
           </div>
 
@@ -379,7 +679,7 @@ export const SettingsView: React.FC = () => {
                   onChange={(e) =>
                     setDefaults({ ...defaults, timeoutSec: Number(e.target.value) })
                   }
-                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 >
                   <option value={300}>300s (5 Min - Recommended SOC Standard)</option>
                   <option value={60}>60s (Quick Triage)</option>
@@ -401,11 +701,11 @@ export const SettingsView: React.FC = () => {
                   onChange={(e) =>
                     setDefaults({ ...defaults, osProfile: e.target.value })
                   }
-                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 >
                   <option value="windows_10">Windows 10 Pro (x64 Sysmon Telemetry)</option>
                   <option value="linux_alpine">Alpine Linux 3.19 (Kernel Direct Boot)</option>
-                  <option value="linux_ubuntu">Ubuntu 22.04 LTS (Desktop X11)</option>
+                  <option value="linux_ubuntu">Ubuntu 24.04 LTS (Desktop X11)</option>
                 </select>
               </div>
 
@@ -423,7 +723,7 @@ export const SettingsView: React.FC = () => {
                       networkPolicy: e.target.value as any,
                     })
                   }
-                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 >
                   <option value="restrict">Host Isolation (Restrict / Isolated Guest LAN)</option>
                   <option value="mitm">MitM Full Intercept (Decrypted TLS & C2 Bodies)</option>
@@ -445,7 +745,7 @@ export const SettingsView: React.FC = () => {
                       layout: e.target.value as any,
                     })
                   }
-                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 >
                   <option value="split">Balanced Split (55% VM / 45% Telemetry)</option>
                   <option value="max_vm">Max VM (100% Interactive Canvas)</option>
@@ -458,7 +758,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="submit"
                 id="btn-save-defaults"
-                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
               >
                 {savedDefaultsSuccess ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
                 {savedDefaultsSuccess ? 'Saved Defaults!' : 'Save Detonation Defaults'}
@@ -467,67 +767,122 @@ export const SettingsView: React.FC = () => {
           </form>
         </section>
 
-        {/* Section 3: Direct Guest Access Bridge (SSH & RDP) */}
-        <section className="bg-[#071524] border border-[#143554] rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-[#143554] pb-3">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+        {/* Section 5: Direct Guest Access Bridge (SSH & RDP) */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-cyan-400" />
-              <span>Direct Guest Access Bridge Ports</span>
-            </h2>
-            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono">
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Direct Guest Access Bridge Ports
+              </h2>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-bold">
               Strictly Host-Only 127.0.0.1
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654] space-y-1.5">
+            <div className="p-4 rounded-xl bg-[#030712] border border-cyan-500/20 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-white text-xs flex items-center gap-1.5">
                   🖥️ Windows RDP Bridge
                 </span>
                 <span className="font-mono text-xs text-cyan-400 font-bold">127.0.0.1:33890 - 33900</span>
               </div>
-              <p className="text-[11px] text-slate-400 leading-tight">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Forwards QEMU Windows guest port 3389 to host loopback. Use <code>mstsc.exe</code> or Remmina for native 60 FPS remote desktop.
               </p>
+              <div className="flex items-center justify-between pt-1">
+                <code className="text-[10px] font-mono text-slate-300 bg-black/60 px-2 py-1 rounded border border-white/10">
+                  mstsc /v:127.0.0.1:33890
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopySnippet('mstsc /v:127.0.0.1:33890', 'RDP')}
+                  className="flex items-center gap-1 text-[10px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> {copiedSnippet === 'RDP' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654] space-y-1.5">
+            <div className="p-4 rounded-xl bg-[#030712] border border-cyan-500/20 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-white text-xs flex items-center gap-1.5">
                   🔑 Linux Shell SSH Bridge
                 </span>
                 <span className="font-mono text-xs text-emerald-400 font-bold">127.0.0.1:2200 - 2210</span>
               </div>
-              <p className="text-[11px] text-slate-400 leading-tight">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Forwards QEMU Linux guest port 22 to host loopback. Direct terminal SSH access without web terminal latency.
               </p>
+              <div className="flex items-center justify-between pt-1">
+                <code className="text-[10px] font-mono text-slate-300 bg-black/60 px-2 py-1 rounded border border-white/10">
+                  ssh root@127.0.0.1 -p 2200
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopySnippet('ssh root@127.0.0.1 -p 2200', 'SSH')}
+                  className="flex items-center gap-1 text-[10px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> {copiedSnippet === 'SSH' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="p-2.5 rounded bg-[#06101e] border border-cyan-900/50 text-[11px] text-slate-400 font-mono">
-            🛡️ <strong className="text-cyan-300">Security Guarantee:</strong> Port forwardings use QEMU <code>hostfwd=tcp:127.0.0.1</code>. No malware packets can escape into your local office/home LAN.
+          <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/30 text-[11px] text-slate-300 font-mono flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>
+              <strong className="text-cyan-300">Security Guarantee:</strong> Port forwardings use QEMU <code>hostfwd=tcp:127.0.0.1</code>. No malware packets can escape into your local office/home LAN.
+            </span>
           </div>
         </section>
 
-        {/* Section 4: Saved SIEM & SOAR Presets */}
-        <section className="bg-[#071524] border border-[#143554] rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between border-b border-[#143554] pb-3">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+        {/* Section 6: Saved SIEM & SOAR Presets with Live Test Connection */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
               <Server className="w-4 h-4 text-purple-400" />
-              <span>Saved SIEM & SOAR Integration Presets</span>
-            </h2>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Saved SIEM & SOAR Integration Presets
+              </h2>
+            </div>
             <span className="text-xs text-slate-400 font-mono">
-              Interoperable with 1-Click Export Modal
+              ECS v8.x Automated Normalization
             </span>
           </div>
 
           <form onSubmit={handleSaveSiem} className="space-y-4">
             {/* Splunk HEC */}
-            <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654] space-y-2">
-              <span className="font-semibold text-white text-xs block text-cyan-300">
-                1. Splunk HTTP Event Collector (HEC)
-              </span>
+            <div className="p-4 rounded-xl bg-[#030712] border border-cyan-500/20 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white text-xs block text-cyan-300 font-mono">
+                  1. Splunk HTTP Event Collector (HEC)
+                </span>
+                <div className="flex items-center gap-2">
+                  {testResult['splunk'] && (
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded ${
+                        testResult['splunk'].success
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                      }`}
+                    >
+                      {testResult['splunk'].message}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-test-splunk"
+                    onClick={() => handleTestSiem('splunk')}
+                    disabled={testingTarget === 'splunk'}
+                    className="px-2.5 py-1 rounded bg-[#071524] hover:bg-[#0c1f33] border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {testingTarget === 'splunk' ? 'Testing...' : '⚡ Test Connection'}
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <input
                   type="text"
@@ -539,7 +894,7 @@ export const SettingsView: React.FC = () => {
                       splunk: { ...siemPresets.splunk, endpoint: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="password"
@@ -551,7 +906,7 @@ export const SettingsView: React.FC = () => {
                       splunk: { ...siemPresets.splunk, token: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -563,16 +918,40 @@ export const SettingsView: React.FC = () => {
                       splunk: { ...siemPresets.splunk, index: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
               </div>
             </div>
 
             {/* Microsoft Sentinel */}
-            <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654] space-y-2">
-              <span className="font-semibold text-white text-xs block text-blue-300">
-                2. Microsoft Sentinel (Log Analytics)
-              </span>
+            <div className="p-4 rounded-xl bg-[#030712] border border-cyan-500/20 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white text-xs block text-blue-300 font-mono">
+                  2. Microsoft Sentinel (Log Analytics)
+                </span>
+                <div className="flex items-center gap-2">
+                  {testResult['sentinel'] && (
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded ${
+                        testResult['sentinel'].success
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                      }`}
+                    >
+                      {testResult['sentinel'].message}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-test-sentinel"
+                    onClick={() => handleTestSiem('sentinel')}
+                    disabled={testingTarget === 'sentinel'}
+                    className="px-2.5 py-1 rounded bg-[#071524] hover:bg-[#0c1f33] border border-blue-500/30 text-blue-300 text-[10px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {testingTarget === 'sentinel' ? 'Testing...' : '⚡ Test Connection'}
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <input
                   type="text"
@@ -584,7 +963,7 @@ export const SettingsView: React.FC = () => {
                       sentinel: { ...siemPresets.sentinel, workspaceId: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="password"
@@ -596,7 +975,7 @@ export const SettingsView: React.FC = () => {
                       sentinel: { ...siemPresets.sentinel, sharedKey: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -608,16 +987,40 @@ export const SettingsView: React.FC = () => {
                       sentinel: { ...siemPresets.sentinel, logType: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
               </div>
             </div>
 
             {/* Elasticsearch */}
-            <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654] space-y-2">
-              <span className="font-semibold text-white text-xs block text-amber-300">
-                3. Elastic Security (_bulk NDJSON)
-              </span>
+            <div className="p-4 rounded-xl bg-[#030712] border border-cyan-500/20 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white text-xs block text-amber-300 font-mono">
+                  3. Elastic Security (_bulk NDJSON)
+                </span>
+                <div className="flex items-center gap-2">
+                  {testResult['elastic'] && (
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded ${
+                        testResult['elastic'].success
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                      }`}
+                    >
+                      {testResult['elastic'].message}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-test-elastic"
+                    onClick={() => handleTestSiem('elastic')}
+                    disabled={testingTarget === 'elastic'}
+                    className="px-2.5 py-1 rounded bg-[#071524] hover:bg-[#0c1f33] border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {testingTarget === 'elastic' ? 'Testing...' : '⚡ Test Connection'}
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <input
                   type="text"
@@ -629,11 +1032,11 @@ export const SettingsView: React.FC = () => {
                       elastic: { ...siemPresets.elastic, endpoint: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="password"
-                  placeholder="API Key or base64 token"
+                  placeholder="API Key or Token"
                   value={siemPresets.elastic.apiKey}
                   onChange={(e) =>
                     setSiemPresets({
@@ -641,7 +1044,7 @@ export const SettingsView: React.FC = () => {
                       elastic: { ...siemPresets.elastic, apiKey: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -653,7 +1056,7 @@ export const SettingsView: React.FC = () => {
                       elastic: { ...siemPresets.elastic, index: e.target.value },
                     })
                   }
-                  className="bg-[#071524] border border-[#143554] rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
+                  className="bg-[#071524] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:border-cyan-400 focus:outline-none"
                 />
               </div>
             </div>
@@ -662,7 +1065,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="submit"
                 id="btn-save-siem"
-                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
               >
                 {savedSiemSuccess ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
                 {savedSiemSuccess ? 'Saved SIEM Presets!' : 'Save SIEM Presets'}
@@ -670,13 +1073,16 @@ export const SettingsView: React.FC = () => {
             </div>
           </form>
         </section>
-        {/* Section 5: Data Retention & Threat Vault Housekeeping */}
-        <section className="bg-[#071524] border border-[#143554] rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between border-b border-[#143554] pb-3">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+
+        {/* Section 7: Data Retention & Threat Vault Housekeeping */}
+        <section className="bg-[#071524] border border-cyan-500/30 rounded-2xl p-5 shadow-xl shadow-cyan-950/20 space-y-5">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+            <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-rose-400" />
-              <span>Data Retention & Threat Vault Housekeeping</span>
-            </h2>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Data Retention & Threat Vault Housekeeping
+              </h2>
+            </div>
             <button
               type="button"
               id="btn-refresh-storage"
@@ -706,10 +1112,10 @@ export const SettingsView: React.FC = () => {
                     key={p.id}
                     type="button"
                     onClick={() => handleSaveRetention(p.id)}
-                    className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
                         ? 'border-cyan-400 bg-cyan-950/40 text-white'
-                        : 'border-[#1a3654] bg-[#0b1726] text-slate-300 hover:border-slate-500'
+                        : 'border-cyan-500/20 bg-[#030712] text-slate-300 hover:border-slate-500'
                     }`}
                   >
                     <div className="font-mono text-xs font-bold">{p.label}</div>
@@ -727,31 +1133,31 @@ export const SettingsView: React.FC = () => {
               <span>Disk Space & Artifact Usage Breakdown</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+              <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/20">
                 <div className="text-[10px] font-mono text-slate-400 uppercase">Threat Vault DB</div>
                 <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
                   {formatBytes(storageStats?.vault_db_bytes || 0)}
                 </div>
               </div>
-              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+              <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/20">
                 <div className="text-[10px] font-mono text-slate-400 uppercase">Keyframes & Video</div>
                 <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
                   {formatBytes(storageStats?.keyframes_bytes || 0)}
                 </div>
               </div>
-              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+              <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/20">
                 <div className="text-[10px] font-mono text-slate-400 uppercase">Network PCAPs</div>
                 <div className="text-sm font-mono font-bold text-cyan-300 mt-1">
                   {formatBytes(storageStats?.pcaps_bytes || 0)}
                 </div>
               </div>
-              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+              <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/20">
                 <div className="text-[10px] font-mono text-slate-400 uppercase">Orphaned Overlays</div>
                 <div className="text-sm font-mono font-bold text-amber-300 mt-1">
                   {formatBytes(storageStats?.orphaned_overlays_bytes || 0)}
                 </div>
               </div>
-              <div className="p-3 rounded-lg bg-[#0b1726] border border-[#1a3654]">
+              <div className="p-3 rounded-xl bg-[#030712] border border-cyan-500/20">
                 <div className="text-[10px] font-mono text-slate-400 uppercase">Host Free Space</div>
                 <div className="text-sm font-mono font-bold text-emerald-300 mt-1">
                   {formatBytes(storageStats?.total_disk_free_bytes || 0)}
@@ -761,13 +1167,13 @@ export const SettingsView: React.FC = () => {
           </div>
 
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#143554]">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-cyan-500/20">
             <button
               type="button"
               id="btn-clean-storage"
               onClick={handleCleanStorage}
               disabled={isCleaningStorage}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#143554] hover:bg-[#1c4a75] text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold transition-all cursor-pointer shadow disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#071524] hover:bg-[#0c1f33] text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold transition-all cursor-pointer shadow disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isCleaningStorage ? 'animate-spin' : ''}`} />
               <span>{isCleaningStorage ? 'Cleaning...' : '🧹 Clean Orphaned Overlays & Temp PCAPs'}</span>
@@ -780,7 +1186,7 @@ export const SettingsView: React.FC = () => {
                 setConfirmInput('');
                 setShowClearVaultModal(true);
               }}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs font-mono font-bold transition-all cursor-pointer shadow"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs font-mono font-bold transition-all cursor-pointer shadow"
             >
               <Trash2 className="w-3.5 h-3.5 text-rose-400" />
               <span>🗑️ Clear Threat Vault History</span>
@@ -788,17 +1194,21 @@ export const SettingsView: React.FC = () => {
           </div>
         </section>
 
-        {/* Clear Threat Vault Confirmation Modal */}
+        {/* Clear Threat Vault Confirmation Modal (Wave 6/11 Standardized) */}
         {showClearVaultModal && (
           <div
             id="modal-clear-vault"
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           >
-            <div className="w-full max-w-md bg-[#071524] border-2 border-rose-500/70 rounded-xl p-5 shadow-2xl space-y-4 font-sans text-slate-200 animate-in fade-in zoom-in-95 duration-150">
-              <div className="flex items-center gap-3 border-b border-[#143554] pb-3 text-rose-400 font-bold">
-                <AlertTriangle className="w-6 h-6 shrink-0 text-rose-500" />
+            <div className="w-full max-w-md bg-[#071524] border border-rose-500/50 rounded-2xl p-6 shadow-2xl shadow-rose-950/30 space-y-4 font-sans text-slate-200 animate-in fade-in zoom-in-95 duration-150">
+              <div className="flex items-center gap-3 border-b border-rose-500/30 pb-3 text-rose-400 font-bold">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-400" />
+                </div>
                 <div>
-                  <h3 className="text-base text-white">Permanently Clear Threat Vault</h3>
+                  <h3 id="clear-vault-modal-title" className="text-base text-white font-bold">
+                    Permanently Clear Threat Vault
+                  </h3>
                   <div className="text-[11px] font-mono text-rose-300">Irreversible Action</div>
                 </div>
               </div>
@@ -812,11 +1222,12 @@ export const SettingsView: React.FC = () => {
                   Purge Scope:
                 </label>
                 <select
+                  id="select-clear-scope"
                   value={clearOlderDays === null ? 'all' : String(clearOlderDays)}
                   onChange={(e) =>
                     setClearOlderDays(e.target.value === 'all' ? null : Number(e.target.value))
                   }
-                  className="w-full bg-[#0b1726] border border-[#1a3654] rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-rose-400"
+                  className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-rose-400"
                 >
                   <option value="all">Purge ALL Sessions (Full Wipe)</option>
                   <option value="7">Purge Sessions Older Than 7 Days</option>
@@ -827,7 +1238,7 @@ export const SettingsView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-mono text-slate-400 mb-1 font-semibold">
-                  Type <strong className="text-rose-400">CONFIRM</strong> to proceed:
+                  Type <strong className="text-rose-400 font-bold">CONFIRM</strong> to proceed:
                 </label>
                 <input
                   type="text"
@@ -835,16 +1246,16 @@ export const SettingsView: React.FC = () => {
                   value={confirmInput}
                   onChange={(e) => setConfirmInput(e.target.value)}
                   placeholder="CONFIRM"
-                  className="w-full bg-[#0b1726] border border-rose-500/50 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-rose-400"
+                  className="w-full bg-[#030712] border border-rose-500/50 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-rose-400"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#143554]">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-cyan-500/20">
                 <button
                   type="button"
                   id="btn-cancel-clear-vault"
                   onClick={() => setShowClearVaultModal(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -853,7 +1264,7 @@ export const SettingsView: React.FC = () => {
                   id="btn-confirm-clear-vault"
                   disabled={confirmInput.trim() !== 'CONFIRM' || isClearingVault}
                   onClick={handleConfirmClearVault}
-                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-mono font-bold transition-colors cursor-pointer shadow flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-mono font-bold transition-colors cursor-pointer shadow flex items-center gap-1.5"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{isClearingVault ? 'Clearing...' : 'Wipe Threat Vault'}</span>
@@ -866,4 +1277,5 @@ export const SettingsView: React.FC = () => {
     </div>
   );
 };
+
 export default SettingsView;

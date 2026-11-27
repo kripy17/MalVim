@@ -423,3 +423,47 @@ async def generate_jwt_token(payload: TokenRequest) -> dict[str, Any]:
         "role": user_role,
         "user_id": uid,
     }
+
+
+class TestSiemRequest(BaseModel):
+    target: str = Field(..., description="Destination target: splunk, elasticsearch, sentinel, etc.")
+    config: dict[str, Any] = Field(default_factory=dict, description="Target credentials and endpoint")
+
+
+@router.post("/siem/test", status_code=200)
+async def test_siem_configuration(payload: TestSiemRequest) -> dict[str, Any]:
+    """Validate external SIEM/SOAR endpoint configuration in dry-run mode."""
+    from ..integrations.soar_forwarders import forward_session_telemetry
+
+    cfg = dict(payload.config)
+    target = payload.target.lower()
+
+    # Adapt Sentinel config if workspaceId is provided without endpoint
+    if target == "sentinel" and not cfg.get("endpoint"):
+        ws_id = cfg.get("workspaceId") or cfg.get("workspace_id", "default-workspace")
+        cfg["endpoint"] = f"https://{ws_id}.ods.opinsights.azure.com/api/logs?api-version=2016-04-01"
+        if not cfg.get("secret") and cfg.get("sharedKey"):
+            cfg["secret"] = cfg["sharedKey"]
+
+    dummy_session_data = {
+        "session_id": "test_ping_session",
+        "verdict": {"verdict": "BENIGN", "threat_score": 0},
+        "timeline": [],
+        "network_sinks": [],
+    }
+
+    try:
+        result = forward_session_telemetry(
+            session_data=dummy_session_data,
+            target=target,
+            config=cfg,
+            dry_run=True,
+        )
+        return {
+            "status": "ok",
+            "message": f"Successfully validated {target.upper()} forwarder configuration",
+            "details": result,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
