@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -3156,6 +3157,13 @@ async def differential_detonate_endpoint(
     try:
         session_a = await manager.create_session(cfg_a)
         session_b = await manager.create_session(cfg_b)
+        if entry:
+            if entry.sample_name:
+                session_a.sample_name = entry.sample_name
+                session_b.sample_name = entry.sample_name
+            if entry.sample_sha256:
+                session_a.sample_sha256 = entry.sample_sha256
+                session_b.sample_sha256 = entry.sample_sha256
         return {
             "status": "queued",
             "sample_sha256": payload.sample_sha256,

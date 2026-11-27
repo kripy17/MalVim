@@ -9,3 +9,4 @@ export * from './RestartTaskModal';
 export * from './LicenseInfoModal';
 export * from './HotkeyHelpModal';
 export * from './SocTicketModal';
+export * from './DifferentialLaunchModal';

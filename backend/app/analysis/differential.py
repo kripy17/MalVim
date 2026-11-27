@@ -81,6 +81,8 @@ class DifferentialReport:
     file_diff: list[dict[str, Any]]
     evasion_alerts: list[EvasionHeuristicAlert]
     generated_at_iso: str
+    registry_diff: list[dict[str, Any]] = field(default_factory=list)
+    mutex_diff: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +97,8 @@ class DifferentialReport:
             "process_diff": [p.to_dict() for p in self.process_diff],
             "network_diff": [n.to_dict() for n in self.network_diff],
             "file_diff": self.file_diff,
+            "registry_diff": self.registry_diff,
+            "mutex_diff": self.mutex_diff,
             "evasion_alerts": [e.to_dict() for e in self.evasion_alerts],
             "generated_at_iso": self.generated_at_iso,
         }
@@ -210,7 +214,11 @@ class DifferentialAnalyzer:
         # 3. File Diff
         file_diff = cls._diff_files(data_a, data_b, session_a_id, session_b_id)
 
-        # 4. Evasion & Anti-Analysis Heuristics
+        # 4. Registry & Mutex Diff
+        registry_diff = cls._diff_registry(data_a, data_b, session_a_id, session_b_id)
+        mutex_diff = cls._diff_mutexes(data_a, data_b, session_a_id, session_b_id)
+
+        # 5. Evasion & Anti-Analysis Heuristics
         evasion_alerts = cls._evaluate_evasion_heuristics(
             data_a=data_a,
             data_b=data_b,
@@ -232,6 +240,8 @@ class DifferentialAnalyzer:
             process_diff=process_diff,
             network_diff=network_diff,
             file_diff=file_diff,
+            registry_diff=registry_diff,
+            mutex_diff=mutex_diff,
             evasion_alerts=evasion_alerts,
             generated_at_iso=datetime.now(timezone.utc).isoformat(),
         )
@@ -415,6 +425,122 @@ class DifferentialAnalyzer:
             items.append({
                 "path": src["path"],
                 "sha256": src["sha256"],
+                "diff_status": status,
+                "present_in": [sess_a_id, sess_b_id] if in_a and in_b else ([sess_a_id] if in_a else [sess_b_id]),
+            })
+        return items
+
+    @classmethod
+    def _diff_registry(
+        cls,
+        data_a: dict[str, Any],
+        data_b: dict[str, Any],
+        sess_a_id: str,
+        sess_b_id: str,
+    ) -> list[dict[str, Any]]:
+        """Align modified registry keys and persistence points."""
+        def _get_reg(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+            reg: dict[str, dict[str, Any]] = {}
+            for ev in data.get("events") or []:
+                cat = str(ev.get("category", "")).lower()
+                action = str(ev.get("action", "")).lower()
+                target = ev.get("target") or {}
+                t_type = target.get("type", "").lower() if isinstance(target, dict) else ""
+
+                if cat == "registry" or t_type == "registry" or "reg_" in action or "persistence" in action:
+                    path = ""
+                    if isinstance(target, dict):
+                        path = target.get("path") or target.get("key") or target.get("name") or ""
+                    elif isinstance(target, str):
+                        path = target
+                    if not path and isinstance(ev.get("details"), dict):
+                        path = ev["details"].get("key") or ev["details"].get("path") or ""
+                    if not path:
+                        path = ev.get("action", "reg_operation")
+
+                    key = path.strip().lower()
+                    if key and key not in reg:
+                        proc = "unknown"
+                        if isinstance(ev.get("actor"), dict):
+                            proc = ev["actor"].get("exe") or ev["actor"].get("cmdline") or "unknown"
+                        reg[key] = {
+                            "key_path": path,
+                            "action": action or "modified",
+                            "process": proc,
+                        }
+            return reg
+
+        ra = _get_reg(data_a)
+        rb = _get_reg(data_b)
+        all_keys = sorted(set(ra.keys()) | set(rb.keys()))
+        items: list[dict[str, Any]] = []
+        for k in all_keys:
+            in_a = k in ra
+            in_b = k in rb
+            src = ra[k] if in_a else rb[k]
+            status = "shared" if in_a and in_b else ("unique_a" if in_a else "unique_b")
+            items.append({
+                "key_path": src["key_path"],
+                "action": src["action"],
+                "process": src["process"],
+                "diff_status": status,
+                "present_in": [sess_a_id, sess_b_id] if in_a and in_b else ([sess_a_id] if in_a else [sess_b_id]),
+            })
+        return items
+
+    @classmethod
+    def _diff_mutexes(
+        cls,
+        data_a: dict[str, Any],
+        data_b: dict[str, Any],
+        sess_a_id: str,
+        sess_b_id: str,
+    ) -> list[dict[str, Any]]:
+        """Align created mutexes and synchronization primitives."""
+        def _get_mutex(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+            mutexes: dict[str, dict[str, Any]] = {}
+            for ev in data.get("events") or []:
+                cat = str(ev.get("category", "")).lower()
+                action = str(ev.get("action", "")).lower()
+                target = ev.get("target") or {}
+                t_type = target.get("type", "").lower() if isinstance(target, dict) else ""
+
+                if cat == "mutex" or "mutex" in action or t_type == "mutex":
+                    name = ""
+                    if isinstance(target, dict):
+                        name = target.get("name") or target.get("path") or ""
+                    elif isinstance(target, str):
+                        name = target
+                    if not name and isinstance(ev.get("details"), dict):
+                        name = ev["details"].get("mutex") or ev["details"].get("name") or ""
+                    if not name:
+                        name = ev.get("action", "mutex_create")
+
+                    key = name.strip().lower()
+                    if key and key not in mutexes:
+                        proc = "unknown"
+                        if isinstance(ev.get("actor"), dict):
+                            proc = ev["actor"].get("exe") or ev["actor"].get("cmdline") or "unknown"
+                        mutexes[key] = {
+                            "name": name,
+                            "action": action or "create",
+                            "process": proc,
+                        }
+            return mutexes
+
+        ma = _get_mutex(data_a)
+        mb = _get_mutex(data_b)
+        all_keys = sorted(set(ma.keys()) | set(mb.keys()))
+        items: list[dict[str, Any]] = []
+        for k in all_keys:
+            in_a = k in ma
+            in_b = k in mb
+            src = ma[k] if in_a else mb[k]
+            status = "shared" if in_a and in_b else ("unique_a" if in_a else "unique_b")
+            items.append({
+                "name": src["name"],
+                "action": src["action"],
+                "process": src["process"],
                 "diff_status": status,
                 "present_in": [sess_a_id, sess_b_id] if in_a and in_b else ([sess_a_id] if in_a else [sess_b_id]),
             })
