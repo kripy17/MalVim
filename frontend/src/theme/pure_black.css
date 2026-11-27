@@ -209,3 +209,39 @@
 [data-theme="terminal_emerald"] .border-slate-800\/80 {
   border-color: #11421e !important;
 }
+
+/* Wave 9: Welcome / Dashboard Cards in OLED Black & Terminal Emerald */
+[data-theme="oled_black"] .welcome-screen,
+[data-theme="pure_black"] .welcome-screen {
+  background-color: #000000 !important;
+}
+
+[data-theme="oled_black"] .ar-action-card,
+[data-theme="pure_black"] .ar-action-card,
+[data-theme="oled_black"] .soc-card,
+[data-theme="pure_black"] .soc-card {
+  background: #030712 !important;
+  border-color: rgba(6, 182, 212, 0.3) !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.8) !important;
+}
+
+[data-theme="oled_black"] .ar-action-card:hover,
+[data-theme="pure_black"] .ar-action-card:hover,
+[data-theme="oled_black"] .soc-card:hover,
+[data-theme="pure_black"] .soc-card:hover {
+  background: #071322 !important;
+  border-color: rgba(34, 211, 238, 0.7) !important;
+  box-shadow: 0 12px 28px -5px rgba(6, 182, 212, 0.25) !important;
+}
+
+[data-theme="terminal_emerald"] .ar-action-card,
+[data-theme="terminal_emerald"] .soc-card {
+  background: #020b05 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+[data-theme="terminal_emerald"] .ar-action-card:hover,
+[data-theme="terminal_emerald"] .soc-card:hover {
+  background: #04180b !important;
+  border-color: rgba(52, 211, 153, 0.75) !important;
+}

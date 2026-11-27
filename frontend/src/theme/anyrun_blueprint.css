@@ -355,34 +355,36 @@
 
     .ar-action-card {
       flex: 1;
-      height: 220px;
-      background: linear-gradient(180deg, #0e3b63 0%, #0a2b47 100%);
-      border: 1px solid #1480b8;
-      border-radius: 10px;
+      min-height: 220px;
+      background: #030712;
+      border: 1px solid rgba(6, 182, 212, 0.3);
+      border-radius: 16px;
       padding: 24px 20px;
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
       cursor: pointer;
-      transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+      transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
     }
 
     .ar-action-card:hover {
       transform: translateY(-2px);
-      border-color: var(--ar-cyan);
-      box-shadow: 0 8px 24px rgba(0, 162, 232, 0.2);
+      background: #071322;
+      border-color: rgba(34, 211, 238, 0.7);
+      box-shadow: 0 10px 25px -5px rgba(6, 182, 212, 0.25);
     }
 
     .ar-action-card.gold-border {
-      background: linear-gradient(180deg, #10344f 0%, #0a263a 100%);
+      background: #030712;
       border: 1px solid rgba(234, 179, 8, 0.45);
       box-shadow: 0 0 16px rgba(234, 179, 8, 0.06);
     }
 
     .ar-action-card.gold-border:hover {
+      background: #071322;
       border-color: #f1c40f;
-      box-shadow: 0 8px 24px rgba(234, 179, 8, 0.2);
+      box-shadow: 0 10px 25px -5px rgba(234, 179, 8, 0.25);
     }
 
     .card-icon-wrap {
@@ -420,12 +422,19 @@
     }
 
     .soc-card {
-      background: #0b2d4c;
-      border: 1px solid #146294;
-      border-radius: 8px;
-      padding: 16px 20px;
+      background: #030712;
+      border: 1px solid rgba(6, 182, 212, 0.3);
+      border-radius: 14px;
+      padding: 18px 20px;
       cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.15s, border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+    }
+
+    .soc-card:hover {
+      background: #071322;
+      border-color: rgba(34, 211, 238, 0.7);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 20px -4px rgba(6, 182, 212, 0.2);
     }
 
     .soc-card:hover {

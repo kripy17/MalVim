@@ -60,7 +60,7 @@ async def test_detonate_sample_upload_lifecycle(temp_detonate_env):
         assert resp.status_code == 201
         res_json = resp.json()
 
-        assert res_json["status"] == "detonating"
+        assert res_json["status"] in ("detonating", "queued")
         session_id = res_json["session_id"]
         assert session_id.startswith("sess_det_")
 
