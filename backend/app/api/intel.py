@@ -62,6 +62,19 @@ async def get_intel_feeds() -> dict[str, Any]:
             "compatibility": "Palo Alto EDL, Fortinet, Snort/Suricata",
             "description": "Plaintext IP and domain blocklist feed updated in real time from malicious detonations.",
         },
+        "suricata_rules": {
+            "name": "Suricata & Snort C2 Drop Rules",
+            "url": "/api/v1/intel/rules.suricata",
+            "format": "text/plain",
+            "compatibility": "Suricata, Snort 2/3, Zeek",
+            "description": "Valid network intrusion detection and prevention drop rules for active C2 endpoints.",
+        },
+        "csv_export": {
+            "name": "Threat Intelligence CSV Export",
+            "url": "/api/v1/intel/export/csv",
+            "format": "text/csv",
+            "description": "Comma-separated tabular export of all indexed IOCs and sample metadata.",
+        },
         "search_api": {
             "name": "Threat Intelligence Search API",
             "url": "/api/v1/intel/search",
@@ -81,6 +94,19 @@ async def get_intel_feeds() -> dict[str, Any]:
                 "url": "/api/v1/intel/blocklist.txt",
                 "format": "text/plain",
                 "compatibility": "Palo Alto EDL, Fortinet, Snort/Suricata",
+            },
+            {
+                "id": "suricata_rules",
+                "name": "Suricata & Snort C2 Drop Rules",
+                "url": "/api/v1/intel/rules.suricata",
+                "format": "text/plain",
+                "compatibility": "Suricata, Snort 2/3, Zeek",
+            },
+            {
+                "id": "csv_export",
+                "name": "Threat Intelligence CSV Export",
+                "url": "/api/v1/intel/export/csv",
+                "format": "text/csv",
             },
             {
                 "id": "search_api",
@@ -275,6 +301,80 @@ async def get_blocklist_feed() -> Response:
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "X-Feed-Entries": str(len(sorted_indicators)),
         },
+    )
+
+
+@router.get("/rules.suricata")
+async def get_suricata_rules_feed() -> Response:
+    """Return Suricata / Snort compatible network intrusion detection drop rules."""
+    vault = ThreatVault.get_instance()
+    rules: list[str] = [
+        "# ==============================================================================",
+        "# OpenWare Automated C2 Suricata / Snort Intrusion Detection Rules",
+        f"# Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%SZ')}",
+        "# Action: DROP / ALERT",
+        "# ==============================================================================",
+    ]
+    sid_start = 9000001
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT DISTINCT i.ioc_type, i.ioc_value, s.detected_rat
+            FROM vault_iocs i
+            JOIN sessions s ON i.session_id = s.session_id
+            WHERE (UPPER(s.verdict_severity) = 'MALICIOUS' OR s.verdict_score >= 80)
+              AND i.ioc_type IN ('ip', 'domain')
+            ORDER BY i.first_seen DESC LIMIT 500
+        """)
+        for idx, row in enumerate(cursor.fetchall()):
+            val = row["ioc_value"].strip()
+            rat = row["detected_rat"] or "Malware C2"
+            sid = sid_start + idx
+            if row["ioc_type"] == "ip" and _is_public_ip(val):
+                rules.append(f'drop ip any any -> {val} any (msg:"OpenWare C2 Block - {rat} [{val}]"; classtype:trojan-activity; sid:{sid}; rev:1;)')
+            elif row["ioc_type"] == "domain" and _is_valid_domain(val):
+                rules.append(f'drop dns any any -> any any (msg:"OpenWare C2 DNS Query - {rat} [{val}]"; dns.query; content:"{val}"; nocase; sid:{sid}; rev:1;)')
+
+    content = "\n".join(rules) + "\n"
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": 'inline; filename="openware_c2_rules.suricata"'},
+    )
+
+
+@router.get("/export/csv")
+async def export_intel_csv() -> Response:
+    """Return CSV formatted export of all indexed Threat Intelligence IOCs."""
+    import csv
+    import io
+    vault = ThreatVault.get_instance()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ioc_type", "ioc_value", "context", "verdict_severity", "verdict_score", "detected_rat", "session_id", "first_seen"])
+    with vault._connect() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT i.ioc_type, i.ioc_value, i.context, s.verdict_severity, s.verdict_score, s.detected_rat, i.session_id, i.first_seen
+            FROM vault_iocs i
+            LEFT JOIN sessions s ON i.session_id = s.session_id
+            ORDER BY i.first_seen DESC
+        """)
+        for row in cursor.fetchall():
+            writer.writerow([
+                row["ioc_type"],
+                row["ioc_value"],
+                row["context"] or "",
+                row["verdict_severity"] or "SUSPICIOUS",
+                row["verdict_score"] or 75,
+                row["detected_rat"] or "",
+                row["session_id"],
+                row["first_seen"],
+            ])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="openware_threat_intel_iocs.csv"'},
     )
 
 
