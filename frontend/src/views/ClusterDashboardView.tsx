@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Server,
   Cpu,
@@ -13,16 +14,14 @@ import {
   AlertTriangle,
   Play,
   Pause,
-  Download,
-  Flame,
-  Activity,
   Layers,
   Clock,
   Sparkles,
   Zap,
-  Globe,
-  Database,
-  Lock,
+  Search,
+  Filter,
+  ExternalLink,
+  Target,
 } from 'lucide-react';
 
 interface PreWarmedSlot {
@@ -116,6 +115,7 @@ interface AuditLogItem {
 }
 
 export const ClusterDashboardView: React.FC = () => {
+  const navigate = useNavigate();
   const [clusterData, setClusterData] = useState<ClusterStatusData | null>(null);
   const [clusterTasks, setClusterTasks] = useState<ClusterTaskItem[]>([]);
   const [harvestedSamples, setHarvestedSamples] = useState<HarvestedSampleItem[]>([]);
@@ -124,8 +124,18 @@ export const ClusterDashboardView: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isPollingHarvester, setIsPollingHarvester] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // New Enqueue Task Modal State
+  // Task Filter State
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | 'high' | 'normal' | 'batch'>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'queued' | 'running' | 'completed' | 'cancelled'>('all');
+  const [taskSearch, setTaskSearch] = useState<string>('');
+
+  // Harvester Filter State
+  const [harvesterFeedFilter, setHarvesterFeedFilter] = useState<'all' | 'malwarebazaar' | 'threatfox'>('all');
+  const [harvesterSearch, setHarvesterSearch] = useState<string>('');
+
+  // Enqueue Task Modal State
   const [showEnqueueModal, setShowEnqueueModal] = useState<boolean>(false);
   const [enqueueHash, setEnqueueHash] = useState<string>('7093010129cb020c5cb7d2943bc0cf425872eb74366dd579b51247042fbe90e1');
   const [enqueueFilename, setEnqueueFilename] = useState<string>('crypto_miner_sim.sh');
@@ -134,21 +144,27 @@ export const ClusterDashboardView: React.FC = () => {
   const [enqueueTimeout, setEnqueueTimeout] = useState<number>(120);
   const [enqueueSubmitting, setEnqueueSubmitting] = useState<boolean>(false);
   const [cancellingTaskId, setCancellingTaskId] = useState<string | null>(null);
-  const [taskFeedback, setTaskFeedback] = useState<string | null>(null);
 
-  // New API Key Modal State
+  // API Key Modal State
   const [showCreateKeyModal, setShowCreateKeyModal] = useState<boolean>(false);
   const [newKeyName, setNewKeyName] = useState<string>('Analyst Production Key');
   const [newKeyRole, setNewKeyRole] = useState<'admin' | 'analyst' | 'auditor'>('analyst');
   const [newKeyRateLimit, setNewKeyRateLimit] = useState<number>(60);
   const [generatedRawToken, setGeneratedRawToken] = useState<string | null>(null);
 
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [clusterRes, tasksRes, harvRes, keysRes, auditRes] = await Promise.all([
         fetch('/api/v1/cluster/status'),
-        fetch('/api/v1/cluster/tasks?limit=25'),
+        fetch('/api/v1/cluster/tasks?limit=50'),
         fetch('/api/v1/cluster/harvester/status'),
         fetch('/api/v1/cluster/keys'),
         fetch('/api/v1/cluster/audit?limit=25'),
@@ -198,11 +214,11 @@ export const ClusterDashboardView: React.FC = () => {
           timeout_sec: Number(enqueueTimeout) || 120,
         }),
       });
+
       if (res.ok) {
         const data = await res.json();
         setShowEnqueueModal(false);
-        setTaskFeedback(`Task ${data.task_id} queued in ${data.priority.toUpperCase()} lane!`);
-        setTimeout(() => setTaskFeedback(null), 3000);
+        showToast(`Task ${data.task_id} queued in ${data.priority.toUpperCase()} lane!`);
         await fetchDashboardData();
       }
     } catch (err) {
@@ -217,8 +233,7 @@ export const ClusterDashboardView: React.FC = () => {
     try {
       const res = await fetch(`/api/v1/cluster/tasks/${taskId}`, { method: 'DELETE' });
       if (res.ok) {
-        setTaskFeedback(`Task ${taskId} cancelled.`);
-        setTimeout(() => setTaskFeedback(null), 3000);
+        showToast(`Task ${taskId} cancelled.`);
         await fetchDashboardData();
       }
     } catch (err) {
@@ -238,6 +253,7 @@ export const ClusterDashboardView: React.FC = () => {
         body: JSON.stringify({ enabled: nextState }),
       });
       if (res.ok) {
+        showToast(nextState ? 'Resumed autonomous OSINT threat crawler' : 'Paused threat crawler');
         fetchDashboardData();
       }
     } catch (err) {
@@ -250,6 +266,7 @@ export const ClusterDashboardView: React.FC = () => {
     try {
       const res = await fetch('/api/v1/cluster/harvester/poll', { method: 'POST' });
       if (res.ok) {
+        showToast('Autonomous OSINT crawl triggered across feeds');
         await fetchDashboardData();
       }
     } catch (err) {
@@ -275,6 +292,7 @@ export const ClusterDashboardView: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         setGeneratedRawToken(data.raw_token);
+        showToast(`Created API key: ${newKeyName}`);
         fetchDashboardData();
       }
     } catch (err) {
@@ -287,6 +305,7 @@ export const ClusterDashboardView: React.FC = () => {
     try {
       const res = await fetch(`/api/v1/cluster/keys/${keyId}`, { method: 'DELETE' });
       if (res.ok) {
+        showToast(`Revoked API key: ${keyId}`);
         fetchDashboardData();
       }
     } catch (err) {
@@ -297,6 +316,7 @@ export const ClusterDashboardView: React.FC = () => {
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(id);
+    showToast('Copied to clipboard');
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
@@ -311,497 +331,347 @@ export const ClusterDashboardView: React.FC = () => {
   const queues = clusterData?.queue_depths || { high: 0, normal: 0, batch: 0, total_queued: 0 };
   const harvesterActive = clusterData?.harvester?.is_active ?? true;
 
+  // Filtered Tasks
+  const filteredTasks = useMemo(() => {
+    return clusterTasks.filter((t) => {
+      if (taskPriorityFilter !== 'all' && t.priority !== taskPriorityFilter) return false;
+      if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) return false;
+      if (taskSearch.trim()) {
+        const q = taskSearch.toLowerCase();
+        return (
+          t.task_id.toLowerCase().includes(q) ||
+          t.filename.toLowerCase().includes(q) ||
+          t.sample_hash.toLowerCase().includes(q) ||
+          t.profile.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [clusterTasks, taskPriorityFilter, taskStatusFilter, taskSearch]);
+
+  // Filtered Harvested Samples
+  const filteredSamples = useMemo(() => {
+    return harvestedSamples.filter((s) => {
+      if (harvesterFeedFilter !== 'all' && s.source_feed.toLowerCase() !== harvesterFeedFilter) return false;
+      if (harvesterSearch.trim()) {
+        const q = harvesterSearch.toLowerCase();
+        return (
+          s.sample_name.toLowerCase().includes(q) ||
+          s.sample_sha256.toLowerCase().includes(q) ||
+          s.triage_profile.toLowerCase().includes(q) ||
+          s.tags.some((tag) => tag.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [harvestedSamples, harvesterFeedFilter, harvesterSearch]);
+
   return (
-    <div className="flex flex-col h-full bg-[#080C14] text-slate-100 overflow-y-auto font-sans p-6 space-y-6">
-      {/* Top Banner & Cluster Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+    <div className="flex-1 flex flex-col h-screen overflow-y-auto bg-[#030712] text-slate-100 select-none font-sans">
+      {/* Top Header Bar */}
+      <header className="h-14 bg-slate-950/80 border-b border-cyan-500/20 px-5 flex items-center justify-between flex-shrink-0 z-20 backdrop-blur-md sticky top-0">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 shadow-md shadow-cyan-950/40">
-            <Server className="h-6 w-6" />
+          <div className="w-8 h-8 rounded-lg bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-sm shadow-cyan-950/50">
+            <Server className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-2.5">
-              <h1 className="text-base font-bold font-mono tracking-tight text-white uppercase">
+              <h1 className="text-sm font-bold font-mono tracking-wider text-white uppercase">
                 SCALED CLUSTER ORCHESTRATION &amp; THREAT HARVESTER
               </h1>
-              <span id="cluster-status-badge" className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-[10px] font-bold">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span id="cluster-status-badge" className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[10px] font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 CLUSTER HEALTHY
               </span>
             </div>
-            <p className="text-xs text-slate-400 font-sans mt-0.5">
-              Multi-tenant priority task queues, sub-500ms pre-warmed microVM pools, 24/7 OSINT threat ingestion &amp; RBAC
+            <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+              Multi-tenant priority queues · Sub-500ms pre-warmed microVMs · 24/7 OSINT crawler &amp; RBAC
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 font-mono text-xs">
           <button
             onClick={fetchDashboardData}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-cyan-400' : ''}`} />
-            <span>Refresh Telemetry</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-cyan-400' : ''}`} />
+            <span>Refresh</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Section 1: Pre-Warmed MicroVM Pools & Priority Queue Lanes */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Pre-Warmed VM Pools Status Card */}
-        <div className="lg:col-span-2 p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex flex-col space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
-              <Cpu className="h-4 w-4 text-cyan-400" />
-              <span>Pre-Warmed Standby MicroVM Pools (Sub-500ms Detonation)</span>
+      {/* Main Content Body */}
+      <div className="p-6 space-y-6">
+        {/* Section 1: Pre-Warmed MicroVM Pools & Priority Queue Lanes */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Pre-Warmed VM Pools Status Card */}
+          <div className="lg:col-span-2 p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 flex flex-col space-y-3 shadow-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
+                <Cpu className="w-4 h-4 text-cyan-400" />
+                <span>Pre-Warmed Standby MicroVM Pools (Sub-500ms Detonation)</span>
+              </div>
+              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
+                320ms Avg Latency
+              </span>
             </div>
-            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded">
-              320ms Avg Latency
-            </span>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              {prewarmedPools.map((slot) => {
+                const isWin = slot.profile.includes('win');
+                const isMips = slot.profile.includes('mips');
+                const isArm = slot.profile.includes('arm');
+                const isUbuntu = slot.profile.includes('ubuntu');
+                const icon = isWin ? '🪟' : isUbuntu ? '🟠' : isMips ? '📡' : isArm ? '📱' : '🏔️';
+
+                return (
+                  <div
+                    key={slot.profile}
+                    className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex flex-col justify-between hover:border-cyan-500/40 transition-all shadow-sm"
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-mono font-bold text-slate-200 flex items-center gap-1.5 truncate">
+                        <span>{icon}</span>
+                        <span className="truncate">{slot.profile.replace('linux_', '')}</span>
+                      </span>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400 animate-pulse" />
+                    </div>
+                    <div className="mt-2 flex items-baseline justify-between font-mono">
+                      <span className="text-xl font-bold text-cyan-300">{slot.warm_ready}</span>
+                      <span className="text-[10px] text-slate-500">/ {slot.target_capacity} cap</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans mt-0.5">
+                      {slot.detonating > 0 ? `${slot.detonating} detonating` : 'Hot standby'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            {prewarmedPools.map((slot) => {
-              const isWin = slot.profile.includes('win');
-              const isMips = slot.profile.includes('mips');
-              const isArm = slot.profile.includes('arm');
-              const isUbuntu = slot.profile.includes('ubuntu');
-              const icon = isWin ? '🪟' : isUbuntu ? '🟠' : isMips ? '📡' : isArm ? '📱' : '🏔️';
+          {/* Priority Queue Lanes Card */}
+          <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 flex flex-col justify-between space-y-3 shadow-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
+                <Layers className="w-4 h-4 text-purple-400" />
+                <span>Priority Queue Lanes</span>
+              </div>
+              <span className="text-[11px] font-mono text-purple-400 bg-purple-500/10 border border-purple-500/30 px-2 py-0.5 rounded-full">
+                {clusterData?.active_workers || 0} / {clusterData?.max_workers || 4} Workers
+              </span>
+            </div>
 
-              return (
-                <div
-                  key={slot.profile}
-                  className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 flex flex-col justify-between"
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-mono font-bold text-slate-200 flex items-center gap-1 truncate">
-                      <span>{icon}</span>
-                      <span className="truncate">{slot.profile.replace('linux_', '')}</span>
-                    </span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400" />
-                  </div>
-                  <div className="mt-2 flex items-baseline justify-between font-mono">
-                    <span className="text-lg font-bold text-cyan-300">{slot.warm_ready}</span>
-                    <span className="text-[10px] text-slate-500">/ {slot.target_capacity} cap</span>
-                  </div>
-                  <div className="text-[9px] text-slate-400 font-sans mt-0.5">
-                    {slot.detonating > 0 ? `${slot.detonating} detonating` : 'Hot standby'}
-                  </div>
+            <div className="space-y-2 font-mono text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  <span className="text-slate-300 font-bold">HIGH</span>
+                  <span className="text-[10px] text-slate-500 font-sans">Interactive Cockpit</span>
                 </div>
-              );
-            })}
+                <span className="text-sm font-bold text-rose-400">{queues.high}</span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                  <span className="text-slate-300 font-bold">NORMAL</span>
+                  <span className="text-[10px] text-slate-500 font-sans">API Submissions</span>
+                </div>
+                <span className="text-sm font-bold text-cyan-400">{queues.normal}</span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-purple-400" />
+                  <span className="text-slate-300 font-bold">BATCH</span>
+                  <span className="text-[10px] text-slate-500 font-sans">Threat Harvester</span>
+                </div>
+                <span className="text-sm font-bold text-purple-400">{queues.batch}</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Priority Queue Lanes Card */}
-        <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
-              <Layers className="h-4 w-4 text-purple-400" />
-              <span>Priority Queue Lanes</span>
-            </div>
-            <span className="text-[11px] font-mono text-purple-400 bg-purple-500/10 border border-purple-500/30 px-2 py-0.5 rounded">
-              {clusterData?.active_workers || 0} / {clusterData?.max_workers || 4} Workers
-            </span>
-          </div>
-
-          <div className="space-y-2 font-mono text-xs">
-            <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-rose-500" />
-                <span className="text-slate-300 font-bold">HIGH</span>
-                <span className="text-[10px] text-slate-500 font-sans">Interactive Cockpit</span>
+        {/* Section 2: Active & Enqueued Cluster Tasks */}
+        <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
+                <Layers className="w-4 h-4" />
               </div>
-              <span className="text-sm font-bold text-rose-400">{queues.high}</span>
-            </div>
-
-            <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cyan-400" />
-                <span className="text-slate-300 font-bold">NORMAL</span>
-                <span className="text-[10px] text-slate-500 font-sans">API Submissions</span>
-              </div>
-              <span className="text-sm font-bold text-cyan-400">{queues.normal}</span>
-            </div>
-
-            <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-purple-400" />
-                <span className="text-slate-300 font-bold">BATCH</span>
-                <span className="text-[10px] text-slate-500 font-sans">Threat Harvester</span>
-              </div>
-              <span className="text-sm font-bold text-purple-400">{queues.batch}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Section 2: Active & Enqueued Cluster Tasks */}
-      <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
-              <Layers className="h-4 w-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold font-mono text-slate-200 uppercase">
-                  Active &amp; Enqueued Cluster Tasks
-                </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded font-bold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                  {clusterTasks.length} Tracked
-                </span>
-                {taskFeedback && (
-                  <span className="text-[10px] font-mono text-emerald-400 animate-in fade-in">
-                    ✓ {taskFeedback}
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold font-mono text-slate-200 uppercase">
+                    Active &amp; Enqueued Cluster Tasks
                   </span>
-                )}
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full font-bold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                    {filteredTasks.length} / {clusterTasks.length} Tasks
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  Real-time multi-lane priority task scheduler dispatching to worker microVM slots
+                </p>
               </div>
-              <p className="text-[11px] text-slate-400 font-sans">
-                Real-time multi-lane priority task scheduler dispatching to worker microVM slots
-              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                id="btn-enqueue-task"
+                onClick={() => setShowEnqueueModal(true)}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 border border-cyan-500/50 text-cyan-300 text-xs font-mono font-bold transition-all cursor-pointer shadow-sm shadow-cyan-950/40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Enqueue Task</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              id="btn-enqueue-task"
-              onClick={() => setShowEnqueueModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 active:bg-cyan-600/40 border border-cyan-500/50 text-cyan-200 text-xs font-mono font-bold transition-all cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Enqueue Task</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Task Table */}
-        <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
-          <table className="w-full text-left text-xs font-mono border-collapse">
-            <thead>
-              <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
-                <th className="py-2.5 px-3">TASK ID</th>
-                <th className="py-2.5 px-3">SAMPLE / FILE</th>
-                <th className="py-2.5 px-3">PRIORITY</th>
-                <th className="py-2.5 px-3">TARGET PROFILE</th>
-                <th className="py-2.5 px-3">STATUS</th>
-                <th className="py-2.5 px-3">SUBMITTED</th>
-                <th className="py-2.5 px-3">ACTION</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-[11px]">
-              {clusterTasks.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-500 italic font-sans">
-                    No active or queued tasks. Click &quot;Enqueue Task&quot; above to dispatch a sample.
-                  </td>
-                </tr>
-              ) : (
-                clusterTasks.map((task) => (
-                  <tr key={task.task_id} className="hover:bg-slate-900/60 transition-colors">
-                    <td className="py-2.5 px-3 whitespace-nowrap text-cyan-400">
-                      <code>{task.task_id}</code>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="font-bold text-white">{task.filename}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {task.sample_hash ? `${task.sample_hash.slice(0, 16)}...` : 'N/A'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                          task.priority === 'high'
-                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                            : task.priority === 'normal'
-                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                            : 'bg-purple-500/15 text-purple-300 border-purple-500/30'
-                        }`}
-                      >
-                        {task.priority.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap text-amber-400 font-bold">
-                      {task.profile}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                          task.status === 'running'
-                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 animate-pulse'
-                            : task.status === 'completed'
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                            : task.status === 'cancelled'
-                            ? 'bg-slate-800 text-slate-400 border-slate-700'
-                            : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                        }`}
-                      >
-                        {task.status.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
-                      {task.created_at ? new Date(task.created_at * 1000).toLocaleTimeString() : 'Just now'}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      {task.status === 'queued' ? (
-                        <button
-                          onClick={() => handleCancelTask(task.task_id)}
-                          disabled={cancellingTaskId === task.task_id}
-                          className="px-2 py-0.5 rounded bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-[10px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
-                        >
-                          {cancellingTaskId === task.task_id ? 'Cancelling...' : 'Cancel'}
-                        </button>
-                      ) : (
-                        <span className="text-[10px] text-slate-500">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Section 3: Autonomous 24/7 Threat Harvester Control Panel */}
-      <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-400">
-              <Radio className="h-4 w-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold font-mono text-slate-200 uppercase">
-                  Autonomous Threat Harvester (MalwareBazaar &amp; ThreatFox)
-                </span>
-                <span
-                  id="harvester-status-badge"
-                  className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
-                    harvesterActive
-                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                      : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                  }`}
-                >
-                  {harvesterActive ? '● CRAWLER ACTIVE' : '○ PAUSED'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 font-sans">
-                Continuous OSINT malware scraping with automated deduplication &amp; preflight triage profile routing
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleToggleHarvester}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                harvesterActive
-                  ? 'bg-amber-950/40 text-amber-300 border border-amber-500/50 hover:bg-amber-900/40'
-                  : 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-900/40'
-              }`}
-            >
-              {harvesterActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              <span>{harvesterActive ? 'Pause Crawler' : 'Resume Crawler'}</span>
-            </button>
-
-            <button
-              id="btn-trigger-crawl"
-              onClick={handleTriggerHarvesterPoll}
-              disabled={isPollingHarvester}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 active:bg-purple-600/40 border border-purple-500/50 text-purple-200 text-xs font-mono font-bold transition-all cursor-pointer"
-            >
-              <Zap className={`h-3.5 w-3.5 ${isPollingHarvester ? 'animate-spin' : ''}`} />
-              <span>Trigger OSINT Crawl ⚡</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Live Stream Table of Harvested Samples */}
-        <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
-          <table className="w-full text-left text-xs font-mono border-collapse">
-            <thead>
-              <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
-                <th className="py-2.5 px-3">SOURCE FEED</th>
-                <th className="py-2.5 px-3">SAMPLE NAME</th>
-                <th className="py-2.5 px-3">SHA-256 DIGEST</th>
-                <th className="py-2.5 px-3">TAGS</th>
-                <th className="py-2.5 px-3">TRIAGE PROFILE</th>
-                <th className="py-2.5 px-3">STATUS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-[11px]">
-              {harvestedSamples.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500 italic font-sans">
-                    No samples harvested yet. Click &quot;Trigger OSINT Crawl ⚡&quot; above to poll feeds.
-                  </td>
-                </tr>
-              ) : (
-                harvestedSamples.map((sample, idx) => (
-                  <tr key={idx} className="hover:bg-slate-900/60 transition-colors">
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-bold">
-                        {sample.source_feed}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-white font-bold whitespace-nowrap">
-                      {sample.sample_name}
-                    </td>
-                    <td className="py-2.5 px-3 text-cyan-400 whitespace-nowrap">
-                      <code>{sample.sample_sha256.slice(0, 16)}...</code>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="flex gap-1">
-                        {sample.tags.slice(0, 3).map((tag, tIdx) => (
-                          <span key={tIdx} className="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 text-[9px]">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="text-amber-400 font-bold">{sample.triage_profile}</span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
-                        {sample.status.toUpperCase()}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Section 4: Enterprise RBAC API Keys & Immutable Audit Trail */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Scoped API Key Management Card */}
-        <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
-              <Key className="h-4 w-4 text-cyan-400" />
-              <span>Enterprise Scoped API Keys (RBAC)</span>
-            </div>
-            <button
-              id="btn-generate-key"
-              onClick={() => {
-                setGeneratedRawToken(null);
-                setShowCreateKeyModal(true);
-              }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-all cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-              <span>Generate Key</span>
-            </button>
-          </div>
-
-          <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
-            <table className="w-full text-left text-xs font-mono border-collapse">
-              <thead>
-                <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
-                  <th className="py-2 px-3">KEY NAME</th>
-                  <th className="py-2 px-3">PREFIX</th>
-                  <th className="py-2 px-3">ROLE</th>
-                  <th className="py-2 px-3">RATE LIMIT</th>
-                  <th className="py-2 px-3">ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-[11px]">
-                {apiKeys.map((key) => (
-                  <tr key={key.key_id} className="hover:bg-slate-900/60 transition-colors">
-                    <td className="py-2 px-3 text-slate-200 font-bold whitespace-nowrap">
-                      {key.name}
-                    </td>
-                    <td className="py-2 px-3 text-cyan-400 whitespace-nowrap">
-                      <code>{key.key_prefix}</code>
-                    </td>
-                    <td className="py-2 px-3 whitespace-nowrap">
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                          key.role === 'admin'
-                            ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                            : key.role === 'analyst'
-                            ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                            : 'bg-slate-800 text-slate-300'
-                        }`}
-                      >
-                        {key.role.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
-                      {key.rate_limit_per_min} req/min
-                    </td>
-                    <td className="py-2 px-3 whitespace-nowrap">
-                      {key.revoked ? (
-                        <span className="text-slate-500 italic">Revoked</span>
-                      ) : (
-                        <button
-                          onClick={() => handleRevokeKey(key.key_id)}
-                          className="text-rose-400 hover:text-rose-200 transition-colors cursor-pointer"
-                          title="Revoke key permanently"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+          {/* Filter Bar for Tasks */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/60 font-mono text-xs">
+            <div className="flex items-center gap-2">
+              {/* Priority Filter */}
+              <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-xl border border-slate-800">
+                {(['all', 'high', 'normal', 'batch'] as const).map((pr) => (
+                  <button
+                    key={pr}
+                    type="button"
+                    onClick={() => setTaskPriorityFilter(pr)}
+                    className={`px-2.5 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition-colors uppercase ${
+                      taskPriorityFilter === pr
+                        ? 'bg-cyan-600 text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {pr}
+                  </button>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+              </div>
 
-        {/* Immutable Security Audit Trail Card */}
-        <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              <span>Immutable Security Audit Log</span>
+              {/* Status Filter */}
+              <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-xl border border-slate-800">
+                {(['all', 'queued', 'running', 'completed', 'cancelled'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setTaskStatusFilter(st)}
+                    className={`px-2.5 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition-colors uppercase ${
+                      taskStatusFilter === st
+                        ? 'bg-cyan-600 text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
-            <span className="text-[10px] font-mono text-slate-500">
-              Tamper-resistant append-only
-            </span>
+
+            {/* Task Search Input */}
+            <div className="relative min-w-[240px]">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search tasks..."
+                value={taskSearch}
+                onChange={(e) => setTaskSearch(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-2.5 py-1 text-xs text-white font-mono focus:border-cyan-500/50 outline-none placeholder:text-slate-500"
+              />
+            </div>
           </div>
 
+          {/* Task Table */}
           <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
             <table className="w-full text-left text-xs font-mono border-collapse">
               <thead>
                 <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
-                  <th className="py-2 px-3">TIMESTAMP</th>
-                  <th className="py-2 px-3">ACTION</th>
-                  <th className="py-2 px-3">RESOURCE</th>
-                  <th className="py-2 px-3">ACTOR</th>
-                  <th className="py-2 px-3">CLIENT IP</th>
+                  <th className="py-2.5 px-3">TASK ID</th>
+                  <th className="py-2.5 px-3">SAMPLE / FILE</th>
+                  <th className="py-2.5 px-3">PRIORITY</th>
+                  <th className="py-2.5 px-3">TARGET PROFILE</th>
+                  <th className="py-2.5 px-3">STATUS</th>
+                  <th className="py-2.5 px-3">SUBMITTED</th>
+                  <th className="py-2.5 px-3 text-right">ACTION</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-[11px]">
-                {auditLogs.length === 0 ? (
+                {filteredTasks.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-slate-500 italic font-sans">
-                      No security audit events recorded.
+                    <td colSpan={7} className="py-6 text-center text-slate-500 italic font-sans">
+                      {taskSearch || taskPriorityFilter !== 'all' || taskStatusFilter !== 'all'
+                        ? 'No tasks match current filter criteria.'
+                        : 'No active or queued tasks. Click "Enqueue Task" above to dispatch a sample.'}
                     </td>
                   </tr>
                 ) : (
-                  auditLogs.slice(0, 8).map((log) => (
-                    <tr key={log.log_id} className="hover:bg-slate-900/60 transition-colors">
-                      <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
-                        {new Date(log.timestamp * 1000).toLocaleTimeString()}
+                  filteredTasks.map((task) => (
+                    <tr key={task.task_id} className="hover:bg-slate-900/60 transition-colors">
+                      <td className="py-2.5 px-3 whitespace-nowrap text-cyan-400 font-bold">
+                        <code>{task.task_id}</code>
                       </td>
-                      <td className="py-2 px-3 whitespace-nowrap font-bold text-cyan-300">
-                        {log.action}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="font-bold text-white">{task.filename}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {task.sample_hash ? `${task.sample_hash.slice(0, 16)}...` : 'N/A'}
+                        </div>
                       </td>
-                      <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
-                        {log.resource_type}/{log.resource_id.slice(0, 8)}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            task.priority === 'high'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : task.priority === 'normal'
+                              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                              : 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                          }`}
+                        >
+                          {task.priority.toUpperCase()}
+                        </span>
                       </td>
-                      <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
-                        {log.actor_id.slice(0, 10)}
+                      <td className="py-2.5 px-3 whitespace-nowrap text-amber-400 font-bold">
+                        {task.profile}
                       </td>
-                      <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
-                        {log.ip_address}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            task.status === 'running'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 animate-pulse'
+                              : task.status === 'completed'
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : task.status === 'cancelled'
+                              ? 'bg-slate-800 text-slate-400 border-slate-700'
+                              : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                          }`}
+                        >
+                          {task.status.toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
+                        {task.created_at ? new Date(task.created_at * 1000).toLocaleTimeString() : 'Just now'}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                        {task.status === 'queued' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelTask(task.task_id)}
+                            disabled={cancellingTaskId === task.task_id}
+                            className="px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-[10px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            {cancellingTaskId === task.task_id ? 'Cancelling...' : 'Cancel'}
+                          </button>
+                        ) : task.session_id ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/sandbox?session=${task.session_id}`)}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer"
+                          >
+                            Cockpit ➔
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-500">—</span>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -810,28 +680,342 @@ export const ClusterDashboardView: React.FC = () => {
             </table>
           </div>
         </div>
+
+        {/* Section 3: Autonomous 24/7 Threat Harvester Control Panel */}
+        <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-4 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-400">
+                <Radio className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold font-mono text-slate-200 uppercase">
+                    Autonomous Threat Harvester (MalwareBazaar &amp; ThreatFox)
+                  </span>
+                  <span
+                    id="harvester-status-badge"
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
+                      harvesterActive
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                    }`}
+                  >
+                    {harvesterActive ? '● CRAWLER ACTIVE' : '○ PAUSED'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  Continuous OSINT malware scraping with automated deduplication &amp; preflight triage profile routing
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleHarvester}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+                  harvesterActive
+                    ? 'bg-amber-950/40 text-amber-300 border border-amber-500/50 hover:bg-amber-900/40'
+                    : 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-900/40'
+                }`}
+              >
+                {harvesterActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{harvesterActive ? 'Pause Crawler' : 'Resume Crawler'}</span>
+              </button>
+
+              <button
+                type="button"
+                id="btn-trigger-crawl"
+                onClick={handleTriggerHarvesterPoll}
+                disabled={isPollingHarvester}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 active:scale-95 border border-purple-500/50 text-purple-200 text-xs font-mono font-bold transition-all cursor-pointer shadow-sm shadow-purple-950/40"
+              >
+                <Zap className={`w-3.5 h-3.5 ${isPollingHarvester ? 'animate-spin' : ''}`} />
+                <span>Trigger OSINT Crawl ⚡</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Harvester Search & Feed Filters */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/60 font-mono text-xs">
+            <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-xl border border-slate-800">
+              {(['all', 'malwarebazaar', 'threatfox'] as const).map((feed) => (
+                <button
+                  key={feed}
+                  type="button"
+                  onClick={() => setHarvesterFeedFilter(feed)}
+                  className={`px-2.5 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition-colors uppercase ${
+                    harvesterFeedFilter === feed
+                      ? 'bg-purple-600 text-white font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {feed}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative min-w-[240px]">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search harvested samples..."
+                value={harvesterSearch}
+                onChange={(e) => setHarvesterSearch(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-2.5 py-1 text-xs text-white font-mono focus:border-purple-500/50 outline-none placeholder:text-slate-500"
+              />
+            </div>
+          </div>
+
+          {/* Live Stream Table of Harvested Samples */}
+          <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
+            <table className="w-full text-left text-xs font-mono border-collapse">
+              <thead>
+                <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
+                  <th className="py-2.5 px-3">SOURCE FEED</th>
+                  <th className="py-2.5 px-3">SAMPLE NAME</th>
+                  <th className="py-2.5 px-3">SHA-256 DIGEST</th>
+                  <th className="py-2.5 px-3">TAGS</th>
+                  <th className="py-2.5 px-3">TRIAGE PROFILE</th>
+                  <th className="py-2.5 px-3">STATUS</th>
+                  <th className="py-2.5 px-3 text-right">ACTION</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-[11px]">
+                {filteredSamples.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-6 text-center text-slate-500 italic font-sans">
+                      {harvesterSearch || harvesterFeedFilter !== 'all'
+                        ? 'No harvested samples match filter criteria.'
+                        : 'No samples harvested yet. Click "Trigger OSINT Crawl ⚡" above to poll feeds.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSamples.map((sample, idx) => (
+                    <tr key={idx} className="hover:bg-slate-900/60 transition-colors">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-bold">
+                          {sample.source_feed}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-white font-bold whitespace-nowrap">
+                        {sample.sample_name}
+                      </td>
+                      <td className="py-2.5 px-3 text-cyan-400 whitespace-nowrap">
+                        <code>{sample.sample_sha256.slice(0, 16)}...</code>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="flex gap-1">
+                          {sample.tags.slice(0, 3).map((tag, tIdx) => (
+                            <span key={tIdx} className="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 text-[9px]">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="text-amber-400 font-bold">{sample.triage_profile}</span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
+                          {sample.status.toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/intel?q=${encodeURIComponent(sample.sample_sha256)}`)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-800 text-[10px] font-bold cursor-pointer"
+                        >
+                          Intel ➔
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Section 4: Enterprise RBAC API Keys & Immutable Audit Trail */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Scoped API Key Management Card */}
+          <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3 shadow-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
+                <Key className="w-4 h-4 text-cyan-400" />
+                <span>Enterprise Scoped API Keys (RBAC)</span>
+              </div>
+              <button
+                type="button"
+                id="btn-generate-key"
+                onClick={() => {
+                  setGeneratedRawToken(null);
+                  setShowCreateKeyModal(true);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold transition-all cursor-pointer shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Generate Key</span>
+              </button>
+            </div>
+
+            <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
+              <table className="w-full text-left text-xs font-mono border-collapse">
+                <thead>
+                  <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
+                    <th className="py-2 px-3">KEY NAME</th>
+                    <th className="py-2 px-3">PREFIX</th>
+                    <th className="py-2 px-3">ROLE</th>
+                    <th className="py-2 px-3">RATE LIMIT</th>
+                    <th className="py-2 px-3 text-right">ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-[11px]">
+                  {apiKeys.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500 italic font-sans">
+                        No API keys configured. Click &quot;Generate Key&quot; to issue RBAC credentials.
+                      </td>
+                    </tr>
+                  ) : (
+                    apiKeys.map((key) => (
+                      <tr key={key.key_id} className="hover:bg-slate-900/60 transition-colors">
+                        <td className="py-2 px-3 text-slate-200 font-bold whitespace-nowrap">
+                          {key.name}
+                        </td>
+                        <td className="py-2 px-3 text-cyan-400 whitespace-nowrap">
+                          <code>{key.key_prefix}</code>
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              key.role === 'admin'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                : key.role === 'analyst'
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                : 'bg-slate-800 text-slate-300 border-slate-700'
+                            }`}
+                          >
+                            {key.role.toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
+                          {key.rate_limit_per_min} req/min
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap text-right">
+                          {key.revoked ? (
+                            <span className="text-slate-500 italic">Revoked</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeKey(key.key_id)}
+                              className="text-rose-400 hover:text-rose-200 transition-colors cursor-pointer p-1"
+                              title="Revoke key permanently"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Immutable Security Audit Trail Card */}
+          <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3 shadow-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>Immutable Security Audit Log</span>
+              </div>
+              <span className="text-[10px] font-mono text-slate-500">
+                Tamper-resistant append-only
+              </span>
+            </div>
+
+            <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
+              <table className="w-full text-left text-xs font-mono border-collapse">
+                <thead>
+                  <tr className="bg-slate-900/90 border-b border-slate-800 text-slate-400 text-[11px]">
+                    <th className="py-2 px-3">TIMESTAMP</th>
+                    <th className="py-2 px-3">ACTION</th>
+                    <th className="py-2 px-3">RESOURCE</th>
+                    <th className="py-2 px-3">ACTOR</th>
+                    <th className="py-2 px-3">CLIENT IP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-[11px]">
+                  {auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500 italic font-sans">
+                        No security audit events recorded.
+                      </td>
+                    </tr>
+                  ) : (
+                    auditLogs.slice(0, 8).map((log) => (
+                      <tr key={log.log_id} className="hover:bg-slate-900/60 transition-colors">
+                        <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
+                          {new Date(log.timestamp * 1000).toLocaleTimeString()}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap font-bold text-cyan-300">
+                          {log.action}
+                        </td>
+                        <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
+                          {log.resource_type}/{log.resource_id.slice(0, 8)}
+                        </td>
+                        <td className="py-2 px-3 text-slate-400 whitespace-nowrap">
+                          {log.actor_id.slice(0, 10)}
+                        </td>
+                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                          {log.ip_address}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Enqueue Task Modal */}
+      {/* Modernized Enqueue Task Modal (Wave 6/11 System) */}
       {showEnqueueModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl font-mono text-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
+          onClick={() => setShowEnqueueModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl font-mono text-xs select-none"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <Plus className="h-4 w-4 text-cyan-400" />
-                <h3 id="enqueue-modal-title" className="text-sm font-bold text-white uppercase">
+                <div className="p-1 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                  <Plus className="w-4 h-4" />
+                </div>
+                <h3 id="enqueue-modal-title" className="text-sm font-bold text-white uppercase tracking-wider">
                   Enqueue Detonation Task
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowEnqueueModal(false)}
-                className="text-slate-400 hover:text-white text-xs cursor-pointer"
+                className="text-slate-400 hover:text-white text-xs cursor-pointer p-1"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleEnqueueTask} className="space-y-3">
+            <form onSubmit={handleEnqueueTask} className="space-y-3.5">
               <div>
                 <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
                   Sample SHA-256 Digest
@@ -843,7 +1027,7 @@ export const ClusterDashboardView: React.FC = () => {
                   value={enqueueHash}
                   onChange={(e) => setEnqueueHash(e.target.value)}
                   required
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-cyan-200 focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                 />
               </div>
 
@@ -858,7 +1042,7 @@ export const ClusterDashboardView: React.FC = () => {
                     placeholder="crypto_miner_sim.sh"
                     value={enqueueFilename}
                     onChange={(e) => setEnqueueFilename(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                   />
                 </div>
 
@@ -873,7 +1057,7 @@ export const ClusterDashboardView: React.FC = () => {
                     max={600}
                     value={enqueueTimeout}
                     onChange={(e) => setEnqueueTimeout(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                   />
                 </div>
               </div>
@@ -887,7 +1071,7 @@ export const ClusterDashboardView: React.FC = () => {
                     id="task-select-profile"
                     value={enqueueProfile}
                     onChange={(e) => setEnqueueProfile(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-cyan-300 focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                   >
                     <option value="linux_alpine">Linux Alpine (MicroVM 500ms)</option>
                     <option value="linux_ubuntu">Linux Ubuntu (Full glibc)</option>
@@ -905,7 +1089,7 @@ export const ClusterDashboardView: React.FC = () => {
                     id="task-select-priority"
                     value={enqueuePriority}
                     onChange={(e: any) => setEnqueuePriority(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-cyan-300 focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                   >
                     <option value="high">HIGH (Interactive Analyst)</option>
                     <option value="normal">NORMAL (API Submissions)</option>
@@ -914,11 +1098,11 @@ export const ClusterDashboardView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowEnqueueModal(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white cursor-pointer font-bold"
                 >
                   Cancel
                 </button>
@@ -926,7 +1110,7 @@ export const ClusterDashboardView: React.FC = () => {
                   id="btn-submit-task"
                   type="submit"
                   disabled={enqueueSubmitting}
-                  className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold transition-all disabled:opacity-50 cursor-pointer shadow-md shadow-cyan-950/50"
                 >
                   {enqueueSubmitting ? 'Submitting...' : 'Schedule Task'}
                 </button>
@@ -936,28 +1120,41 @@ export const ClusterDashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* API Key Creation Modal */}
+      {/* Modernized API Key Creation Modal (Wave 6/11 System) */}
       {showCreateKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="bg-[#0B0F17] border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
+          onClick={() => setShowCreateKeyModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#030712] border border-cyan-500/30 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl font-mono text-xs select-none"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <Key className="h-4 w-4 text-cyan-400" />
-                <h3 className="text-sm font-bold font-mono text-white uppercase">Generate Scoped API Key</h3>
+                <div className="p-1 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                  <Key className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Generate Scoped API Key
+                </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowCreateKeyModal(false)}
-                className="text-slate-400 hover:text-white text-xs font-mono cursor-pointer"
+                className="text-slate-400 hover:text-white text-xs cursor-pointer p-1"
               >
                 ✕
               </button>
             </div>
 
             {generatedRawToken ? (
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 text-amber-200 text-xs">
-                  <div className="flex items-center gap-1.5 font-bold mb-1 text-amber-400">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
+              <div className="space-y-3.5">
+                <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/40 text-amber-200 text-xs">
+                  <div className="flex items-center gap-2 font-bold mb-1 text-amber-400">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>Copy Your API Secret Token</span>
                   </div>
                   <p className="text-[11px] font-sans text-slate-300">
@@ -965,30 +1162,34 @@ export const ClusterDashboardView: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between p-2.5 rounded-lg bg-black/70 border border-slate-800 font-mono text-xs">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-black border border-slate-800 font-mono text-xs">
                   <code id="raw-token-display" className="text-cyan-300 select-all break-all">{generatedRawToken}</code>
                   <button
+                    type="button"
                     id="btn-copy-token"
                     onClick={() => copyToClipboard(generatedRawToken, 'new-token')}
-                    className="ml-2 text-slate-400 hover:text-white flex items-center gap-1 text-[10px] font-bold uppercase shrink-0 cursor-pointer"
+                    className="ml-2.5 px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center gap-1.5 text-[11px] font-bold uppercase shrink-0 cursor-pointer"
                   >
-                    {copiedKey === 'new-token' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    <span>Copy</span>
+                    {copiedKey === 'new-token' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedKey === 'new-token' ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
 
                 <button
+                  type="button"
                   id="btn-done-token"
                   onClick={() => setShowCreateKeyModal(false)}
-                  className="w-full py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-xs font-bold transition-colors cursor-pointer"
+                  className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-xs font-bold transition-all cursor-pointer shadow-md shadow-cyan-950/50"
                 >
                   Done
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleCreateApiKey} className="space-y-3 font-mono text-xs">
+              <form onSubmit={handleCreateApiKey} className="space-y-3.5 font-mono text-xs">
                 <div>
-                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">Key Description / Name</label>
+                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
+                    Key Description / Name
+                  </label>
                   <input
                     id="key-input-name"
                     type="text"
@@ -996,17 +1197,19 @@ export const ClusterDashboardView: React.FC = () => {
                     value={newKeyName}
                     onChange={(e) => setNewKeyName(e.target.value)}
                     required
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-500/50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">Role Tier</label>
+                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
+                    Role Tier
+                  </label>
                   <select
                     id="key-select-role"
                     value={newKeyRole}
                     onChange={(e: any) => setNewKeyRole(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-cyan-300 focus:outline-none focus:border-cyan-500/50"
                   >
                     <option value="analyst">Analyst (Detonate, Fork, SQL, Export)</option>
                     <option value="auditor">Auditor (Read-Only Vault, Reports, Audit)</option>
@@ -1015,7 +1218,9 @@ export const ClusterDashboardView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">Rate Limit (req/min)</label>
+                  <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
+                    Rate Limit (req/min)
+                  </label>
                   <input
                     id="key-input-ratelimit"
                     type="number"
@@ -1023,22 +1228,22 @@ export const ClusterDashboardView: React.FC = () => {
                     onChange={(e) => setNewKeyRateLimit(Number(e.target.value))}
                     min={10}
                     max={1200}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-500/50"
                   />
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2">
+                <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
                   <button
                     type="button"
                     onClick={() => setShowCreateKeyModal(false)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white cursor-pointer font-bold"
                   >
                     Cancel
                   </button>
                   <button
                     id="btn-submit-key"
                     type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer"
+                    className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer transition-all shadow-md shadow-cyan-950/50"
                   >
                     Generate Token
                   </button>
@@ -1046,6 +1251,17 @@ export const ClusterDashboardView: React.FC = () => {
               </form>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Global Toast */}
+      {toastMessage && (
+        <div
+          id="cluster-toast"
+          className="fixed bottom-5 right-5 px-4 py-2 bg-slate-950 border border-cyan-500/40 text-cyan-300 rounded-xl shadow-2xl font-mono text-xs z-50 flex items-center gap-2 animate-in slide-in-from-bottom-2 duration-200"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+          <span>{toastMessage}</span>
         </div>
       )}
     </div>
