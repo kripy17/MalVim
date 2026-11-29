@@ -624,8 +624,8 @@ export const ReportView: React.FC = () => {
         )}
 
         {/* Top Action Toolbar */}
-        <div className="report-dossier-toolbar gap-3">
-          <div className="toolbar-brand min-w-0">
+        <div className="report-dossier-toolbar flex-wrap gap-2.5">
+          <div className="toolbar-brand min-w-0 flex-wrap gap-2">
             <svg
               className="ar-logo-mark shrink-0"
               viewBox="0 0 24 24"
@@ -637,14 +637,19 @@ export const ReportView: React.FC = () => {
               <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z" fill="rgba(0,180,216,0.15)" />
               <circle cx="12" cy="12" r="3" fill="#00b4d8" />
             </svg>
-            <div className="toolbar-brand-text whitespace-nowrap">
+            <div className="toolbar-brand-text whitespace-nowrap shrink-0">
               OPENWARE <span style={{ color: '#00b4d8' }}>v0.1</span>
             </div>
-            <span className="report-meta-pill whitespace-nowrap">TASK #{activeSessionId}</span>
-            <span className="report-meta-pill hidden xl:inline-block whitespace-nowrap">EXECUTIVE DOSSIER</span>
+            <span
+              className="report-meta-pill whitespace-nowrap truncate max-w-[190px]"
+              title={`TASK #${activeSessionId}`}
+            >
+              TASK #{activeSessionId}
+            </span>
+            <span className="report-meta-pill hidden xl:inline-block whitespace-nowrap shrink-0">EXECUTIVE DOSSIER</span>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               id="btn-copy-soc-ticket"
               className="hbtn"

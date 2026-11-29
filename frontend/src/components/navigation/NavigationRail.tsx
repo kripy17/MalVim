@@ -212,13 +212,13 @@ export const NavigationRail: React.FC = () => {
             }`}
             title="Click for Backend Diagnostics"
           >
-            <div className="flex items-center justify-between font-bold">
-              <span className={`flex items-center gap-1.5 ${isHealthy ? 'text-emerald-400' : 'text-rose-400 font-extrabold'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${isHealthy ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'}`} />
-                {isHealthy ? 'BACKEND ONLINE :8000' : 'BACKEND OFFLINE'}
+            <div className="flex items-center justify-between gap-1 font-bold min-w-0">
+              <span className={`flex items-center gap-1 whitespace-nowrap truncate ${isHealthy ? 'text-emerald-400' : 'text-rose-400 font-extrabold'}`}>
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isHealthy ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'}`} />
+                <span className="truncate">{isHealthy ? 'ONLINE :8000' : 'OFFLINE'}</span>
               </span>
-              <span className={`text-[8.5px] ${isHealthy ? 'text-slate-500' : 'text-rose-400 font-bold underline'}`}>
-                {isHealthy ? 'KVM READY' : 'CLICK TO FIX'}
+              <span className={`text-[8.5px] whitespace-nowrap shrink-0 ${isHealthy ? 'text-slate-500' : 'text-rose-400 font-bold underline'}`}>
+                {isHealthy ? 'KVM READY' : 'FIX'}
               </span>
             </div>
             <div className="text-slate-400 truncate">

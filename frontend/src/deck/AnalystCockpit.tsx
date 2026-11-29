@@ -185,7 +185,7 @@ export const AnalystCockpit: React.FC = () => {
   const [showEvasionModal, setShowEvasionModal] = useState(false);
   const [dismissedHoneyVaultBanner, setDismissedHoneyVaultBanner] = useState(false);
   const [dismissedEvasionBanner, setDismissedEvasionBanner] = useState(false);
-  const [showMitreGridCard, setShowMitreGridCard] = useState(true);
+  const [showMitreGridCard, setShowMitreGridCard] = useState(false);
   const [hostResources, setHostResources] = useState<HostResourcesTelemetry | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
 
@@ -1044,8 +1044,8 @@ export const AnalystCockpit: React.FC = () => {
             layoutMode === 'max_vm' ? 'hidden' : layoutMode === 'max_data' ? 'w-full !w-full flex-1 max-w-full' : 'max-md:!w-full'
           } ${isDragging ? 'pointer-events-none select-none' : ''}`}
         >
-          {/* Consolidated Sleek 42px Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
-          <div className="h-[42px] min-h-[42px] max-h-[42px] bg-[#091726] border-b border-[#1a3654] px-3 flex items-center justify-between gap-2 text-xs flex-shrink-0 z-20">
+          {/* Consolidated Sleek Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
+          <div className="min-h-[40px] py-1 bg-[#091726] border-b border-[#1a3654] px-2.5 flex flex-wrap items-center justify-between gap-1.5 text-xs flex-shrink-0 z-20">
             {/* Left: OS Icon + Sample Name + Threat Verdict Pill (Isolated from flex squeeze) */}
             <div className="flex items-center gap-1.5 shrink-0 min-w-0 max-w-[280px]">
               {/* OS Icon */}
@@ -1170,8 +1170,8 @@ export const AnalystCockpit: React.FC = () => {
               </span>
             </div>
 
-            {/* Right: Consolidated Action Toolbar (Primary buttons + 2xl responsive More dropdown) */}
-            <div className="flex items-center gap-1 shrink-0 font-mono text-[10px] min-w-0">
+            {/* Right: Consolidated Action Toolbar (Wraps gracefully on 1440px-1800px viewports without clipping) */}
+            <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] min-w-0">
               {/* In-Deck Layout Switcher */}
               <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0 mr-1">
                 <button
@@ -1259,29 +1259,29 @@ export const AnalystCockpit: React.FC = () => {
                 type="button"
                 id="btn-evasion-radar"
                 onClick={() => setShowEvasionModal(true)}
-                className={`px-2 py-1 rounded border font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                className={`px-2 py-1 rounded border font-mono font-bold text-[10.5px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
                   (evasionRadar?.thwarted_count || 0) > 0
                     ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)] animate-pulse'
                     : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300'
                 }`}
                 title="Anti-Analysis Evasion Radar Scorecard & Countermeasures"
               >
-                <span>🛡️ Evasion Radar: {evasionRadar?.thwarted_count || 0} Thwarted</span>
+                <span>🛡️ Evasion: {evasionRadar?.thwarted_count || 0} Thwarted</span>
               </button>
 
               <button
                 type="button"
                 id="btn-copy-soc-ticket"
                 onClick={handleCopySocTicket}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
                 title="Copy Defanged SOC Incident Ticket (Markdown)"
               >
-                <span>📋 SOC Ticket</span>
+                <span>📋 Ticket</span>
               </button>
               <button
                 type="button"
                 onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1"
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
                 title="Comprehensive Forensic Report"
               >
                 <span>📑 Report</span>
@@ -1290,7 +1290,7 @@ export const AnalystCockpit: React.FC = () => {
                 type="button"
                 id="btn-cockpit-vault"
                 onClick={() => setShowVaultModal(true)}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
+                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
                 title="Open Persistent Threat Vault Archive (Ctrl+B)"
               >
                 <Database className="w-3.5 h-3.5 text-cyan-400" />
@@ -1300,7 +1300,7 @@ export const AnalystCockpit: React.FC = () => {
                 type="button"
                 id="btn-cockpit-export"
                 onClick={() => setShowExportModal(true)}
-                className="px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                className="px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 title="Export Forensic Bundle (.openware, PDF, STIX, SOAR)"
               >
                 <span>Export</span>
@@ -1308,7 +1308,7 @@ export const AnalystCockpit: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowRuleModal(true)}
-                className="px-1.5 py-1 rounded bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 border border-[#00d2ff]/40 text-[#00d2ff] font-bold transition-colors cursor-pointer"
+                className="px-1.5 py-1 rounded bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 border border-[#00d2ff]/40 text-[#00d2ff] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 title="Auto-Synthesized Detection Rules (Sigma/YARA/Suricata)"
               >
                 <span>⚡ Rules</span>
@@ -1317,17 +1317,17 @@ export const AnalystCockpit: React.FC = () => {
                 type="button"
                 id="btn-open-yara-generator"
                 onClick={() => setShowYaraGeneratorModal(true)}
-                className="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                className="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)] whitespace-nowrap shrink-0"
                 title="Synthesize Production-Grade YARA Rule from Forensic Artifacts"
               >
                 <Shield className="w-3.5 h-3.5 text-cyan-400" />
-                <span>🛡️ Generate YARA</span>
+                <span>YARA</span>
               </button>
               <button
                 type="button"
                 id="btn-toggle-quickbake"
                 onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
-                className={`px-2 py-1 rounded border font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                className={`px-2 py-1 rounded border font-mono font-bold text-[10.5px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
                   showQuickBakeDrawer
                     ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
                     : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300 hover:text-white'
@@ -1335,7 +1335,7 @@ export const AnalystCockpit: React.FC = () => {
                 title="In-Cockpit CyberChef Quick-Bake Drawer (Base64, XOR, Defang, URL, Hex)"
               >
                 <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                <span>🧪 Quick-Bake</span>
+                <span>Quick-Bake</span>
               </button>
 
               {/* Inline on 2xl displays */}
@@ -1927,11 +1927,11 @@ export const AnalystCockpit: React.FC = () => {
         </div>
       )}
 
-      {/* Floating SOC Ticket Feedback Toast */}
+      {/* Floating SOC Ticket Feedback Toast (Bottom-left to stay clear of Score gauge) */}
       {copyToast && (
         <div
           id="toast-soc-ticket-copied"
-          className="fixed bottom-6 right-6 z-50 bg-[#071524] border border-cyan-400 text-cyan-200 px-4 py-2.5 rounded-lg shadow-2xl flex items-center gap-2 font-mono text-xs backdrop-blur-md"
+          className="fixed bottom-10 left-4 z-50 bg-[#071524] border border-cyan-400 text-cyan-200 px-4 py-2.5 rounded-lg shadow-2xl flex items-center gap-2 font-mono text-xs backdrop-blur-md"
         >
           <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{copyToast}</span>

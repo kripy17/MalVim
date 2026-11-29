@@ -846,10 +846,10 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       {activeTab === 'overview' && (
         <div
           id="pdrview-overview"
-          className="flex-1 overflow-y-auto grid grid-cols-[minmax(0,1fr)_180px_110px] gap-2.5 p-3 items-start"
+          className="flex-1 overflow-y-auto flex flex-wrap gap-2.5 p-3 items-start"
         >
             {/* Col 1: Identification & Incident Explanation */}
-            <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-[260px] flex-1 basis-[280px]">
               {/* Stacked Clean Header */}
               <div className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1011,7 +1011,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
             </div>
 
             {/* Col 2: Actionable Security Counters (Interactive Jump to Tabs) */}
-            <div className="flex flex-col gap-1.5 bg-[#06111d] border border-[#143554] rounded p-2 min-w-0 w-full">
+            <div className="flex flex-col gap-1.5 bg-[#06111d] border border-[#143554] rounded p-2 min-w-[165px] flex-1 basis-[170px] max-w-[220px]">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono mb-0.5">
                 Investigate Artifacts
               </div>
@@ -1110,7 +1110,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
             </div>
 
             {/* Col 3: Score Gauge & Mathematical Provenance */}
-            <div className="flex flex-col items-center justify-center p-1 shrink-0 self-center min-w-0 w-full">
+            <div className="flex flex-col items-center justify-center p-1 shrink-0 self-center min-w-[96px]">
               <div
                 id="pdr-gauge-border"
                 onClick={() => setShowScoreProvenance(true)}

@@ -238,7 +238,7 @@ export const PurpleTeamView: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 text-xs font-mono shrink-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono min-w-0">
           {/* Target Session Picker */}
           <div className="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-800 shrink-0">
             <Target className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -251,7 +251,7 @@ export const PurpleTeamView: React.FC = () => {
                 setSelectedSessionId(sid);
                 handleRunBenchmark(sid);
               }}
-              className="bg-transparent text-cyan-300 text-xs font-mono outline-none cursor-pointer max-w-[210px] truncate"
+              className="bg-transparent text-cyan-300 text-xs font-mono outline-none cursor-pointer max-w-[180px] truncate"
             >
               {availableSessions.map((s) => (
                 <option key={s.session_id} value={s.session_id} className="bg-slate-950 text-white">
@@ -266,7 +266,7 @@ export const PurpleTeamView: React.FC = () => {
               type="button"
               id="btn-export-purple-report"
               onClick={handleExportAssessmentJson}
-              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-mono text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-mono text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               title="Export assessment to JSON"
             >
               <Download className="w-3.5 h-3.5" />
@@ -279,7 +279,7 @@ export const PurpleTeamView: React.FC = () => {
             id="btn-run-purple-benchmark"
             onClick={() => handleRunBenchmark()}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-1.5 text-xs font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/50 rounded-lg cursor-pointer transition-all shadow-md shadow-cyan-950/40 disabled:opacity-50 active:scale-95"
+            className="flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/50 rounded-lg cursor-pointer transition-all shadow-md shadow-cyan-950/40 disabled:opacity-50 active:scale-95 whitespace-nowrap shrink-0"
           >
             {loading ? (
               <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
@@ -494,7 +494,7 @@ export const PurpleTeamView: React.FC = () => {
             return (
               <div
                 key={item.technique_id}
-                className="bg-slate-950/70 border border-slate-800/80 rounded-2xl overflow-hidden shadow-md transition-all hover:border-slate-700"
+                className="shrink-0 bg-slate-950/70 border border-slate-800/80 rounded-2xl overflow-hidden shadow-md transition-all hover:border-slate-700"
               >
                 {/* Technique Card Header */}
                 <div

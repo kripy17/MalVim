@@ -424,11 +424,11 @@ const AppLayout: React.FC = () => {
       {/* Unified Global Toast Notification System */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
-      {/* Backward-compatible Transient Notification Pill */}
+      {/* Backward-compatible Transient Notification Pill (Bottom-left in Sandbox to stay clear of Score ring) */}
       {showNotification && (
         <div
           className={`fixed ${
-            location.pathname.startsWith('/sandbox') ? 'bottom-9 right-4' : 'bottom-2 right-4'
+            location.pathname.startsWith('/sandbox') ? 'bottom-10 left-4' : 'bottom-4 left-4'
           } bg-[#0b1726] border border-[#00b4d8] text-white px-4 py-2 rounded-xl shadow-2xl font-mono text-xs z-50 flex items-center gap-2`}
         >
           <span className="w-2 h-2 rounded-full bg-[#00b4d8]" />

@@ -1551,8 +1551,8 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       </div>
 
       {/* VM In-Guest Quick-Action Bar */}
-      <div className="vm-guest-toolbar flex items-center justify-between px-2.5 h-8 bg-[#071524] border-t border-[#143554] overflow-x-auto no-scrollbar">
-        <div className="vm-guest-btn-group flex items-center gap-1 flex-nowrap shrink-0">
+      <div className="vm-guest-toolbar flex flex-wrap items-center justify-between gap-1 px-2 py-1 min-h-8 bg-[#071524] border-t border-[#143554]">
+        <div className="vm-guest-btn-group flex items-center gap-1 flex-wrap">
           <button
             type="button"
             disabled={!isLiveMode}
@@ -1628,7 +1628,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           </button>
         </div>
 
-        <div className="vm-guest-btn-group flex items-center gap-1 flex-nowrap shrink-0">
+        <div className="vm-guest-btn-group flex items-center gap-1 flex-wrap">
           <button
             type="button"
             disabled={!isLiveMode || isControlBusy}

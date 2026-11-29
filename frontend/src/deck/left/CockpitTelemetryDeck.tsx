@@ -668,13 +668,13 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         {activeDeckTab === 'net' && (
           <div id="deck-net-panel" className="relative flex-1 flex flex-col overflow-hidden">
             {/* Sub-Tabs Bar */}
-            <div className="net-tabs-bar h-8 bg-[#0a1b2d] border-b border-[#143554] px-2 flex items-center justify-between gap-3 flex-shrink-0 text-xs">
-              <div className="flex items-center gap-1">
-                <span className="text-[#799ab8] text-[10px] mr-1">▲</span>
+            <div className="net-tabs-bar min-h-8 py-0.5 bg-[#0a1b2d] border-b border-[#143554] px-2 flex items-center justify-between gap-2 flex-shrink-0 text-xs overflow-x-auto no-scrollbar min-w-0">
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[#799ab8] text-[10px] mr-1 shrink-0">▲</span>
                 <button
                   id="ntab-http"
                   onClick={() => setActiveNetTab('http')}
-                  className={`net-tab-btn flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  className={`net-tab-btn flex items-center gap-1.5 px-2 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeNetTab === 'http'
                       ? 'border-[#00b4d8] text-white active'
                       : 'border-transparent text-[#799ab8] hover:text-slate-200'
@@ -689,7 +689,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <button
                   id="ntab-conn"
                   onClick={() => setActiveNetTab('conn')}
-                  className={`net-tab-btn flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  className={`net-tab-btn flex items-center gap-1.5 px-2 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeNetTab === 'conn'
                       ? 'border-[#00b4d8] text-white active'
                       : 'border-transparent text-[#799ab8] hover:text-slate-200'
@@ -704,7 +704,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <button
                   id="ntab-dns"
                   onClick={() => setActiveNetTab('dns')}
-                  className={`net-tab-btn flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  className={`net-tab-btn flex items-center gap-1.5 px-2 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeNetTab === 'dns'
                       ? 'border-[#00b4d8] text-white active'
                       : 'border-transparent text-[#799ab8] hover:text-slate-200'
@@ -719,7 +719,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <button
                   id="ntab-threats"
                   onClick={() => setActiveNetTab('threats')}
-                  className={`net-tab-btn flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  className={`net-tab-btn flex items-center gap-1.5 px-2 py-1 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeNetTab === 'threats'
                       ? 'border-rose-500 text-rose-300 active'
                       : 'border-transparent text-[#ff7d86]/80 hover:text-rose-200'
@@ -732,7 +732,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 text-[11px] font-mono text-[#799ab8]">
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#799ab8] shrink-0 whitespace-nowrap">
                 {selectedPid !== null && selectedPid !== undefined && (
                   <button
                     onClick={() => onSelectPid && onSelectPid(null)}

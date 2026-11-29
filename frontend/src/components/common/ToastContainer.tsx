@@ -102,7 +102,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-[9999] flex flex-col-reverse gap-2 pointer-events-none max-w-sm sm:max-w-md w-full"
+      className="fixed bottom-10 left-4 z-[9999] flex flex-col-reverse gap-2 pointer-events-none max-w-sm sm:max-w-md w-full"
       aria-live="polite"
     >
       {toasts.map((toast) => (
