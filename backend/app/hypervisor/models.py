@@ -54,6 +54,27 @@ class OSProfile(str, Enum):
     WINDOWS_11 = "windows_11"
 
 
+def recommended_ram_mb_for_profile(os_profile: OSProfile | str) -> int:
+    """Return recommended VM RAM allocation in MB based on target OS profile.
+
+    Alpine Linux requires minimal memory (512 MB), Ubuntu runs comfortably on 1024 MB,
+    Windows 10/11 guests require 2048 MB, and embedded/ARM architectures default to 1024 MB.
+    """
+    if isinstance(os_profile, OSProfile):
+        prof = os_profile.value.lower()
+    else:
+        prof = str(os_profile).lower()
+
+    if "alpine" in prof:
+        return 512
+    elif "ubuntu" in prof:
+        return 1024
+    elif "win" in prof:
+        return 2048
+    else:
+        return 1024
+
+
 @dataclass
 class SessionConfig:
     """Configuration requested for launching a guest VM."""
@@ -62,7 +83,7 @@ class SessionConfig:
     sample_path: Path | None = None
     timeout_sec: int = 300
     manual_stop: bool = False
-    ram_mb: int = 2048
+    ram_mb: int | None = None
     smp_cores: int = 2
     enable_kvm: bool = True
     enable_virtio: bool = True
@@ -72,6 +93,10 @@ class SessionConfig:
     os_profile: OSProfile = OSProfile.LINUX_ALPINE
     record_replay_mode: str = "disabled"
     replay_file: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.ram_mb is None or self.ram_mb <= 0:
+            self.ram_mb = recommended_ram_mb_for_profile(self.os_profile)
 
 
 @dataclass

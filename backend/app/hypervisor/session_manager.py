@@ -39,7 +39,7 @@ from ..network.http_sink import HttpSink
 from ..network.mitm_proxy import HttpsMitmProxy
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
-from .models import ForkOptions, OSProfile, SessionConfig, SessionForkMetadata, SessionState, SessionStatus
+from .models import ForkOptions, OSProfile, SessionConfig, SessionForkMetadata, SessionState, SessionStatus, recommended_ram_mb_for_profile
 from .overlay import cleanup_cow_overlay, create_child_fork_overlay, create_cow_overlay
 from .qemu_replay import QemuRecordReplayConfig
 from .virtio_reader import VirtioReader
@@ -61,7 +61,7 @@ OS_BASE_IMAGES: dict[OSProfile, Path] = {
 
 OS_PROFILE_RAM_MB: dict[OSProfile, int] = {
     OSProfile.LINUX_ALPINE: 512,
-    OSProfile.LINUX_UBUNTU: 2048,
+    OSProfile.LINUX_UBUNTU: 1024,
     OSProfile.WINDOWS_10: 4096,
     OSProfile.WINDOWS_11: 4096,
     OSProfile.LINUX_ARM64: 1024,
@@ -74,13 +74,16 @@ OS_PROFILE_RAM_MB: dict[OSProfile, int] = {
 
 def get_required_profile_ram_mb(profile: OSProfile, requested_ram_mb: int | None = None) -> int:
     """Determine minimum RAM requirements for OS profile."""
+    rec = recommended_ram_mb_for_profile(profile)
+    if requested_ram_mb is None or requested_ram_mb <= 0:
+        return 4096 if profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else rec
     if profile == OSProfile.LINUX_ALPINE:
-        return 512 if (requested_ram_mb is None or requested_ram_mb == 2048) else requested_ram_mb
+        return 512 if requested_ram_mb == 2048 else requested_ram_mb
     if profile == OSProfile.LINUX_UBUNTU:
-        return 2048 if requested_ram_mb is None else requested_ram_mb
+        return 1024 if requested_ram_mb == 2048 else requested_ram_mb
     if profile in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
-        return max(requested_ram_mb or 4096, 4096)
-    return requested_ram_mb if (requested_ram_mb and requested_ram_mb != 2048) else OS_PROFILE_RAM_MB.get(profile, 1024)
+        return max(requested_ram_mb, 4096)
+    return requested_ram_mb
 
 
 class DetonationQueue:

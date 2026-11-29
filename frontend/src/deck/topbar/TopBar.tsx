@@ -366,6 +366,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Teardown Controls */}
         <button
+          id="btn-terminate-session"
           onClick={() => setShowConfirmTerminate(true)}
           className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-mono font-medium transition-colors cursor-pointer"
           title="Teardown session [Shortcut: X]"
@@ -476,6 +477,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   Cancel
                 </button>
                 <button
+                  id="btn-confirm-teardown"
                   onClick={() => {
                     setShowConfirmTerminate(false);
                     onTerminate();

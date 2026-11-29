@@ -205,6 +205,20 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const [clientMode, setClientMode] = useState<'headless_curl' | 'browser'>('headless_curl');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [osProfile, setOsProfile] = useState<OSProfile>('linux_alpine');
+
+  const getRecommendedRamMb = (profile: string): number => {
+    if (profile.includes('alpine')) return 512;
+    if (profile.includes('ubuntu')) return 1024;
+    if (profile.startsWith('windows') || profile.includes('win')) return 2048;
+    return 1024;
+  };
+
+  const [ramMb, setRamMb] = useState<number>(512);
+
+  useEffect(() => {
+    setRamMb(getRecommendedRamMb(osProfile));
+  }, [osProfile]);
+
   const [timeoutSec, setTimeoutSec] = useState<number>(300);
   const [isManualStop, setIsManualStop] = useState<boolean>(false);
   const [enableNetwork, setEnableNetwork] = useState<boolean>(true);
@@ -590,7 +604,7 @@ echo "[+] Exfiltration payload executed."
     formData.append('timeout_sec', (isManualStop ? 0 : timeoutSec).toString());
     formData.append('manual_stop', isManualStop ? 'true' : 'false');
     formData.append('enable_network', enableNetwork ? 'true' : 'false');
-    formData.append('ram_mb', osProfile.startsWith('windows') ? '4096' : '2048');
+    formData.append('ram_mb', ramMb.toString());
     formData.append('smp_cores', '2');
 
     try {
@@ -1341,6 +1355,7 @@ echo "[+] Exfiltration payload executed."
                 return (
                   <button
                     key={prof.id}
+                    id={`btn-profile-${prof.id}`}
                     type="button"
                     onClick={() => {
                       setOsProfile(prof.id);
@@ -1429,7 +1444,7 @@ echo "[+] Exfiltration payload executed."
           )}
 
           {/* Configuration Grid */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
             <div>
               <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">Countdown Timeout</label>
               <select
@@ -1472,9 +1487,28 @@ echo "[+] Exfiltration payload executed."
                   className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-0 focus:ring-offset-0 h-3.5 w-3.5 accent-cyan-500 cursor-pointer"
                 />
                 <span className="text-[10px] font-mono text-slate-300 leading-tight">
-                  Keep VM alive until manually killed (Disables auto-teardown for long C2 &amp; interactive shell sessions)
+                  Keep VM alive until manually killed
                 </span>
               </label>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">RAM Allocation</label>
+              <select
+                id="select-ram-mb"
+                value={ramMb}
+                onChange={(e) => setRamMb(Number(e.target.value))}
+                className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
+              >
+                <option value={512}>512 MB (Alpine / Micro-VM)</option>
+                <option value={1024}>1024 MB (Ubuntu / Standard)</option>
+                <option value={2048}>2048 MB (Windows Minimum)</option>
+                <option value={4096}>4096 MB (High Performance)</option>
+                <option value={8192}>8192 MB (Heavy Sandbox)</option>
+              </select>
+              <span className="block text-[10px] font-mono text-cyan-400/80 mt-2 leading-tight">
+                ⚡ Auto-tuned for {osProfile.replace('_', ' ')}
+              </span>
             </div>
 
             <div>
@@ -1540,6 +1574,7 @@ echo "[+] Exfiltration payload executed."
                 Cancel
               </button>
               <button
+                id="btn-submit-detonation"
                 type="button"
                 onClick={handleSubmit}
                 disabled={isSubmitting || !isFormValid}

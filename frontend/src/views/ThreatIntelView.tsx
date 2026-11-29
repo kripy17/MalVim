@@ -337,7 +337,7 @@ export const ThreatIntelView: React.FC = () => {
                 </button>
               ))}
               {(!stats?.top_families || stats.top_families.length === 0) && (
-                <span className="text-xs text-slate-500 font-mono">No active detections</span>
+                <span className="text-xs text-slate-500 font-mono">No malware families tagged yet</span>
               )}
             </div>
             <div className="text-[10px] font-mono text-slate-500 mt-2">
@@ -359,6 +359,9 @@ export const ThreatIntelView: React.FC = () => {
                   :{p.port} ({p.count})
                 </span>
               ))}
+              {(!stats?.top_ports || stats.top_ports.length === 0) && (
+                <span className="text-xs text-slate-500 font-mono">No C2 ports observed yet</span>
+              )}
             </div>
             <div className="text-[10px] font-mono text-slate-500 mt-2">
               Suricata & MitM proxy decrypted ports

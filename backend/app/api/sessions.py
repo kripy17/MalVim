@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..analysis.static_pipeline import analyze_sample
 from ..core.config import settings
-from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus
+from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
@@ -118,7 +118,7 @@ async def detonate_sample(
     file: UploadFile = File(...),
     timeout_sec: int = Form(300),
     manual_stop: bool = Form(False),
-    ram_mb: int = Form(2048),
+    ram_mb: int | None = Form(None),
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
     os_profile: str = Form("linux_alpine"),
@@ -195,7 +195,8 @@ async def detonate_sample(
 
     # 2. Configure and spawn session
     effective_timeout = 0 if manual_stop else max(0, timeout_sec)
-    effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
+    resolved_ram = ram_mb if (ram_mb is not None and ram_mb > 0) else recommended_ram_mb_for_profile(profile_enum)
+    effective_ram = max(resolved_ram, 2048) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else resolved_ram
     config = SessionConfig(
         session_id=session_id,
         sample_path=sample_path,
@@ -330,7 +331,7 @@ async def detonate_url_endpoint(
     manual_stop: bool = Form(False),
     enable_network: bool = Form(True),
     client_mode: str = Form("headless_curl"),
-    ram_mb: int = Form(2048),
+    ram_mb: int | None = Form(None),
     smp_cores: int = Form(2),
 ) -> dict[str, Any]:
     """Detonate a suspicious URL or phishing portal inside disposable VM sandbox."""
@@ -388,7 +389,8 @@ async def detonate_url_endpoint(
     )
 
     effective_timeout = 0 if manual_stop else max(0, timeout_sec)
-    effective_ram = max(ram_mb, 4096) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else ram_mb
+    resolved_ram = ram_mb if (ram_mb is not None and ram_mb > 0) else recommended_ram_mb_for_profile(profile_enum)
+    effective_ram = max(resolved_ram, 2048) if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) else resolved_ram
     config = SessionConfig(
         session_id=session_id,
         sample_path=launcher_path,
@@ -3152,8 +3154,18 @@ async def differential_detonate_endpoint(
             return OSProfile.WINDOWS_10
         return OSProfile.LINUX_ALPINE
 
-    cfg_a = SessionConfig(session_id=sess_a_id, os_profile=_parse_profile(payload.profile_a))
-    cfg_b = SessionConfig(session_id=sess_b_id, os_profile=_parse_profile(payload.profile_b))
+    prof_a = _parse_profile(payload.profile_a)
+    prof_b = _parse_profile(payload.profile_b)
+    cfg_a = SessionConfig(
+        session_id=sess_a_id,
+        os_profile=prof_a,
+        ram_mb=recommended_ram_mb_for_profile(prof_a),
+    )
+    cfg_b = SessionConfig(
+        session_id=sess_b_id,
+        os_profile=prof_b,
+        ram_mb=recommended_ram_mb_for_profile(prof_b),
+    )
 
     try:
         session_a = await manager.create_session(cfg_a)

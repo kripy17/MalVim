@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import re
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, Field
@@ -430,13 +432,87 @@ async def get_intel_stats() -> dict[str, Any]:
                 "verdict_severity": row["verdict_severity"],
             })
 
-    default_ports = [
-        {"port": 443, "count": 28, "protocol": "HTTPS"},
-        {"port": 80, "count": 19, "protocol": "HTTP"},
-        {"port": 8888, "count": 11, "protocol": "TCP (AsyncRAT)"},
-        {"port": 6667, "count": 7, "protocol": "IRC"},
-        {"port": 5552, "count": 5, "protocol": "TCP (Remcos)"},
-    ]
+        # Extract real C2 ports observed in network traffic and IOCs
+        port_counts: dict[int, int] = {}
+        port_protocols: dict[int, str] = {}
+
+        # 1. Inspect network IOCs
+        cursor.execute("SELECT ioc_value FROM vault_iocs WHERE ioc_type IN ('ip', 'url', 'domain')")
+        for row in cursor.fetchall():
+            val = row["ioc_value"] or ""
+            parsed_port = None
+            proto = "TCP"
+            if "://" in val:
+                try:
+                    p = urlparse(val)
+                    parsed_port = p.port or (443 if p.scheme == "https" else (80 if p.scheme == "http" else None))
+                    proto = p.scheme.upper()
+                except Exception:
+                    pass
+            elif ":" in val:
+                parts = val.split(":")
+                if len(parts) == 2 and parts[1].isdigit():
+                    parsed_port = int(parts[1])
+            if parsed_port and 1 <= parsed_port <= 65535:
+                port_counts[parsed_port] = port_counts.get(parsed_port, 0) + 1
+                if parsed_port not in port_protocols:
+                    known_protos = {
+                        80: "HTTP",
+                        443: "HTTPS",
+                        8080: "HTTP-ALT",
+                        8443: "HTTPS-ALT",
+                        53: "DNS",
+                        22: "SSH",
+                        21: "FTP",
+                        25: "SMTP",
+                        6667: "IRC",
+                        3389: "RDP",
+                    }
+                    port_protocols[parsed_port] = known_protos.get(parsed_port, proto)
+
+        # 2. Inspect session ioc_summary network records
+        cursor.execute("SELECT ioc_summary FROM sessions WHERE ioc_summary IS NOT NULL AND ioc_summary != ''")
+        for row in cursor.fetchall():
+            try:
+                summary = json.loads(row["ioc_summary"])
+                for net in summary.get("network", []):
+                    val = net.get("value", "")
+                    proto = net.get("protocol", "TCP")
+                    parsed_port = None
+                    if "://" in val:
+                        try:
+                            p = urlparse(val)
+                            parsed_port = p.port or (443 if p.scheme == "https" else (80 if p.scheme == "http" else None))
+                        except Exception:
+                            pass
+                    elif ":" in val:
+                        parts = val.split(":")
+                        if len(parts) == 2 and parts[1].isdigit():
+                            parsed_port = int(parts[1])
+                    if parsed_port and 1 <= parsed_port <= 65535:
+                        port_counts[parsed_port] = port_counts.get(parsed_port, 0) + 1
+                        if parsed_port not in port_protocols:
+                            known_protos = {
+                                80: "HTTP",
+                                443: "HTTPS",
+                                8080: "HTTP-ALT",
+                                8443: "HTTPS-ALT",
+                                53: "DNS",
+                                22: "SSH",
+                                21: "FTP",
+                                25: "SMTP",
+                                6667: "IRC",
+                                3389: "RDP",
+                            }
+                            port_protocols[parsed_port] = known_protos.get(parsed_port, proto.upper())
+            except Exception:
+                continue
+
+        sorted_ports = sorted(port_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+        top_ports = [
+            {"port": port, "count": count, "protocol": port_protocols.get(port, "TCP")}
+            for port, count in sorted_ports
+        ]
 
     return {
         "total_iocs": total_iocs,
@@ -445,12 +521,8 @@ async def get_intel_stats() -> dict[str, Any]:
         "malicious_sessions": stats.get("malicious_count", 0),
         "suspicious_sessions": stats.get("suspicious_count", 0),
         "unique_samples": stats.get("unique_samples", 0),
-        "top_families": top_families or [
-            {"family": "AsyncRAT", "count": 8},
-            {"family": "AgentTesla", "count": 5},
-            {"family": "RedLine", "count": 4},
-        ],
-        "top_ports": default_ports,
+        "top_families": top_families,
+        "top_ports": top_ports,
         "recent_c2s": recent_c2s,
     }
 

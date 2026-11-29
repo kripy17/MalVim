@@ -28,6 +28,12 @@ BACKEND_DIR = PROJECT_ROOT / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+# Isolate smoke test to an isolated temporary directory so ~/.malvim/vault.db is never polluted
+import tempfile
+smoke_tmp_dir = tempfile.TemporaryDirectory(prefix="malvim_smoke_")
+os.environ["MALVIM_VAULT_DB_PATH"] = str(Path(smoke_tmp_dir.name) / "vault.db")
+os.environ["MALVIM_SESSIONS_DIR"] = str(Path(smoke_tmp_dir.name) / "sessions")
+
 # Ensure bypass is set during smoke test execution
 os.environ.setdefault("MALVIM_TEST_AUTH_BYPASS", "1")
 
@@ -313,4 +319,8 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    try:
+        rc = asyncio.run(main())
+    finally:
+        smoke_tmp_dir.cleanup()
+    sys.exit(rc)

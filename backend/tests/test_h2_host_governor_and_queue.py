@@ -34,13 +34,36 @@ def test_get_required_profile_ram_mb():
     assert get_required_profile_ram_mb(OSProfile.LINUX_ALPINE, 2048) == 512
     assert get_required_profile_ram_mb(OSProfile.LINUX_ALPINE, 1024) == 1024
 
-    # Ubuntu defaults to 2048MB
-    assert get_required_profile_ram_mb(OSProfile.LINUX_UBUNTU) == 2048
+    # Ubuntu defaults to 1024MB
+    assert get_required_profile_ram_mb(OSProfile.LINUX_UBUNTU) == 1024
 
     # Windows requires at least 4096MB
     assert get_required_profile_ram_mb(OSProfile.WINDOWS_10) == 4096
     assert get_required_profile_ram_mb(OSProfile.WINDOWS_10, 2048) == 4096
     assert get_required_profile_ram_mb(OSProfile.WINDOWS_11, 8192) == 8192
+
+
+@pytest.mark.asyncio
+async def test_alpine_boots_on_low_host_ram(temp_sessions_dir):
+    """Verify linux_alpine requires 512 + 512 = 1024 MB total and boots on ~1900 MB free RAM."""
+    manager = SessionManager(sessions_dir=temp_sessions_dir)
+
+    mock_vm = MagicMock()
+    mock_vm.total = 8 * 1024 * 1024 * 1024
+    mock_vm.available = 1900 * 1024 * 1024  # 1900 MB available
+    mock_vm.used = 6 * 1024 * 1024 * 1024
+    mock_vm.free = 500 * 1024 * 1024
+    mock_vm.percent = 75.0
+
+    with patch("psutil.virtual_memory", return_value=mock_vm):
+        has_ram, ram_info = manager.check_host_resources(OSProfile.LINUX_ALPINE, 512)
+        assert has_ram is True
+        assert ram_info["profile_ram_mb"] == 512
+        assert ram_info["min_buffer_mb"] == 512
+        assert ram_info["required_mb"] == 1024
+        assert ram_info["available_mb"] == 1900.0
+
+    await manager.shutdown_all()
 
 
 def test_detonation_queue_ordering():
