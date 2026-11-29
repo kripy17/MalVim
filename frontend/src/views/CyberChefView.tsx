@@ -219,6 +219,107 @@ export const CyberChefView: React.FC = () => {
   const [showStagedBanner, setShowStagedBanner] = useState<boolean>(Boolean(initialData || queryRecipe));
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
+  // Pre-seed CyberChef localStorage theme option to dark before iframe loads to prevent white flash
+  useMemo(() => {
+    try {
+      const existing = localStorage.getItem('options');
+      const parsed = existing ? JSON.parse(existing) : {};
+      if (parsed.theme !== 'dark') {
+        localStorage.setItem('options', JSON.stringify({ ...parsed, theme: 'dark' }));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const applyIframeDarkTheme = useCallback(() => {
+    try {
+      const iframe = iframeRef.current;
+      const doc = iframe?.contentDocument || iframe?.contentWindow?.document;
+      if (!doc || !doc.documentElement) return;
+
+      doc.documentElement.classList.remove('classic', 'geocities', 'solarizedLight');
+      doc.documentElement.classList.add('dark');
+
+      try {
+        const win = iframe?.contentWindow as any;
+        if (win?.localStorage) {
+          const existing = win.localStorage.getItem('options');
+          const parsed = existing ? JSON.parse(existing) : {};
+          if (parsed.theme !== 'dark') {
+            win.localStorage.setItem('options', JSON.stringify({ ...parsed, theme: 'dark' }));
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      if (!doc.getElementById('openware-cyberchef-oled')) {
+        const styleEl = doc.createElement('style');
+        styleEl.id = 'openware-cyberchef-oled';
+        styleEl.textContent = `
+          :root.dark, html.dark, body {
+            --primary-background-colour: #030712 !important;
+            --secondary-background-colour: #071322 !important;
+            --primary-border-colour: rgba(6, 182, 212, 0.25) !important;
+            --secondary-border-colour: #143554 !important;
+            --title-background-colour: #081526 !important;
+            --title-colour: #e2e8f0 !important;
+            --primary-font-colour: #cbd5e1 !important;
+            --subtext-font-colour: #94a3b8 !important;
+            --banner-bg-colour: #030712 !important;
+            --banner-font-colour: #94a3b8 !important;
+            --banner-url-colour: #22d3ee !important;
+            --category-list-font-colour: #38bdf8 !important;
+            --op-list-operation-bg-colour: #0b1b2d !important;
+            --op-list-operation-border-colour: #16385a !important;
+            --op-list-operation-font-colour: #e2e8f0 !important;
+            --rec-list-operation-bg-colour: #071524 !important;
+            --rec-list-operation-border-colour: #16385a !important;
+            --rec-list-operation-font-colour: #e2e8f0 !important;
+            --selected-operation-bg-colour: #0e2942 !important;
+            --arg-background: #081422 !important;
+            --arg-border-colour: #16385a !important;
+            --arg-font-colour: #e2e8f0 !important;
+            --btn-default-bg-colour: #0b1b2d !important;
+            --btn-default-border-colour: #16385a !important;
+            --btn-default-font-colour: #e2e8f0 !important;
+            --btn-success-bg-colour: #0891b2 !important;
+            --btn-success-border-colour: #22d3ee !important;
+            --scrollbar-track: #030712 !important;
+            --scrollbar-thumb: #16385a !important;
+            --scrollbar-hover: #0891b2 !important;
+            --input-border-colour: #16385a !important;
+            background-color: #030712 !important;
+            color: #cbd5e1 !important;
+          }
+          body, #content-wrapper, #workspace-wrapper, #operations, #recipe, #IO,
+          #input, #output, #input-text, #output-text, .cm-editor, .CodeMirror, textarea {
+            background-color: #030712 !important;
+            color: #e2e8f0 !important;
+          }
+          #banner {
+            background-color: #030712 !important;
+            border-bottom: 1px solid rgba(6, 182, 212, 0.2) !important;
+          }
+          .title {
+            background-color: #071524 !important;
+            border-bottom: 1px solid rgba(6, 182, 212, 0.2) !important;
+            color: #f8fafc !important;
+          }
+          #search, input.form-control, select.form-control {
+            background-color: #071524 !important;
+            color: #e2e8f0 !important;
+            border-color: #16385a !important;
+          }
+        `;
+        doc.head?.appendChild(styleEl);
+      }
+    } catch {
+      // ignore cross-origin or transient frame errors
+    }
+  }, []);
+
   const iframeSrc = useMemo(() => {
     const hashParts: string[] = [];
     if (queryRecipe) {
@@ -740,13 +841,18 @@ export const CyberChefView: React.FC = () => {
 
       {/* Main Workspace */}
       {viewMode === 'studio' ? (
-        <div className="flex-1 w-full h-full relative overflow-hidden bg-black p-2">
-          <div className="w-full h-full rounded-2xl border border-cyan-500/30 overflow-hidden shadow-2xl shadow-cyan-950/30 relative">
+        <div className="flex-1 w-full h-full relative overflow-hidden bg-[#030712] p-2">
+          <div className="w-full h-full rounded-2xl border border-cyan-500/30 bg-[#030712] overflow-hidden shadow-2xl shadow-cyan-950/30 relative">
             <iframe
               id="cyberchef-frame"
               ref={iframeRef}
               src={iframeSrc}
-              className="w-full h-full border-0 bg-black"
+              onLoad={() => {
+                applyIframeDarkTheme();
+                window.setTimeout(applyIframeDarkTheme, 200);
+              }}
+              className="w-full h-full border-0 bg-[#030712]"
+              style={{ colorScheme: 'dark' }}
               title="Official GCHQ CyberChef Studio"
             />
           </div>

@@ -61,15 +61,45 @@ class CreateApiKeyRequest(BaseModel):
 @router.get("/status", status_code=status.HTTP_200_OK)
 async def get_cluster_status() -> dict[str, Any]:
     """Retrieve cluster health, worker pool capacities, queue depths, and harvester state."""
+    from ..core.config import settings
+    from .sessions import OS_BASE_IMAGES, get_manager
+
     q_stats = global_task_queue.get_queue_stats()
     p_status = global_pool_manager.get_pool_status()
     total_stats = global_pool_manager.get_total_stats()
     h_status = global_threat_harvester.get_status()
 
+    # Synchronize with actual active hypervisor sessions per OS profile
+    manager = get_manager()
+    sessions_dict = getattr(manager, "_sessions", {})
+    active_sessions = [
+        s for s in sessions_dict.values()
+        if getattr(getattr(s.status, "state", None), "is_active", False)
+    ]
+    live_by_profile: dict[str, int] = {}
+    for s in active_sessions:
+        prof = str(getattr(s.config.os_profile, "value", s.config.os_profile)).lower()
+        live_by_profile[prof] = live_by_profile.get(prof, 0) + 1
+
+    enriched_pools: list[dict[str, Any]] = []
+    for slot in p_status:
+        prof = str(slot.get("profile", "")).lower()
+        live_active = live_by_profile.get(prof, 0)
+        base_filename = OS_BASE_IMAGES.get(prof, "")
+        image_installed = bool(base_filename and (settings.GUEST_IMAGE_DIR / base_filename).exists())
+        enriched = dict(slot)
+        enriched["live_active"] = live_active
+        enriched["image_installed"] = image_installed
+        enriched_pools.append(enriched)
+
+    total_stats_enriched = dict(total_stats)
+    total_stats_enriched["live_active_sessions"] = len(active_sessions)
+
     return {
         "cluster_id": "cluster_main_01",
         "status": "healthy",
         "active_workers": q_stats["running"],
+        "active_sessions": len(active_sessions),
         "max_workers": q_stats["max_workers"],
         "queue_depths": {
             "high": q_stats["high"],
@@ -77,8 +107,8 @@ async def get_cluster_status() -> dict[str, Any]:
             "batch": q_stats["batch"],
             "total_queued": q_stats["total_queued"],
         },
-        "prewarmed_pools": p_status,
-        "pool_telemetry": total_stats,
+        "prewarmed_pools": enriched_pools,
+        "pool_telemetry": total_stats_enriched,
         "harvester": {
             "is_active": h_status["is_active"],
             "daily_limit": h_status["daily_limit"],

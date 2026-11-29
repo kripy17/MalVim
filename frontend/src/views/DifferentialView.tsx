@@ -338,34 +338,35 @@ ${report.evasion_alerts
   return (
     <div className="flex-1 h-screen overflow-hidden flex flex-col bg-[#030712] text-slate-100 font-sans">
       {/* Top Header Bar */}
-      <header className="h-14 bg-[#030712]/95 border-b border-cyan-500/20 backdrop-blur-md px-5 flex items-center justify-between flex-shrink-0 z-10">
-        <div className="flex items-center gap-3">
+      <header className="min-h-14 py-2.5 bg-[#030712]/95 border-b border-cyan-500/20 backdrop-blur-md px-5 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-10">
+        <div className="flex items-center gap-3 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
             <Split className="w-4 h-4" />
           </div>
           <div>
-            <h1 className="text-sm font-bold text-white flex items-center gap-2">
+            <h1 className="text-sm font-bold text-white flex items-center gap-2 whitespace-nowrap">
               <span>Differential Detonation Matrix</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 whitespace-nowrap shrink-0">
                 Phase 23 · v2.5
               </span>
             </h1>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-400 whitespace-nowrap">
               Multi-environment behavioral diffing, anti-analysis, and geofencing evasion detection
             </p>
           </div>
         </div>
 
         {/* Environment Selector Strip & Actions */}
-        <div className="flex items-center gap-2 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono min-w-0">
           {/* Env A Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-900/60 border border-emerald-500/30 rounded-lg px-2.5 py-1">
+          <div className="flex items-center gap-1.5 bg-slate-900/60 border border-emerald-500/30 rounded-lg px-2.5 py-1 min-w-0">
             <span className="text-emerald-400 font-bold text-[11px] shrink-0">Env A:</span>
             <select
               id="select-env-a"
               value={sessionA}
+              title={sessionA || 'Select Environment A Session'}
               onChange={(e) => setSessionA(e.target.value)}
-              className="bg-transparent text-emerald-300 font-mono text-[11px] focus:outline-none max-w-[190px] truncate cursor-pointer"
+              className="bg-transparent text-emerald-300 font-mono text-[11px] focus:outline-none min-w-[165px] max-w-[235px] truncate cursor-pointer"
             >
               <option value="" disabled className="bg-slate-950 text-slate-400">Select Session A...</option>
               {sessionA && !recentSessions.some((s) => s.id === sessionA) && (
@@ -373,7 +374,7 @@ ${report.evasion_alerts
               )}
               {recentSessions.map((s) => (
                 <option key={s.id} value={s.id} className="bg-slate-950 text-slate-200">
-                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 10)}
+                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 12)}
                 </option>
               ))}
             </select>
@@ -381,9 +382,10 @@ ${report.evasion_alerts
               id="input-session-a-custom"
               type="text"
               value={sessionA}
+              title={sessionA || 'Enter custom Session A ID'}
               onChange={(e) => setSessionA(e.target.value)}
-              placeholder="custom ID"
-              className="bg-transparent text-slate-400 focus:text-white font-mono text-[10.5px] focus:outline-none w-20 border-l border-slate-800 pl-1.5"
+              placeholder="session ID..."
+              className="bg-slate-950/60 text-slate-300 focus:text-white font-mono text-[11px] focus:outline-none w-[155px] shrink-0 border-l border-slate-800 pl-2 pr-1 py-0.5 rounded-r"
             />
           </div>
 
@@ -399,13 +401,14 @@ ${report.evasion_alerts
           </button>
 
           {/* Env B Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-900/60 border border-amber-500/30 rounded-lg px-2.5 py-1">
+          <div className="flex items-center gap-1.5 bg-slate-900/60 border border-amber-500/30 rounded-lg px-2.5 py-1 min-w-0">
             <span className="text-amber-400 font-bold text-[11px] shrink-0">Env B:</span>
             <select
               id="select-env-b"
               value={sessionB}
+              title={sessionB || 'Select Environment B Session'}
               onChange={(e) => setSessionB(e.target.value)}
-              className="bg-transparent text-amber-300 font-mono text-[11px] focus:outline-none max-w-[190px] truncate cursor-pointer"
+              className="bg-transparent text-amber-300 font-mono text-[11px] focus:outline-none min-w-[165px] max-w-[235px] truncate cursor-pointer"
             >
               <option value="" disabled className="bg-slate-950 text-slate-400">Select Session B...</option>
               {sessionB && !recentSessions.some((s) => s.id === sessionB) && (
@@ -413,7 +416,7 @@ ${report.evasion_alerts
               )}
               {recentSessions.map((s) => (
                 <option key={s.id} value={s.id} className="bg-slate-950 text-slate-200">
-                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 10)}
+                  {s.sample} ({s.profile}) [{s.score}pts] · {s.id.substring(0, 12)}
                 </option>
               ))}
             </select>
@@ -421,9 +424,10 @@ ${report.evasion_alerts
               id="input-session-b-custom"
               type="text"
               value={sessionB}
+              title={sessionB || 'Enter custom Session B ID'}
               onChange={(e) => setSessionB(e.target.value)}
-              placeholder="custom ID"
-              className="bg-transparent text-slate-400 focus:text-white font-mono text-[10.5px] focus:outline-none w-20 border-l border-slate-800 pl-1.5"
+              placeholder="session ID..."
+              className="bg-slate-950/60 text-slate-300 focus:text-white font-mono text-[11px] focus:outline-none w-[155px] shrink-0 border-l border-slate-800 pl-2 pr-1 py-0.5 rounded-r"
             />
           </div>
 

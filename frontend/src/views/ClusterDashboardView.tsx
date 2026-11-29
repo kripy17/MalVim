@@ -33,12 +33,15 @@ interface PreWarmedSlot {
   rebuilding: number;
   total_slots: number;
   is_healthy: boolean;
+  live_active?: number;
+  image_installed?: boolean;
 }
 
 interface ClusterStatusData {
   cluster_id: string;
   status: string;
   active_workers: number;
+  active_sessions?: number;
   max_workers: number;
   queue_depths: {
     high: number;
@@ -51,6 +54,7 @@ interface ClusterStatusData {
     total_slots: number;
     warm_ready: number;
     detonating: number;
+    live_active_sessions?: number;
     pool_utilization_pct: number;
     avg_time_to_detonation_ms: number;
   };
@@ -340,11 +344,11 @@ export const ClusterDashboardView: React.FC = () => {
   };
 
   const prewarmedPools = clusterData?.prewarmed_pools || [
-    { profile: 'linux_alpine', target_capacity: 2, warm_ready: 2, detonating: 0, rebuilding: 0, total_slots: 2, is_healthy: true },
-    { profile: 'linux_ubuntu', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true },
-    { profile: 'windows_10', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true },
-    { profile: 'linux_mips', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true },
-    { profile: 'linux_arm64', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true },
+    { profile: 'linux_alpine', target_capacity: 2, warm_ready: 2, detonating: 0, rebuilding: 0, total_slots: 2, is_healthy: true, live_active: 0, image_installed: true },
+    { profile: 'linux_ubuntu', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true, live_active: 0, image_installed: true },
+    { profile: 'windows_10', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true, live_active: 0, image_installed: false },
+    { profile: 'linux_mips', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true, live_active: 0, image_installed: false },
+    { profile: 'linux_arm64', target_capacity: 1, warm_ready: 1, detonating: 0, rebuilding: 0, total_slots: 1, is_healthy: true, live_active: 0, image_installed: false },
   ];
 
   const queues = clusterData?.queue_depths || { high: 0, normal: 0, batch: 0, total_queued: 0 };
@@ -425,16 +429,28 @@ export const ClusterDashboardView: React.FC = () => {
       <div className="p-6 space-y-6">
         {/* Section 1: Pre-Warmed MicroVM Pools & Priority Queue Lanes */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Pre-Warmed VM Pools Status Card */}
+          {/* MicroVM Pool Capacity & Live Activity Card */}
           <div className="lg:col-span-2 p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 flex flex-col space-y-3 shadow-lg">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
                 <Cpu className="w-4 h-4 text-cyan-400" />
-                <span>Pre-Warmed Standby MicroVM Pools (Sub-500ms Detonation)</span>
+                <span>MicroVM Execution Pools &amp; Configured Capacity</span>
               </div>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
-                320ms Avg Latency
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  id="cluster-active-sessions-badge"
+                  className={`text-[11px] font-mono px-2.5 py-0.5 rounded-full border ${
+                    (clusterData?.active_sessions ?? 0) > 0
+                      ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40 font-bold'
+                      : 'text-slate-300 bg-slate-900 border-slate-700'
+                  }`}
+                >
+                  Active Sessions: {clusterData?.active_sessions ?? 0}
+                </span>
+                <span className="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded-full">
+                  COW Sub-500ms Boot
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
@@ -444,6 +460,8 @@ export const ClusterDashboardView: React.FC = () => {
                 const isArm = slot.profile.includes('arm');
                 const isUbuntu = slot.profile.includes('ubuntu');
                 const icon = isWin ? '🪟' : isUbuntu ? '🟠' : isMips ? '📡' : isArm ? '📱' : '🏔️';
+                const liveActive = slot.live_active ?? slot.detonating ?? 0;
+                const imageInstalled = slot.image_installed !== false;
 
                 return (
                   <div
@@ -455,14 +473,37 @@ export const ClusterDashboardView: React.FC = () => {
                         <span>{icon}</span>
                         <span className="truncate">{slot.profile.replace('linux_', '')}</span>
                       </span>
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400 animate-pulse" />
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          liveActive > 0
+                            ? 'bg-emerald-400 shadow-sm shadow-emerald-400 animate-pulse'
+                            : imageInstalled
+                            ? 'bg-cyan-400/70'
+                            : 'bg-slate-600'
+                        }`}
+                        title={
+                          liveActive > 0
+                            ? `${liveActive} active running VM(s)`
+                            : imageInstalled
+                            ? 'Base image installed — Standby Ready'
+                            : 'Base image not installed'
+                        }
+                      />
                     </div>
                     <div className="mt-2 flex items-baseline justify-between font-mono">
-                      <span className="text-xl font-bold text-cyan-300">{slot.warm_ready}</span>
+                      <span className={`text-xl font-bold ${liveActive > 0 ? 'text-emerald-300' : 'text-cyan-300'}`}>
+                        {liveActive}
+                      </span>
                       <span className="text-[10px] text-slate-500">/ {slot.target_capacity} cap</span>
                     </div>
-                    <div className="text-[10px] text-slate-400 font-sans mt-0.5">
-                      {slot.detonating > 0 ? `${slot.detonating} detonating` : 'Hot standby'}
+                    <div className="text-[10px] font-sans mt-0.5">
+                      {liveActive > 0 ? (
+                        <span className="text-emerald-400 font-semibold">{liveActive} active running</span>
+                      ) : imageInstalled ? (
+                        <span className="text-slate-400">Standby Ready</span>
+                      ) : (
+                        <span className="text-amber-400/80">Configured Pool</span>
+                      )}
                     </div>
                   </div>
                 );

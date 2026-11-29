@@ -215,34 +215,34 @@ export const PurpleTeamView: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#030712] text-slate-100 select-none font-sans">
       {/* Top Header Bar */}
-      <header className="h-14 bg-slate-950/80 border-b border-cyan-500/20 px-5 flex items-center justify-between flex-shrink-0 z-20 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-orange-950/60 border border-orange-500/30 flex items-center justify-center text-orange-400 shadow-sm shadow-orange-950/40">
+      <header className="min-h-14 py-2 bg-slate-950/80 border-b border-cyan-500/20 px-5 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-20 backdrop-blur-md">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-orange-950/60 border border-orange-500/30 flex items-center justify-center text-orange-400 shadow-sm shadow-orange-950/40 shrink-0">
             <Crosshair className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-white tracking-wider">
-                ATT&CK PURPLE-TEAM ADVERSARIAL BENCHMARK
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-xs sm:text-sm font-bold text-white tracking-wider whitespace-nowrap">
+                ATT&amp;CK PURPLE-TEAM ADVERSARIAL BENCHMARK
               </h1>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/30 font-semibold">
+              <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/30 font-semibold whitespace-nowrap shrink-0">
                 Atomic Red Team
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 font-mono flex items-center gap-2 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block"></span>
-              <span>11 MITRE ATT&CK Techniques</span>
+            <p className="text-[11px] text-slate-400 font-mono flex items-center gap-2 mt-0.5 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0"></span>
+              <span>11 MITRE ATT&amp;CK Techniques</span>
               <span className="text-slate-600">|</span>
               <span className="text-slate-500">Continuous Adversarial Validation Engine</span>
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-mono">
+        <div className="flex items-center gap-2.5 text-xs font-mono shrink-0">
           {/* Target Session Picker */}
-          <div className="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-800">
-            <Target className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-slate-400 text-[11px]">Target:</span>
+          <div className="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-800 shrink-0">
+            <Target className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="text-slate-400 text-[11px] shrink-0">Target:</span>
             <select
               id="select-purple-target-session"
               value={selectedSessionId}
@@ -251,7 +251,7 @@ export const PurpleTeamView: React.FC = () => {
                 setSelectedSessionId(sid);
                 handleRunBenchmark(sid);
               }}
-              className="bg-transparent text-cyan-300 text-xs font-mono outline-none cursor-pointer"
+              className="bg-transparent text-cyan-300 text-xs font-mono outline-none cursor-pointer max-w-[210px] truncate"
             >
               {availableSessions.map((s) => (
                 <option key={s.session_id} value={s.session_id} className="bg-slate-950 text-white">
