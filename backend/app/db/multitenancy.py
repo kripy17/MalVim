@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import time
 import uuid
@@ -45,7 +46,17 @@ class MultiTenantVaultManager:
     """Multi-tenant isolation and security audit manager."""
 
     def __init__(self, db_path: Path | str | None = None) -> None:
-        self.db_path = Path(db_path) if db_path else settings.VAULT_DB_PATH
+        if db_path is not None:
+            self.db_path = Path(db_path)
+        else:
+            env_db = os.environ.get("MALVIM_VAULT_DB_PATH")
+            self.db_path = Path(env_db) if env_db else settings.VAULT_DB_PATH
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def reconfigure(self, db_path: Path | str) -> None:
+        """Re-point manager to a new SQLite database path and initialize schema."""
+        self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
@@ -243,6 +254,35 @@ class MultiTenantVaultManager:
         with self._get_connection() as conn:
             cursor = conn.execute("UPDATE vault_api_keys SET revoked = 1 WHERE key_id = ?", (key_id,))
             return cursor.rowcount > 0
+
+    def validate_key(self, raw_token: str) -> ApiKeyRecord | None:
+        """Validate a raw API key token against persisted non-revoked keys."""
+        if not raw_token or not raw_token.startswith(("ow_live_", "ow_test_")):
+            return None
+        from ..auth.rbac import ApiKeyManager
+        token_hash = ApiKeyManager.hash_token(raw_token)
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM vault_api_keys WHERE key_hash = ? AND revoked = 0",
+                (token_hash,),
+            ).fetchone()
+            if not row:
+                return None
+            try:
+                r_enum = UserRole(row["role"])
+            except ValueError:
+                r_enum = UserRole.ANALYST
+            return ApiKeyRecord(
+                key_id=row["key_id"],
+                key_hash=row["key_hash"],
+                key_prefix=row["key_prefix"],
+                tenant_id=row["tenant_id"],
+                role=r_enum,
+                name=row["name"],
+                rate_limit_per_min=row["rate_limit"],
+                created_at=float(row["created_at"]),
+                revoked=bool(row["revoked"]),
+            )
 
     def list_api_keys(self, tenant_id: str = "default") -> list[ApiKeyRecord]:
         """Fetch all API keys for tenant."""

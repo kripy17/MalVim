@@ -96,7 +96,23 @@ const SAMPLE_PATH = path.resolve(__dirname, '../samples/credential_stealer.sh');
         throw new Error(`Welcome footer clipped below 1080p: bottom is at ${footerBottom.toFixed(1)}px (max: 1080px)`);
       }
     }
-    steps.push({ name: '1. Welcome Dashboard Load & 1080p Fit', passed: true, duration: (Date.now() - t0) / 1000 });
+
+    // Authenticate via AuthUnlockModal (Global JWT Flow)
+    console.log('[*] Authenticating session via AuthUnlockModal...');
+    await page.click('#btn-global-auth-status');
+    await page.waitForSelector('#modal-auth-unlock', { timeout: 5000 });
+    const analystKey = process.env.MALVIM_ANALYST_API_KEY || 'openware-analyst-secret-key';
+    await page.fill('#input-auth-api-key', analystKey);
+    await page.fill('#input-auth-user-id', 'wave23_walkthrough_analyst');
+    await page.click('#btn-auth-unlock-submit');
+    await page.waitForSelector('#modal-auth-unlock', { state: 'detached', timeout: 8000 });
+    const authLabel = await page.textContent('#btn-global-auth-status');
+    console.log(`[*] Global auth badge updated: ${(authLabel || '').trim()}`);
+    if (!authLabel || !authLabel.toLowerCase().includes('analyst')) {
+      throw new Error(`Expected global auth pill to show ANALYST, got '${authLabel}'`);
+    }
+
+    steps.push({ name: '1. Welcome Load, 1080p Fit & Auth', passed: true, duration: (Date.now() - t0) / 1000 });
 
     // -------------------------------------------------------------------------
     // STEP 2: Open Modal & Upload Sample with Alpine 512 MB
@@ -195,42 +211,58 @@ const SAMPLE_PATH = path.resolve(__dirname, '../samples/credential_stealer.sh');
       }
     }
 
-    // Wait up to 15s for live runtime guest telemetry (Processes > 0 or Events > 0)
-    console.log('[*] Waiting for live guest telemetry stream (Processes / Events > 0)...');
-    let liveTelemetryCount = { events: 0, procs: 0 };
-    for (let i = 0; i < 15; i++) {
+    // Wait up to 25s for live runtime guest telemetry (Processes > 0, Events > 0, and Network Sinks > 0)
+    console.log('[*] Waiting for live guest telemetry stream (Processes / Events / Network > 0)...');
+    let liveTelemetryCount = { events: 0, procs: 0, network: 0, pcapBytes: 0 };
+    for (let i = 0; i < 25; i++) {
       const teleCheck = await page.evaluate(async (sessId) => {
         try {
-          const [sessResp, procResp] = await Promise.all([
+          const [sessResp, procResp, netResp, pcapResp] = await Promise.all([
             fetch(`/api/v1/sessions/${sessId}`),
             fetch(`/api/v1/sessions/${sessId}/process-tree`),
+            fetch(`/api/v1/sessions/${sessId}/network`),
+            fetch(`/api/v1/sessions/${sessId}/pcap`),
           ]);
           const sessData = sessResp.ok ? await sessResp.json() : {};
           const procData = procResp.ok ? await procResp.json() : [];
+          const netData = netResp.ok ? await netResp.json() : [];
+          const pcapBytes = pcapResp.ok ? (await pcapResp.arrayBuffer()).byteLength : 0;
           const evCount = sessData.events_count || 0;
           const procCount = Array.isArray(procData) ? procData.length : (sessData.processes_count || 0);
-          return { events: evCount, procs: procCount };
+          const netCount = Array.isArray(netData) ? netData.length : 0;
+          return { events: evCount, procs: procCount, network: netCount, pcapBytes };
         } catch {
-          return { events: 0, procs: 0 };
+          return { events: 0, procs: 0, network: 0, pcapBytes: 0 };
         }
       }, currentSessionId);
 
       liveTelemetryCount = teleCheck;
-      if (teleCheck.events > 0 || teleCheck.procs > 0) {
-        console.log(`[✓] Live guest telemetry received at T+${i + 1}s: ${teleCheck.procs} processes, ${teleCheck.events} events`);
+      if (teleCheck.events > 0 && teleCheck.procs > 0 && teleCheck.network > 0) {
+        console.log(
+          `[✓] Live guest telemetry received at T+${i + 1}s: ${teleCheck.procs} processes, ${teleCheck.events} events, ${teleCheck.network} network sinks, PCAP ${teleCheck.pcapBytes} bytes`
+        );
+        // Allow frontend network poller (2.5s cadence) to reflect network count before screenshot
+        await page.waitForTimeout(2600);
         break;
       }
       await page.waitForTimeout(1000);
+    }
+
+    if (liveTelemetryCount.network === 0) {
+      throw new Error(`Expected live Network Sinks > 0 from Alpine HTTP beacon, got 0 (events=${liveTelemetryCount.events}, procs=${liveTelemetryCount.procs})`);
+    }
+    if (liveTelemetryCount.pcapBytes < 24) {
+      throw new Error(`Expected live PCAP capture >= 24 bytes, got ${liveTelemetryCount.pcapBytes}`);
     }
 
     const ss2 = path.join(ARTIFACT_DIR, 'walkthrough_2_sandbox_active_vm.png');
     await page.screenshot({ path: ss2 });
     console.log(`[✓] Live VM active & rendering. Saved screenshot -> ${ss2}`);
     steps.push({
-      name: '3. Live VM Boot & Telemetry Stream',
+      name: '3. Live VM Boot & Network Telemetry',
       passed: true,
       duration: (Date.now() - t2) / 1000,
-      details: `${liveTelemetryCount.procs} procs, ${liveTelemetryCount.events} evs`,
+      details: `${liveTelemetryCount.procs} procs, ${liveTelemetryCount.events} evs, ${liveTelemetryCount.network} net`,
     });
 
     // -------------------------------------------------------------------------
@@ -358,15 +390,44 @@ const SAMPLE_PATH = path.resolve(__dirname, '../samples/credential_stealer.sh');
     let reportDetails = 'Report rendered';
     if (reportData) {
       const evCount = reportData.events_count ?? (reportData.events ? reportData.events.length : 0);
-      const procCount = reportData.processes_count ?? (reportData.processes ? reportData.processes.length : 0);
-      reportDetails = `${procCount} procs, ${evCount} evs in report`;
+      const procCount =
+        reportData.processes_count ??
+        (Array.isArray(reportData.process_tree)
+          ? reportData.process_tree.length
+          : Array.isArray(reportData.processes)
+          ? reportData.processes.length
+          : 0);
+      const netCount =
+        reportData.network_sinks_count ??
+        (Array.isArray(reportData.network_sinks) ? reportData.network_sinks.length : 0);
+      reportDetails = `${procCount} procs, ${evCount} evs, ${netCount} net`;
       console.log(`[*] Forensic Report data: ${reportDetails}`);
+      if (netCount === 0) {
+        throw new Error(`Expected Forensic Report network_sinks > 0, got 0`);
+      }
     }
 
     const ss4 = path.join(ARTIFACT_DIR, 'walkthrough_4_report.png');
     await page.screenshot({ path: ss4 });
     console.log(`[✓] Forensic Report loaded. Saved screenshot -> ${ss4}`);
     steps.push({ name: '7. Forensic Report & Telemetry Rows', passed: true, duration: (Date.now() - t6) / 1000, details: reportDetails });
+
+    // -------------------------------------------------------------------------
+    // STEP 8: Authenticated Protected UI Action Verification (SIEM Test 200 OK)
+    // -------------------------------------------------------------------------
+    const t7 = Date.now();
+    console.log('[*] Step 8: Verifying Protected UI Action with Auth (SIEM Test -> 200 OK)...');
+    await page.goto(`${BASE_URL}/settings`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#btn-test-splunk', { timeout: 10000 });
+    await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().includes('/api/v1/system/siem/test') && res.status() === 200,
+        { timeout: 10000 }
+      ),
+      page.click('#btn-test-splunk'),
+    ]);
+    console.log('[✓] Protected POST /api/v1/system/siem/test returned 200 OK via global auth header!');
+    steps.push({ name: '8. Protected UI Auth Flow (SIEM Test)', passed: true, duration: (Date.now() - t7) / 1000 });
   } catch (err) {
     console.error(`\n[!] Error during walkthrough: ${err.message}`);
     const errSs = path.join(ARTIFACT_DIR, 'walkthrough_error.png');
@@ -403,11 +464,21 @@ const SAMPLE_PATH = path.resolve(__dirname, '../samples/credential_stealer.sh');
   const fatalErrors = consoleErrors.filter(
     (e) => !e.includes('net::ERR_CONNECTION_REFUSED') && !e.includes('404') && !e.includes('409')
   );
+  const authOrServerErrors = networkErrors.filter(
+    (e) => e.includes('[401]') || e.includes('[500]')
+  );
 
   console.log(`\nWalkthrough Console Errors: ${consoleErrors.length} (${fatalErrors.length} fatal)`);
   if (fatalErrors.length > 0) {
     console.log('Fatal Console Errors:');
     fatalErrors.forEach((e) => console.log('  [-]', e));
+    allPassed = false;
+  }
+
+  console.log(`Walkthrough 401/500 Network Errors: ${authOrServerErrors.length}`);
+  if (authOrServerErrors.length > 0) {
+    authOrServerErrors.forEach((e) => console.log('  [-]', e));
+    allPassed = false;
   }
 
   console.log(`Result: ${allPassed ? 'ALL STAGES PASSED (100%)' : 'WALKTHROUGH FAILED'}\n`);

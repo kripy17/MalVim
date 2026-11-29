@@ -84,7 +84,8 @@ async def get_current_user(request: Request) -> User:
         
         try:
             from ..auth.rbac import global_api_key_manager
-            record = global_api_key_manager.validate_key(api_key)
+            from ..db.multitenancy import global_multitenant_manager
+            record = global_api_key_manager.validate_key(api_key) or global_multitenant_manager.validate_key(api_key)
             if record:
                 role_str = record.role.value if hasattr(record.role, "value") else str(record.role)
                 return User(user_id=record.key_id, role=role_str, token_type="api_key")

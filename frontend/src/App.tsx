@@ -5,10 +5,19 @@ import { TelemetryProvider, useTelemetryContext } from './context/TelemetryConte
 import { NavigationRail } from './components/navigation/NavigationRail';
 import { SampleUploadModal } from './deck/topbar/SampleUploadModal';
 import { HotkeyHelpModal } from './components/modals/HotkeyHelpModal';
+import { AuthUnlockModal } from './components/modals/AuthUnlockModal';
 import { CommandPalette } from './components/palette/CommandPalette';
 import { AppErrorBoundary } from './components/common/AppErrorBoundary';
 import { ToastContainer } from './components/common/ToastContainer';
 import { PersistentLiveVmPill } from './components/common/PersistentLiveVmPill';
+import {
+  getAuthState,
+  installGlobalAuthFetchInterceptor,
+  type AuthState,
+} from './utils/authClient';
+import { Lock, ShieldCheck } from 'lucide-react';
+
+installGlobalAuthFetchInterceptor();
 
 // Route-level code-splitting (Lazy Loading for sub-500kB chunks)
 const WelcomeView = React.lazy(() => import('./views/WelcomeView').then((m) => ({ default: m.WelcomeView })));
@@ -48,6 +57,30 @@ const AppLayout: React.FC = () => {
   } = useTelemetryContext();
 
   const [showCommandPalette, setShowCommandPalette] = React.useState(false);
+  const [showAuthModal, setShowAuthModal] = React.useState(false);
+  const [authModalReason, setAuthModalReason] = React.useState<string | undefined>(undefined);
+  const [authState, setAuthState] = React.useState<AuthState>(() => getAuthState());
+
+  // Global Auth Event Listeners (triggered automatically on 401 or credential change)
+  useEffect(() => {
+    const handleAuthRequired = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      setAuthModalReason(detail?.reason || 'Authentication credentials required for this operation.');
+      setShowAuthModal(true);
+    };
+
+    const handleAuthUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      setAuthState(detail || getAuthState());
+    };
+
+    window.addEventListener('openware:auth-required', handleAuthRequired);
+    window.addEventListener('openware:auth-updated', handleAuthUpdated);
+    return () => {
+      window.removeEventListener('openware:auth-required', handleAuthRequired);
+      window.removeEventListener('openware:auth-updated', handleAuthUpdated);
+    };
+  }, []);
 
   // Fast Beacon Teardown: terminate active hypervisor session when analyst unloads/closes tab
   useEffect(() => {
@@ -62,7 +95,10 @@ const AppLayout: React.FC = () => {
       ) {
         try {
           const endpoint = `/api/v1/sessions/${encodeURIComponent(session.id)}/terminate`;
-          if (navigator.sendBeacon) {
+          const curAuth = getAuthState();
+          if (curAuth.isAuthenticated) {
+            fetch(endpoint, { method: 'POST', keepalive: true }).catch(() => {});
+          } else if (navigator.sendBeacon) {
             navigator.sendBeacon(endpoint);
           } else {
             fetch(endpoint, { method: 'POST', keepalive: true }).catch(() => {});
@@ -291,6 +327,36 @@ const AppLayout: React.FC = () => {
             </div>
             <div className="flex items-center gap-3">
               <PersistentLiveVmPill />
+              <button
+                type="button"
+                id="btn-global-auth-status"
+                onClick={() => {
+                  setAuthModalReason(undefined);
+                  setShowAuthModal(true);
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[10.5px] font-bold transition-all cursor-pointer ${
+                  authState.isAuthenticated
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/50'
+                    : 'bg-[#081526] border-[#1a3654] text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300'
+                }`}
+                title={
+                  authState.isAuthenticated
+                    ? `Authenticated as ${authState.userId || 'user'} (${authState.role || 'analyst'}) — Click to manage session`
+                    : 'Click to authenticate with Analyst or Admin API Key'
+                }
+              >
+                {authState.isAuthenticated ? (
+                  <>
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="uppercase">{authState.role || 'analyst'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Auth</span>
+                  </>
+                )}
+              </button>
             </div>
           </header>
         )}
@@ -341,6 +407,18 @@ const AppLayout: React.FC = () => {
       <CommandPalette
         isOpen={showCommandPalette}
         onClose={() => setShowCommandPalette(false)}
+      />
+
+      <AuthUnlockModal
+        isOpen={showAuthModal}
+        onClose={() => {
+          setShowAuthModal(false);
+          setAuthModalReason(undefined);
+        }}
+        reason={authModalReason}
+        onAuthenticated={(state) => {
+          setAuthState(state);
+        }}
       />
 
       {/* Unified Global Toast Notification System */}

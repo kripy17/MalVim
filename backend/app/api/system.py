@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -398,23 +399,39 @@ async def generate_jwt_token(payload: TokenRequest) -> dict[str, Any]:
     user_role = "analyst"
     uid = payload.user_id or "analyst_user"
 
-    if payload.api_key:
-        if payload.api_key == settings.ADMIN_API_KEY:
+    api_key = (payload.api_key or "").strip()
+    if api_key:
+        if api_key == settings.ADMIN_API_KEY:
             user_role = "admin"
             uid = payload.user_id or "admin_user"
-        elif payload.api_key == settings.ANALYST_API_KEY:
+        elif api_key == settings.ANALYST_API_KEY:
             user_role = "analyst"
             uid = payload.user_id or "analyst_user"
         else:
+            from ..auth.rbac import global_api_key_manager
+            from ..db.multitenancy import global_multitenant_manager
+
+            record = global_api_key_manager.validate_key(api_key) or global_multitenant_manager.validate_key(api_key)
+            if record:
+                user_role = record.role.value if hasattr(record.role, "value") else str(record.role)
+                uid = payload.user_id or record.key_id
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid API Key",
+                )
+    else:
+        auth_bypass = not settings.AUTH_ENABLED or os.environ.get("MALVIM_TEST_AUTH_BYPASS") == "1"
+        if not auth_bypass:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid API Key",
+                detail="API Key required for token exchange",
             )
-    elif payload.role == "admin":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Admin role requires valid admin API key",
-        )
+        if payload.role == "admin":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin role requires valid admin API key",
+            )
 
     token = create_access_token(user_id=uid, role=user_role)
     return {

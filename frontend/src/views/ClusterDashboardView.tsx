@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getAuthState, openAuthUnlockModal } from '../utils/authClient';
 import {
   Server,
   Cpu,
@@ -123,6 +124,7 @@ export const ClusterDashboardView: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isPollingHarvester, setIsPollingHarvester] = useState<boolean>(false);
+  const [keysLocked, setKeysLocked] = useState<boolean>(() => getAuthState().role !== 'admin');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -162,12 +164,14 @@ export const ClusterDashboardView: React.FC = () => {
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [clusterRes, tasksRes, harvRes, keysRes, auditRes] = await Promise.all([
+      const auth = getAuthState();
+      const canReadKeys = auth.isAuthenticated && auth.role === 'admin';
+      const [clusterRes, tasksRes, harvRes, auditRes, keysRes] = await Promise.all([
         fetch('/api/v1/cluster/status'),
         fetch('/api/v1/cluster/tasks?limit=50'),
         fetch('/api/v1/cluster/harvester/status'),
-        fetch('/api/v1/cluster/keys'),
         fetch('/api/v1/cluster/audit?limit=25'),
+        canReadKeys ? fetch('/api/v1/cluster/keys') : Promise.resolve(null),
       ]);
 
       if (clusterRes.ok) {
@@ -180,8 +184,16 @@ export const ClusterDashboardView: React.FC = () => {
         const hData = await harvRes.json();
         setHarvestedSamples(hData.recent_samples || []);
       }
-      if (keysRes.ok) {
-        setApiKeys(await keysRes.json());
+      if (keysRes) {
+        if (keysRes.ok) {
+          setApiKeys(await keysRes.json());
+          setKeysLocked(false);
+        } else if (keysRes.status === 401 || keysRes.status === 403) {
+          setKeysLocked(true);
+        }
+      } else {
+        setKeysLocked(true);
+        setApiKeys([]);
       }
       if (auditRes.ok) {
         setAuditLogs(await auditRes.json());
@@ -196,7 +208,14 @@ export const ClusterDashboardView: React.FC = () => {
   useEffect(() => {
     fetchDashboardData();
     const interval = setInterval(fetchDashboardData, 5000);
-    return () => clearInterval(interval);
+    const onAuthUpdated = () => {
+      fetchDashboardData();
+    };
+    window.addEventListener('openware:auth-updated', onAuthUpdated);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('openware:auth-updated', onAuthUpdated);
+    };
   }, [fetchDashboardData]);
 
   const handleEnqueueTask = async (e: React.FormEvent) => {
@@ -874,7 +893,23 @@ export const ClusterDashboardView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-[11px]">
-                  {apiKeys.length === 0 ? (
+                  {keysLocked && apiKeys.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-400 font-sans">
+                        <div className="flex flex-col items-center gap-2">
+                          <span>🔒 Administrator API Key required to inspect &amp; manage cluster API keys.</span>
+                          <button
+                            type="button"
+                            id="btn-cluster-unlock-keys"
+                            onClick={() => openAuthUnlockModal('Administrator API Key required to manage Cluster API Keys.')}
+                            className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold cursor-pointer transition-colors"
+                          >
+                            Unlock Admin Session
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : apiKeys.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-slate-500 italic font-sans">
                         No API keys configured. Click &quot;Generate Key&quot; to issue RBAC credentials.

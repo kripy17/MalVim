@@ -1,0 +1,258 @@
+/**
+ * Global OpenWare Authentication Client & Fetch Interceptor
+ *
+ * Manages persisted JWT Bearer tokens and API keys in localStorage,
+ * automatically injects credentials onto `/api/` requests, and emits
+ * `openware:auth-required` / `openware:auth-updated` custom window events.
+ */
+
+export const STORAGE_KEYS = {
+  AUTH_TOKEN: 'openware_auth_token',
+  API_KEY: 'openware_api_key',
+  AUTH_ROLE: 'openware_auth_role',
+  AUTH_USER: 'openware_auth_user',
+} as const;
+
+export interface AuthState {
+  isAuthenticated: boolean;
+  role: string | null;
+  userId: string | null;
+  mode: 'bearer' | 'api_key' | 'none';
+  hasToken: boolean;
+  hasApiKey: boolean;
+}
+
+type FetchFn = typeof window.fetch;
+
+let rawNativeFetch: FetchFn | null = null;
+let interceptorInstalled = false;
+
+export function getStoredAuthToken(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredApiKey(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.API_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthState(): AuthState {
+  const token = getStoredAuthToken();
+  const apiKey = getStoredApiKey();
+  let role: string | null = null;
+  let userId: string | null = null;
+
+  try {
+    role = localStorage.getItem(STORAGE_KEYS.AUTH_ROLE);
+    userId = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
+  } catch {
+    // ignore storage errors
+  }
+
+  return {
+    isAuthenticated: Boolean(token || apiKey),
+    role,
+    userId,
+    mode: token ? 'bearer' : apiKey ? 'api_key' : 'none',
+    hasToken: Boolean(token),
+    hasApiKey: Boolean(apiKey),
+  };
+}
+
+export function setAuthCredentials(params: {
+  token?: string | null;
+  apiKey?: string | null;
+  role?: string | null;
+  userId?: string | null;
+}): void {
+  try {
+    if (params.token) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, params.token);
+    } else if (params.token === null) {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+    }
+
+    if (params.apiKey) {
+      localStorage.setItem(STORAGE_KEYS.API_KEY, params.apiKey);
+    } else if (params.apiKey === null) {
+      localStorage.removeItem(STORAGE_KEYS.API_KEY);
+    }
+
+    if (params.role) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_ROLE, params.role);
+    } else if (params.role === null) {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_ROLE);
+    }
+
+    if (params.userId) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, params.userId);
+    } else if (params.userId === null) {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  window.dispatchEvent(new CustomEvent('openware:auth-updated', { detail: getAuthState() }));
+}
+
+export function clearAuthCredentials(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+    localStorage.removeItem(STORAGE_KEYS.API_KEY);
+    localStorage.removeItem(STORAGE_KEYS.AUTH_ROLE);
+    localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+  } catch {
+    // ignore storage errors
+  }
+
+  window.dispatchEvent(new CustomEvent('openware:auth-updated', { detail: getAuthState() }));
+}
+
+export function openAuthUnlockModal(reason?: string): void {
+  window.dispatchEvent(
+    new CustomEvent('openware:auth-required', {
+      detail: { reason: reason || 'Authentication required' },
+    })
+  );
+}
+
+export async function exchangeApiKeyForToken(
+  apiKey: string,
+  userId?: string
+): Promise<{
+  ok: boolean;
+  access_token?: string;
+  role?: string;
+  user_id?: string;
+  error?: string;
+}> {
+  const fetchImpl = rawNativeFetch || window.fetch.bind(window);
+  try {
+    const res = await fetchImpl('/api/v1/system/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        api_key: apiKey.trim(),
+        user_id: userId?.trim() || undefined,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.detail || `Authentication failed (HTTP ${res.status})`,
+      };
+    }
+
+    setAuthCredentials({
+      token: data.access_token,
+      apiKey: apiKey.trim(),
+      role: data.role || 'analyst',
+      userId: data.user_id || userId || 'soc_user',
+    });
+
+    return {
+      ok: true,
+      access_token: data.access_token,
+      role: data.role,
+      user_id: data.user_id,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Network error contacting authentication service',
+    };
+  }
+}
+
+function resolveRequestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  return input.url || '';
+}
+
+function isApiRequest(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('/api/')) return true;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/');
+  } catch {
+    return false;
+  }
+}
+
+export function installGlobalAuthFetchInterceptor(): void {
+  if (interceptorInstalled || typeof window === 'undefined') return;
+  if ((window as any).__openwareFetchWrapped) {
+    interceptorInstalled = true;
+    return;
+  }
+
+  rawNativeFetch = window.fetch.bind(window);
+  interceptorInstalled = true;
+  (window as any).__openwareFetchWrapped = true;
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = resolveRequestUrl(input);
+
+    if (!isApiRequest(url)) {
+      return rawNativeFetch!(input, init);
+    }
+
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined)
+    );
+
+    const skipAuthPrompt = headers.get('X-OpenWare-Skip-Auth-Prompt') === '1';
+    if (skipAuthPrompt) {
+      headers.delete('X-OpenWare-Skip-Auth-Prompt');
+    }
+
+    // Only inject credentials if the caller has not provided explicit auth headers
+    if (!headers.has('Authorization') && !headers.has('X-API-Key')) {
+      const token = getStoredAuthToken();
+      const apiKey = getStoredApiKey();
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      } else if (apiKey) {
+        headers.set('X-API-Key', apiKey);
+      }
+    }
+
+    const nextInit: RequestInit = {
+      ...init,
+      headers,
+    };
+
+    const res = await rawNativeFetch!(input, nextInit);
+
+    // Emit auth-required event when protected API calls reject with 401
+    if (res.status === 401 && !url.includes('/api/v1/system/token') && !skipAuthPrompt) {
+      // Clear stale bearer token if present so re-auth prompts cleanly
+      if (getStoredAuthToken()) {
+        try {
+          localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+        } catch {
+          // ignore
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent('openware:auth-required', {
+          detail: { url, status: 401 },
+        })
+      );
+    }
+
+    return res;
+  };
+}

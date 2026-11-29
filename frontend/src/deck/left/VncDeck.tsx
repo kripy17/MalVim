@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Monitor,
   Maximize2,
@@ -11,6 +12,7 @@ import {
   Wifi,
   Terminal,
   AlertCircle,
+  AlertTriangle,
   Check,
   UploadCloud,
   CheckCircle2,
@@ -168,6 +170,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(isPausedProp);
   const [isControlBusy, setIsControlBusy] = useState<boolean>(false);
   const [checkpoints, setCheckpoints] = useState<Array<{ tag: string; created_at?: string }>>([]);
+  const [showPanicKillModal, setShowPanicKillModal] = useState<boolean>(false);
 
   // Fetch persisted session micro-checkpoints on mount or session switch
   useEffect(() => {
@@ -1778,26 +1781,12 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           </div>
           <button
             type="button"
+            id="btn-panic-kill"
             disabled={!isLiveMode}
             className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/50 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => {
               if (!isLiveMode) return;
-              if (window.confirm('Trigger Emergency Panic Kill (<10ms)? This will immediately terminate the microVM.')) {
-                if (rfbRef.current) {
-                  try {
-                    rfbRef.current.disconnect();
-                  } catch {
-                    // ignore
-                  }
-                }
-                setConnectionStatus('disconnected');
-                if (onPanic) {
-                  onPanic();
-                } else if (sessionId && sessionId !== 'standby') {
-                  postSessionControl('panic').catch(() => {});
-                }
-                showToast('MicroVM terminated via SIGKILL (<10ms)');
-              }
+              setShowPanicKillModal(true);
             }}
             title={
               isLiveMode
@@ -1809,6 +1798,84 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           </button>
         </div>
       </div>
+
+      {showPanicKillModal &&
+        createPortal(
+          <div
+            id="modal-panic-kill-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="panic-kill-modal-title"
+            className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[1100] p-4 select-none animate-in fade-in duration-150"
+            onClick={() => setShowPanicKillModal(false)}
+          >
+            <div
+              className="w-full max-w-[440px] bg-[#030712] border border-rose-500/40 rounded-2xl shadow-2xl shadow-rose-950/40 flex flex-col overflow-hidden font-mono text-slate-200 animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="h-12 bg-[#0b101b] border-b border-rose-500/30 flex items-center justify-between px-5 text-sm font-bold text-white">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <span id="panic-kill-modal-title">Emergency Panic Kill</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPanicKillModal(false)}
+                  className="text-slate-400 hover:text-white text-lg cursor-pointer px-1.5 py-0.5 rounded hover:bg-slate-800"
+                  aria-label="Close"
+                >
+                  &times;
+                </button>
+              </div>
+              <div className="p-5 space-y-3 text-xs font-sans">
+                <p className="text-slate-300 leading-relaxed">
+                  Trigger Emergency Panic Kill (<span className="text-rose-400 font-mono font-bold">&lt;10ms SIGKILL</span>)?
+                  This will instantaneously terminate the QEMU microVM without graceful guest shutdown.
+                </p>
+                <div className="p-2.5 rounded-xl bg-rose-950/25 border border-rose-500/30 text-[11px] font-mono text-rose-200">
+                  Target Session: {sessionId || 'active-vm'}
+                </div>
+              </div>
+              <div className="h-12 bg-[#071524] border-t border-[#143554] flex items-center justify-between px-4 font-mono">
+                <button
+                  type="button"
+                  id="btn-panic-kill-cancel"
+                  onClick={() => setShowPanicKillModal(false)}
+                  className="text-slate-400 hover:text-white text-xs px-3 py-1.5 rounded-lg hover:bg-slate-800/60 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="btn-panic-kill-confirm"
+                  onClick={() => {
+                    setShowPanicKillModal(false);
+                    if (rfbRef.current) {
+                      try {
+                        rfbRef.current.disconnect();
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    setConnectionStatus('disconnected');
+                    if (onPanic) {
+                      onPanic();
+                    } else if (sessionId && sessionId !== 'standby') {
+                      postSessionControl('panic').catch(() => {});
+                    }
+                    showToast('MicroVM terminated via SIGKILL (<10ms)');
+                  }}
+                  className="bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-1.5 rounded-xl cursor-pointer shadow-[0_0_15px_rgba(244,63,94,0.3)]"
+                >
+                  ☠️ Confirm SIGKILL
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

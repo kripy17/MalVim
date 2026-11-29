@@ -8,8 +8,12 @@ import '@fontsource/jetbrains-mono/700.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { installGlobalAuthFetchInterceptor } from './utils/authClient';
 import './theme/tokens.css';
 import './theme/pure_black.css';
+
+// Install global API authentication header interceptor before mount
+installGlobalAuthFetchInterceptor();
 
 // Immediate pre-mount theme synchronization
 try {

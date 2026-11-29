@@ -86,7 +86,8 @@ class ThreatVault:
 
     def __init__(self, db_path: Path | str | None = None) -> None:
         if db_path is None:
-            self.db_path = settings.VAULT_DB_PATH
+            env_db = os.environ.get("MALVIM_VAULT_DB_PATH")
+            self.db_path = Path(env_db) if env_db else settings.VAULT_DB_PATH
         else:
             self.db_path = Path(db_path)
 

@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Header, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
-from ..core.auth import User, require_analyst
+from ..core.auth import User, require_admin, require_analyst
 from ..auth.rbac import (
     ApiKeyRecord,
     UserRole,
@@ -214,8 +214,9 @@ async def toggle_threat_harvester(
 @router.get("/keys", status_code=status.HTTP_200_OK)
 async def list_api_keys(
     tenant_id: str = Query("default"),
+    user: User = Depends(require_admin),
 ) -> list[dict[str, Any]]:
-    """List scoped API keys for a tenant."""
+    """List scoped API keys for a tenant (Administrator privileges required)."""
     # Read from DB and sync
     db_keys = global_multitenant_manager.list_api_keys(tenant_id=tenant_id)
     if not db_keys:
@@ -229,8 +230,9 @@ async def list_api_keys(
 async def create_api_key(
     payload: CreateApiKeyRequest,
     request: Request,
+    user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Generate a new scoped API key token."""
+    """Generate a new scoped API key token (Administrator privileges required)."""
     raw_token, record = global_api_key_manager.generate_key(
         tenant_id=payload.tenant_id,
         role=payload.role,
@@ -243,7 +245,7 @@ async def create_api_key(
     # Log audit event
     global_multitenant_manager.log_audit_event(
         tenant_id=payload.tenant_id,
-        actor_id="admin_console",
+        actor_id=user.user_id,
         action="key_create",
         resource_type="api_key",
         resource_id=record.key_id,
@@ -267,8 +269,9 @@ async def create_api_key(
 async def revoke_api_key(
     key_id: str,
     request: Request,
+    user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Revoke an active API key token permanently."""
+    """Revoke an active API key token permanently (Administrator privileges required)."""
     success_mem = global_api_key_manager.revoke_key(key_id)
     success_db = global_multitenant_manager.revoke_api_key(key_id)
 
@@ -277,7 +280,7 @@ async def revoke_api_key(
 
     global_multitenant_manager.log_audit_event(
         tenant_id="default",
-        actor_id="admin_console",
+        actor_id=user.user_id,
         action="key_revoke",
         resource_type="api_key",
         resource_id=key_id,

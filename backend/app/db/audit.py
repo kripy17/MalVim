@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import os
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -45,14 +46,18 @@ class AuditLogger:
     _instance: AuditLogger | None = None
 
     def __init__(self, db_path: Path | str | None = None) -> None:
-        self.db_path = Path(db_path or settings.VAULT_DB_PATH)
+        env_db = os.environ.get("MALVIM_VAULT_DB_PATH")
+        default_path = Path(env_db) if env_db else settings.VAULT_DB_PATH
+        self.db_path = Path(db_path) if db_path is not None else default_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     @classmethod
     def get_instance(cls, db_path: Path | str | None = None) -> AuditLogger:
         """Retrieve or initialize singleton instance."""
-        target_path = Path(db_path or settings.VAULT_DB_PATH)
+        env_db = os.environ.get("MALVIM_VAULT_DB_PATH")
+        default_path = Path(env_db) if env_db else settings.VAULT_DB_PATH
+        target_path = Path(db_path) if db_path is not None else default_path
         if cls._instance is None or cls._instance.db_path != target_path:
             cls._instance = cls(db_path=target_path)
         return cls._instance

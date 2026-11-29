@@ -235,9 +235,6 @@ export const SettingsView: React.FC = () => {
     try {
       const res = await fetch('/api/v1/system/clean_storage', {
         method: 'POST',
-        headers: {
-          'X-API-Key': 'openware-admin-secret-key',
-        },
       });
       if (res.ok) {
         const data = await res.json();
@@ -247,6 +244,8 @@ export const SettingsView: React.FC = () => {
           } files.`
         );
         fetchStorageStats();
+      } else if (res.status === 401 || res.status === 403) {
+        showToast('Administrator authentication required to clean storage');
       } else {
         showToast('Failed to clean storage');
       }
@@ -267,9 +266,6 @@ export const SettingsView: React.FC = () => {
           : '/api/v1/vault/clear';
       const res = await fetch(url, {
         method: 'DELETE',
-        headers: {
-          'X-API-Key': 'openware-admin-secret-key',
-        },
       });
       if (res.ok) {
         const data = await res.json();
@@ -277,6 +273,8 @@ export const SettingsView: React.FC = () => {
         setShowClearVaultModal(false);
         setConfirmInput('');
         fetchStorageStats();
+      } else if (res.status === 401 || res.status === 403) {
+        showToast('Administrator authentication required to clear vault history');
       } else {
         showToast('Failed to clear vault history');
       }
