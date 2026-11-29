@@ -342,8 +342,8 @@ class VirtioReader:
         elapsed_sec = max(0.0, (now_ns - self._start_time_ns) / 1_000_000_000.0)
         event.relative_sec = round(elapsed_sec, 2)
 
-        # Push sample whenever the guest agent signals it is ready and listening
-        if event.action in ("ready", "handshake", "status") and not self._payload_acknowledged and self.sample_payload:
+        # Push sample whenever the guest agent signals it is ready or any line is received before ack
+        if not self._payload_acknowledged and self.sample_payload:
             await self.send_sample_payload()
 
         # Mark payload acknowledged once agent reports dropping or executing the sample
@@ -383,6 +383,11 @@ class VirtioReader:
         """Handle incoming TCP telemetry stream from guestfwd (Windows fallback)."""
         logger.info("Guest TCP agent connected to session %s", self.session_id)
         self._active_writers.append(writer)
+        if self.sample_payload and not self._payload_acknowledged:
+            try:
+                await self.send_sample_payload()
+            except Exception as err:
+                logger.debug("Failed sending initial sample payload over TCP: %s", err)
         try:
             while self._running:
                 line_bytes = await reader.readline()
@@ -403,12 +408,32 @@ class VirtioReader:
                 pass
             logger.info("Guest TCP agent disconnected from session %s", self.session_id)
 
+    async def _payload_dispatcher(self) -> None:
+        """Periodically push sample detonation payload until acknowledged or channel closes."""
+        if not self.sample_payload:
+            return
+        await asyncio.sleep(1.0)
+        for _ in range(25):  # Retry every 1s for up to 25s while VM boots
+            if not self._running or self._payload_acknowledged:
+                break
+            if self._writer is not None or self._active_writers:
+                try:
+                    await self.send_sample_payload()
+                except Exception as err:
+                    logger.debug("Payload dispatcher attempt error: %s", err)
+            await asyncio.sleep(1.0)
+
     async def _read_unix_socket(self) -> None:
         """Read loop for QEMU UNIX domain virtio serial socket."""
         connected = await self.connect()
         if not connected or self._reader is None:
             logger.debug("VirtIO unix socket not connected for session %s", self.session_id)
             return
+        if self.sample_payload and not self._payload_acknowledged:
+            try:
+                await self.send_sample_payload()
+            except Exception as err:
+                logger.debug("Failed sending initial sample payload over UNIX socket: %s", err)
         try:
             while self._running:
                 line_bytes = await self._reader.readline()
@@ -442,6 +467,7 @@ class VirtioReader:
             await self.start()
 
         unix_task = asyncio.create_task(self._read_unix_socket())
+        dispatcher_task = asyncio.create_task(self._payload_dispatcher())
 
         try:
             while self._running:
@@ -452,6 +478,12 @@ class VirtioReader:
         except asyncio.CancelledError:
             logger.debug("VirtioReader task cancelled for session %s", self.session_id)
         finally:
+            if not dispatcher_task.done():
+                dispatcher_task.cancel()
+                try:
+                    await dispatcher_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             if not unix_task.done():
                 unix_task.cancel()
                 try:

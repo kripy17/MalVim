@@ -129,19 +129,19 @@ export const WelcomeView: React.FC = () => {
   };
 
   return (
-    <div className="welcome-screen flex-1 overflow-y-auto flex flex-col items-center justify-start min-h-screen py-10 px-4 select-none bg-black">
-      <div className="welcome-center-box max-w-[1180px] w-full flex flex-col items-center gap-7">
+    <div className="welcome-screen flex-1 overflow-y-auto flex flex-col items-center justify-start min-h-screen py-5 px-4 select-none bg-black">
+      <div className="welcome-center-box max-w-[1180px] w-full flex flex-col items-center gap-4">
         
         {/* Header */}
-        <div className="welcome-header text-center space-y-2">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-400 font-mono text-xs mb-1">
+        <div className="welcome-header text-center space-y-1">
+          <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-400 font-mono text-[11px] mb-0.5">
             <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
             <span>OpenWare MalVim SOC Workbench v4.0</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Start Your Malware Investigation
           </h1>
-          <p className="text-sm text-slate-400 max-w-2xl mx-auto font-sans">
+          <p className="text-xs sm:text-sm text-slate-400 max-w-2xl mx-auto font-sans">
             Autonomous Hypervisor Detonation Workbench · Real-Time QEMU/KVM MicroVM Execution · Zero External Leaks · Full In-Flight Forensic Introspection.
           </p>
         </div>
@@ -149,7 +149,7 @@ export const WelcomeView: React.FC = () => {
         {/* Tactical Intelligence Summary Strip */}
         <div
           id="vault-stats-summary-strip"
-          className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl p-3.5 shadow-lg shadow-cyan-950/20 flex flex-wrap items-center justify-between gap-4 font-mono text-xs"
+          className="w-full bg-[#030712] border border-cyan-500/30 rounded-xl py-2 px-3.5 shadow-lg shadow-cyan-950/20 flex flex-wrap items-center justify-between gap-3 font-mono text-xs"
         >
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-cyan-400" />
@@ -216,32 +216,32 @@ export const WelcomeView: React.FC = () => {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Card 1: Submit File / Binary */}
             <div
               id="card-launch-file"
               onClick={handleLaunchFile}
-              className="group bg-[#030712] hover:bg-[#071322] border border-cyan-500/30 hover:border-cyan-400/70 rounded-2xl p-6 transition-all shadow-xl shadow-cyan-950/20 cursor-pointer flex flex-col justify-between relative overflow-hidden"
+              className="group bg-[#030712] hover:bg-[#071322] border border-cyan-500/30 hover:border-cyan-400/70 rounded-2xl p-4 sm:p-4.5 transition-all shadow-xl shadow-cyan-950/20 cursor-pointer flex flex-col justify-between relative overflow-hidden"
             >
-              <div className="absolute top-3 right-3">
-                <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 font-mono text-[10px] font-bold shadow-sm">
+              <div className="absolute top-2.5 right-3">
+                <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 font-mono text-[9.5px] font-bold shadow-sm">
                   [ + ] Hotkey
                 </span>
               </div>
 
               <div>
-                <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-4 group-hover:scale-105 group-hover:bg-cyan-500/20 transition-all">
-                  <FileCode className="w-7 h-7 text-cyan-400" />
+                <div className="w-11 h-11 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-2.5 group-hover:scale-105 group-hover:bg-cyan-500/20 transition-all">
+                  <FileCode className="w-6 h-6 text-cyan-400" />
                 </div>
-                <h3 className="text-lg font-bold text-white mb-2 group-hover:text-cyan-300 transition-colors">
+                <h3 className="text-base font-bold text-white mb-1 group-hover:text-cyan-300 transition-colors">
                   Submit File / Binary
                 </h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-sans">
+                <p className="text-[11.5px] text-slate-400 leading-snug font-sans">
                   Detonate an executable, script, payload, or office document inside an isolated microVM with real-time VirtIO telemetry.
                 </p>
               </div>
 
-              <div className="mt-5 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-cyan-400">
+              <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-cyan-400">
                 <span>ELF · PE · Shell · PS1</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
@@ -251,27 +251,27 @@ export const WelcomeView: React.FC = () => {
             <div
               id="card-launch-url"
               onClick={handleLaunchUrl}
-              className="group bg-[#030712] hover:bg-[#071322] border border-cyan-500/30 hover:border-cyan-400/70 rounded-2xl p-6 transition-all shadow-xl shadow-cyan-950/20 cursor-pointer flex flex-col justify-between relative overflow-hidden"
+              className="group bg-[#030712] hover:bg-[#071322] border border-cyan-500/30 hover:border-cyan-400/70 rounded-2xl p-4 sm:p-4.5 transition-all shadow-xl shadow-cyan-950/20 cursor-pointer flex flex-col justify-between relative overflow-hidden"
             >
-              <div className="absolute top-3 right-3">
-                <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 font-mono text-[10px] font-bold shadow-sm">
+              <div className="absolute top-2.5 right-3">
+                <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 font-mono text-[9.5px] font-bold shadow-sm">
                   [ U ] URL Tab
                 </span>
               </div>
 
               <div>
-                <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-4 group-hover:scale-105 group-hover:bg-cyan-500/20 transition-all">
-                  <Globe className="w-7 h-7 text-cyan-400" />
+                <div className="w-11 h-11 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-2.5 group-hover:scale-105 group-hover:bg-cyan-500/20 transition-all">
+                  <Globe className="w-6 h-6 text-cyan-400" />
                 </div>
-                <h3 className="text-lg font-bold text-white mb-2 group-hover:text-cyan-300 transition-colors">
+                <h3 className="text-base font-bold text-white mb-1 group-hover:text-cyan-300 transition-colors">
                   Submit URL / Phishing
                 </h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-sans">
+                <p className="text-[11.5px] text-slate-400 leading-snug font-sans">
                   Investigate malicious web links, phishing campaigns, credential harvesters, and browser exploits under Chromium or headless agents.
                 </p>
               </div>
 
-              <div className="mt-5 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-cyan-400">
+              <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-cyan-400">
                 <span>HTTP/S · DNS Sink · TLS MITM</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
@@ -281,27 +281,27 @@ export const WelcomeView: React.FC = () => {
             <div
               id="card-launch-archive"
               onClick={handleLaunchArchive}
-              className="group bg-[#030712] hover:bg-[#071322] border border-amber-500/30 hover:border-amber-400/70 rounded-2xl p-6 transition-all shadow-xl shadow-amber-950/10 cursor-pointer flex flex-col justify-between relative overflow-hidden"
+              className="group bg-[#030712] hover:bg-[#071322] border border-amber-500/30 hover:border-amber-400/70 rounded-2xl p-4 sm:p-4.5 transition-all shadow-xl shadow-amber-950/10 cursor-pointer flex flex-col justify-between relative overflow-hidden"
             >
-              <div className="absolute top-3 right-3 flex items-center gap-1">
-                <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold shadow-sm">
+              <div className="absolute top-2.5 right-3 flex items-center gap-1">
+                <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/40 text-amber-300 font-mono text-[9.5px] font-bold shadow-sm">
                   [ 📦 Archive ]
                 </span>
               </div>
 
               <div>
-                <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-4 group-hover:scale-105 group-hover:bg-amber-500/20 transition-all">
-                  <Archive className="w-7 h-7 text-amber-400" />
+                <div className="w-11 h-11 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-2.5 group-hover:scale-105 group-hover:bg-amber-500/20 transition-all">
+                  <Archive className="w-6 h-6 text-amber-400" />
                 </div>
-                <h3 className="text-lg font-bold text-white mb-2 group-hover:text-amber-300 transition-colors">
+                <h3 className="text-base font-bold text-white mb-1 group-hover:text-amber-300 transition-colors">
                   Archive & Password Package
                 </h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-sans">
+                <p className="text-[11.5px] text-slate-400 leading-snug font-sans">
                   Triage encrypted <span className="text-slate-300 font-mono">.zip</span>, <span className="text-slate-300 font-mono">.7z</span>, or <span className="text-slate-300 font-mono">.tar.gz</span> malware bundles with SOC password decryption (<code className="text-amber-300 font-mono">infected</code>) and candidate picker.
                 </p>
               </div>
 
-              <div className="mt-5 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-amber-400">
+              <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-amber-400">
                 <span>ZipSlip Shield · Auto-Extract</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
@@ -504,7 +504,7 @@ export const WelcomeView: React.FC = () => {
         {/* Live Hardware Engine & Health Telemetry Footer */}
         <div
           id="footer-hw-engine-status"
-          className="welcome-footer-bar w-full flex flex-wrap items-center justify-between text-xs text-slate-400 font-mono py-3 px-4 rounded-xl bg-[#030712] border border-[#143554]/70 shadow-inner gap-3"
+          className="welcome-footer-bar w-full flex flex-wrap items-center justify-between text-xs text-slate-400 font-mono py-2 px-3.5 rounded-xl bg-[#030712] border border-[#143554]/70 shadow-inner gap-2.5"
         >
           <div className="flex flex-wrap items-center gap-3">
             <span id="footer-kvm-badge" className="flex items-center gap-1.5">

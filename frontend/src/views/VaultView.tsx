@@ -1369,7 +1369,7 @@ export const VaultView: React.FC = () => {
               </div>
 
               {/* Column 6: Duration / Hashes */}
-              <div className="sub-hashes-cell min-w-0 overflow-hidden">
+              <div className="sub-hashes-cell min-w-0 overflow-hidden" id={`sub-hashes-${entry.session_id}`}>
                 <div className="hash-line">
                   <span className="hash-key">TIME:</span>
                   <span style={{ color: '#00b4d8', fontWeight: 700 }}>{entry.duration || '01:42'}</span>
@@ -1392,7 +1392,11 @@ export const VaultView: React.FC = () => {
               </div>
 
               {/* Column 8: Actions with Pivot Buttons */}
-              <div className="sub-actions-cell relative z-10 shrink-0 flex items-center gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
+              <div
+                className="sub-actions-cell relative z-10 shrink-0 flex items-center gap-1 justify-end flex-wrap min-w-0"
+                id={`sub-actions-${entry.session_id}`}
+                onClick={(e) => e.stopPropagation()}
+              >
                 <button
                   type="button"
                   id={`btn-redetonate-${entry.session_id}`}

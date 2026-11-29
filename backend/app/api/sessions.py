@@ -2474,9 +2474,16 @@ async def get_session_rat_config(session_id: str) -> dict[str, Any]:
             return cfg.model_dump()
 
     # 6. Check events history descriptions/details
-    events_text = "\n".join(
-        f"{e.description} {e.details or ''}" for e in getattr(session, "events_history", [])
-    )
+    events_lines = []
+    for e in getattr(session, "events_history", []):
+        desc = getattr(e, "description", None)
+        if not desc:
+            cat = getattr(e, "category", "")
+            act = getattr(e, "action", "")
+            desc = f"{cat}:{act}" if (cat or act) else ""
+        details = getattr(e, "details", "") or ""
+        events_lines.append(f"{desc} {details}".strip())
+    events_text = "\n".join(events_lines)
     if events_text:
         cfg = RatConfigExtractor.scan_data(events_text)
         if cfg:

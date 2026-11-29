@@ -1145,8 +1145,8 @@ export const AnalystCockpit: React.FC = () => {
               )}
             </div>
 
-            {/* Center: Compact Forensic Metrics & Metadata (Hidden on < 2xl screens to prioritize action buttons) */}
-            <div className="hidden 2xl:flex items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0">
+            {/* Center: Compact Forensic Metrics & Metadata (Shown in max_data mode to preserve split layout width) */}
+            <div className={`items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0 ${layoutMode === 'max_data' ? 'flex' : 'hidden'}`}>
               {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
                 <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
                   MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
@@ -1171,7 +1171,7 @@ export const AnalystCockpit: React.FC = () => {
             </div>
 
             {/* Right: Consolidated Action Toolbar (Primary buttons + 2xl responsive More dropdown) */}
-            <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+            <div className="flex items-center gap-1 shrink-0 font-mono text-[10px] min-w-0">
               {/* In-Deck Layout Switcher */}
               <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0 mr-1">
                 <button
@@ -1213,7 +1213,7 @@ export const AnalystCockpit: React.FC = () => {
                   }`}
                   title="Maximize Telemetry Data (100% width) [Shortcut: 3]"
                 >
-                  <span>📊 Max Data</span>
+                  <span>📊 Data</span>
                   <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">3</span>
                 </button>
                 <button
@@ -1237,7 +1237,7 @@ export const AnalystCockpit: React.FC = () => {
                   title="Toggle Visual MITRE ATT&CK Matrix Grid Card"
                 >
                   <Crosshair className="w-3 h-3 text-rose-400" />
-                  <span>ATT&amp;CK Grid</span>
+                  <span>ATT&amp;CK</span>
                 </button>
               </div>
 

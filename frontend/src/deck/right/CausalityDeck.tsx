@@ -145,9 +145,10 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#080C14] relative">
       {/* Process Tab Bar - Authentic ANY.RUN L4530 */}
-      <div className="proc-tab-bar shrink-0 select-none">
+      <div className="proc-tab-bar shrink-0 select-none overflow-x-auto min-w-0">
         <div className="proc-tabs-left overflow-x-auto min-w-0 flex-1">
           <div
+            id="tab-causality-processes"
             onClick={() => handleSelectTab('dag')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'dag' ? 'active' : ''}`}
             title="Interactive Process Hierarchy Tree & Causality DAG"
@@ -202,6 +203,7 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           </div>
 
           <div
+            id="tab-causality-attack"
             onClick={() => handleSelectTab('attack')}
             className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'attack' ? 'active' : ''}`}
             title="Observed MITRE ATT&CK Matrix Tactics & Techniques"
