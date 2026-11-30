@@ -1160,33 +1160,23 @@
     /* Process Tab Bar */
     .proc-tab-bar {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      flex-direction: column;
       background: #0a1b2d;
       border-bottom: 1px solid var(--ar-border);
-      padding: 0 10px;
-      height: 32px;
       min-width: 0;
-      overflow-x: auto;
     }
 
     .proc-tabs-left {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
-      height: 100%;
-      flex: 1;
+      gap: 4px;
+      width: 100%;
       min-width: 0;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .proc-tabs-left::-webkit-scrollbar {
-      display: none;
     }
 
     .ptab {
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 4px;
       font-size: 11px;
@@ -1196,22 +1186,22 @@
       border-bottom: 2px solid transparent;
       white-space: nowrap;
       flex-shrink: 0;
-      padding: 0 4px;
+      padding: 3px 6px;
     }
 
     .ptab.active {
       color: #fff;
       border-bottom-color: var(--ar-cyan);
+      background: rgba(0, 210, 255, 0.1);
     }
 
     .proc-filter-right {
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: space-between;
       gap: 8px;
       font-size: 11px;
       min-width: 0;
-      flex: 1;
     }
 
     .proc-filter-right label {
@@ -3384,13 +3374,16 @@
        REFINEMENT CSS: GUEST TOOLBAR & STREAM SUB-TABS
        ======================================================== */
     .vm-guest-toolbar {
-      height: 32px;
+      min-height: 32px;
+      height: auto;
       background: #071524;
       border-top: 1px solid #143554;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      padding: 0 8px;
+      gap: 4px;
+      padding: 4px 8px;
       font-family: var(--font-mono);
       font-size: 10px;
       z-index: 15;

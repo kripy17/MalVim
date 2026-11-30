@@ -144,26 +144,28 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#080C14] relative">
-      {/* Process Tab Bar - Authentic ANY.RUN L4530 */}
-      <div className="proc-tab-bar shrink-0 select-none overflow-x-auto min-w-0">
-        <div className="proc-tabs-left overflow-x-auto min-w-0 flex-1">
+      {/* Process Tab Bar + Separated Search/Filter Bar - Zero Clipping Across All Tabs */}
+      <div className="proc-tab-bar shrink-0 select-none flex flex-col bg-[#0a1b2d] border-b border-[var(--ar-border)]">
+        {/* Row 1: All Causality & Forensic Tabs (100% visible, clean wrap) */}
+        <div className="proc-tabs-left flex flex-wrap items-center gap-1 px-2.5 pt-1.5 pb-1 w-full min-w-0">
           <div
             id="tab-causality-processes"
             onClick={() => handleSelectTab('dag')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'dag' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'dag' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Interactive Process Hierarchy Tree & Causality DAG"
           >
             <span className="whitespace-nowrap">Processes</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>{totalDagNodes}</span>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>{totalDagNodes}</span>
           </div>
 
           <div
+            id="tab-causality-events"
             onClick={() => handleSelectTab('events')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'events' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'events' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Real-Time Guest Telemetry Event Timeline"
           >
             <span className="whitespace-nowrap">Events</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {events.length}
             </span>
           </div>
@@ -171,33 +173,35 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             id="tab-causality-network"
             onClick={() => handleSelectTab('network')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'network' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'network' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Network Sinks & Intercepted Connections"
           >
             <span className="whitespace-nowrap">Network</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {networkSinks.length}
             </span>
           </div>
 
           <div
+            id="tab-causality-registry"
             onClick={() => handleSelectTab('registry')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'registry' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'registry' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Windows Registry Keys, Persistence & Modifications"
           >
             <span className="whitespace-nowrap">Registry</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {registryCount}
             </span>
           </div>
 
           <div
+            id="tab-causality-iocs"
             onClick={() => handleSelectTab('iocs')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'iocs' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'iocs' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Extracted Indicators of Compromise"
           >
             <span className="whitespace-nowrap">IOCs</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {iocCount}
             </span>
           </div>
@@ -205,90 +209,111 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
           <div
             id="tab-causality-attack"
             onClick={() => handleSelectTab('attack')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'attack' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'attack' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Observed MITRE ATT&CK Matrix Tactics & Techniques"
           >
             <span className="whitespace-nowrap">ATT&CK</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[10px] font-mono" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               {attackCount}
             </span>
           </div>
 
           <div
+            id="tab-causality-c2"
             onClick={() => handleSelectTab('c2')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'c2' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'c2' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Interactive C2 Protocol Emulators & Sinks"
           >
             <span className="whitespace-nowrap">C2 Sinks</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               SIM
             </span>
           </div>
 
           <div
+            id="tab-causality-sql"
             onClick={() => handleSelectTab('sql')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'sql' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'sql' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="In-Process Columnar DuckDB Telemetry Hunting"
           >
             <span className="whitespace-nowrap">SQL Hunt</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               DuckDB
             </span>
           </div>
 
           <div
+            id="tab-causality-memory"
             onClick={() => handleSelectTab('memory')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'memory' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'memory' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="Volatility 3 Physical Memory Forensics & Introspection"
           >
             <span className="whitespace-nowrap">Memory</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               Vol3
             </span>
           </div>
 
           <div
+            id="tab-causality-botnet"
             onClick={() => handleSelectTab('botnet')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'botnet' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'botnet' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="IoT Hardware & Botnet Simulation Harness (Mirai/Telnet/Gafgyt)"
           >
             <span className="whitespace-nowrap">IoT / Botnet</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               Mirai
             </span>
           </div>
 
           <div
+            id="tab-causality-graph"
             onClick={() => handleSelectTab('graph')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'graph' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'graph' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="WebGL / 2D Canvas Force-Directed Behavioral Causality Graph (Hotkey 0)"
           >
             <span className="whitespace-nowrap">Graph</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               60 FPS
             </span>
           </div>
 
           <div
+            id="tab-causality-trace"
             onClick={() => handleSelectTab('trace')}
-            className={`ptab whitespace-nowrap shrink-0 ${currentTab === 'trace' ? 'active' : ''}`}
+            className={`ptab whitespace-nowrap shrink-0 px-2 py-0.5 rounded-t transition-colors ${currentTab === 'trace' ? 'active bg-[#00d2ff]/12' : 'hover:bg-white/5'}`}
             title="100k+ Row Windowed Virtualized Telemetry Trace Table"
           >
             <span className="whitespace-nowrap">Trace</span>
-            <span style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
+            <span className="text-[9.5px] font-mono opacity-80" style={{ color: 'var(--ar-cyan, #00d2ff)' }}>
               100k
             </span>
           </div>
         </div>
 
-        <div className="proc-filter-right shrink-0 justify-end">
-          <input
-            type="text"
-            placeholder="Filter by PID or name"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
-          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer whitespace-nowrap shrink-0">
+        {/* Row 2: Dedicated Search & Filter Strip */}
+        <div className="proc-filter-right flex items-center justify-between gap-2 px-2.5 py-1 bg-[#071524] border-t border-[#143554]/60 w-full">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <input
+              id="input-causality-filter"
+              type="text"
+              placeholder="Filter by PID or name..."
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className="w-full max-w-[260px]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                className="text-[10px] font-mono text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800/80 cursor-pointer"
+                title="Clear search filter"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer whitespace-nowrap shrink-0 text-[11px]">
             <input
               type="checkbox"
               defaultChecked

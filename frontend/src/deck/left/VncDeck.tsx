@@ -171,6 +171,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [isControlBusy, setIsControlBusy] = useState<boolean>(false);
   const [checkpoints, setCheckpoints] = useState<Array<{ tag: string; created_at?: string }>>([]);
   const [showPanicKillModal, setShowPanicKillModal] = useState<boolean>(false);
+  const [screenshotLoadFailed, setScreenshotLoadFailed] = useState<boolean>(false);
 
   // Fetch persisted session micro-checkpoints on mount or session switch
   useEffect(() => {
@@ -611,6 +612,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     setCheckpoints([]);
     setTerminalEntries([]);
     setCmdInput('');
+    setScreenshotLoadFailed(false);
     ingestedEventSeqsRef.current.clear();
   }, [sessionId]);
 
@@ -619,11 +621,17 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     drawerTerminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalEntries, viewMode, showQuickCmdDrawer]);
 
-  // Auto-switch viewMode on initial session profile detection
+  // Smart default: Vault Replay defaults to Desktop/Keyframe screen; Live Linux VM defaults to Guest Shell
   useEffect(() => {
     if (!sessionId || sessionId === 'standby') return;
-    if (hasAutoSwitchedRef.current === sessionId) return;
-    hasAutoSwitchedRef.current = sessionId;
+    const switchKey = `${sessionId}:${connectionMode}`;
+    if (hasAutoSwitchedRef.current === switchKey) return;
+    hasAutoSwitchedRef.current = switchKey;
+
+    if (connectionMode !== 'live_ws') {
+      setViewMode('screen');
+      return;
+    }
 
     const lowerProfile = (osProfile || '').toLowerCase();
     if (lowerProfile.includes('win')) {
@@ -637,7 +645,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     ) {
       setViewMode('terminal');
     }
-  }, [sessionId, osProfile]);
+  }, [sessionId, osProfile, connectionMode]);
 
   // Ingest real-time terminal:output telemetry stream
   useEffect(() => {
@@ -1250,11 +1258,19 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         {/* Archived Session Replay & Keyframe Replay Overlay */}
         {isArchivedReplay && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/95 overflow-hidden">
-            {/* Keyframe Visual */}
+            {/* Keyframe Visual or Historical Session Screenshot */}
             {activeKeyframe && (activeKeyframe.data_uri || activeKeyframe.data_url) ? (
               <img
                 src={activeKeyframe.data_uri || activeKeyframe.data_url}
                 alt={activeKeyframe.label || 'Historical Keyframe'}
+                className={`w-full h-full ${scaleMode === 'fit' ? 'object-contain' : 'object-none overflow-auto'} pointer-events-none select-none`}
+              />
+            ) : sessionId && sessionId !== 'standby' && !screenshotLoadFailed ? (
+              <img
+                id="vnc-archived-screenshot"
+                src={`/api/v1/sessions/${encodeURIComponent(sessionId)}/screenshot`}
+                alt={`Historical desktop snapshot for ${sessionId}`}
+                onError={() => setScreenshotLoadFailed(true)}
                 className={`w-full h-full ${scaleMode === 'fit' ? 'object-contain' : 'object-none overflow-auto'} pointer-events-none select-none`}
               />
             ) : (

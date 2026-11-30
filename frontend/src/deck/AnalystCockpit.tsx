@@ -1044,141 +1044,115 @@ export const AnalystCockpit: React.FC = () => {
             layoutMode === 'max_vm' ? 'hidden' : layoutMode === 'max_data' ? 'w-full !w-full flex-1 max-w-full' : 'max-md:!w-full'
           } ${isDragging ? 'pointer-events-none select-none' : ''}`}
         >
-          {/* Consolidated Sleek Header (Merges Verdict Banner, Sample Info, Actions & Activity Stats) */}
-          <div className="min-h-[40px] py-1 bg-[#091726] border-b border-[#1a3654] px-2.5 flex flex-wrap items-center justify-between gap-1.5 text-xs flex-shrink-0 z-20">
-            {/* Left: OS Icon + Sample Name + Threat Verdict Pill (Isolated from flex squeeze) */}
-            <div className="flex items-center gap-1.5 shrink-0 min-w-0 max-w-[280px]">
-              {/* OS Icon */}
-              <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
-                {osMeta.kind === 'alpine' ? (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
-                    <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
-                    <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
-                  </svg>
-                ) : osMeta.kind === 'ubuntu' ? (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
-                    <circle cx="12" cy="12" r="10" fill="#e95420" />
-                    <circle cx="12" cy="12" r="4" fill="#ffffff" />
-                  </svg>
-                ) : osMeta.kind === 'standby' ? (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
-                    <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
-                  </svg>
-                ) : (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 88 88" fill="#00a2e8">
-                    <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
-                  </svg>
+          {/* Streamlined 2-Row Cockpit Header */}
+          <div className="bg-[#091726] border-b border-[#1a3654] px-3 py-1.5 flex flex-col gap-1.5 text-xs flex-shrink-0 z-20">
+            {/* Row 1: Identity (Sample + Verdict + Status) + Layout Switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {/* OS Icon */}
+                <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
+                  {osMeta.kind === 'alpine' ? (
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
+                      <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
+                      <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
+                    </svg>
+                  ) : osMeta.kind === 'ubuntu' ? (
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
+                      <circle cx="12" cy="12" r="10" fill="#e95420" />
+                      <circle cx="12" cy="12" r="4" fill="#ffffff" />
+                    </svg>
+                  ) : osMeta.kind === 'standby' ? (
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
+                      <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
+                    </svg>
+                  ) : (
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 88 88" fill="#00a2e8">
+                      <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
+                    </svg>
+                  )}
+                </div>
+
+                {/* Sample Name */}
+                <span
+                  onClick={() => setIsFinishModalOpen(true)}
+                  className="font-bold text-white text-xs truncate min-w-[70px] max-w-[180px] cursor-pointer hover:text-cyan-300 transition-colors"
+                  title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
+                >
+                  {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
+                </span>
+
+                {/* Fork badge and Parent return breadcrumb */}
+                {(session.parent_session_id || (session as any).parentSessionId) ? (
+                  <button
+                    type="button"
+                    id="btn-return-parent-session"
+                    onClick={() => {
+                      const parentId = session.parent_session_id || (session as any).parentSessionId;
+                      if (parentId) {
+                        switchSession(parentId);
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 hover:border-purple-400 text-purple-200 font-mono text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
+                    title={`Forked from ${session.parent_session_id || (session as any).parentSessionId}. Click to return to parent session.`}
+                  >
+                    <span>🔱 Forked from:</span>
+                    <span className="underline">
+                      {(session.parent_session_id || (session as any).parentSessionId).slice(0, 10)}...
+                    </span>
+                  </button>
+                ) : (session.id.includes('_fork_') || session.id.includes('_branch_')) ? (
+                  <span className="px-1 py-0.2 rounded bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-[9px] font-semibold shrink-0">
+                    🔱 Fork
+                  </span>
+                ) : null}
+
+                {/* Threat Verdict Pill (Clickable for Score Provenance) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
+                  }}
+                  className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border whitespace-nowrap ${
+                    session.id === 'standby'
+                      ? 'bg-slate-800 text-slate-300 border-slate-700'
+                      : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)] hover:bg-rose-500/30'
+                      : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.2)] hover:bg-amber-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.2)] hover:bg-emerald-500/30'
+                  }`}
+                  title={session.id !== 'standby' ? 'Click to inspect mathematical score provenance' : undefined}
+                >
+                  <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
+                  <span>
+                    {session.id === 'standby'
+                      ? 'STANDBY'
+                      : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
+                  </span>
+                </button>
+
+                {/* Persistent Manual Stop Badge */}
+                {(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby')) && (
+                  <span
+                    id="badge-cockpit-manual-stop"
+                    className="px-2 py-0.5 rounded text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-800 flex items-center gap-1 select-none animate-pulse shrink-0 whitespace-nowrap"
+                    title="Manual Stop Mode: Countdown auto-termination is disabled. VM runs until manually terminated."
+                  >
+                    <span id="topbar-badge-manual-stop" className="flex items-center gap-1">
+                      <span>♾️</span>
+                      <span>MANUAL STOP</span>
+                    </span>
+                  </span>
                 )}
               </div>
 
-              {/* Sample Name */}
-              <span
-                onClick={() => setIsFinishModalOpen(true)}
-                className="font-bold text-white text-xs truncate min-w-[70px] max-w-[130px] cursor-pointer hover:text-cyan-300 transition-colors shrink-0"
-                title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
-              >
-                {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
-              </span>
-
-              {/* Fork badge and Parent return breadcrumb */}
-              {(session.parent_session_id || (session as any).parentSessionId) ? (
-                <button
-                  type="button"
-                  id="btn-return-parent-session"
-                  onClick={() => {
-                    const parentId = session.parent_session_id || (session as any).parentSessionId;
-                    if (parentId) {
-                      switchSession(parentId);
-                    }
-                  }}
-                  className="px-2 py-0.5 rounded bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 hover:border-purple-400 text-purple-200 font-mono text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
-                  title={`Forked from ${session.parent_session_id || (session as any).parentSessionId}. Click to return to parent session.`}
-                >
-                  <span>🔱 Forked from:</span>
-                  <span className="underline">
-                    {(session.parent_session_id || (session as any).parentSessionId).slice(0, 10)}...
-                  </span>
-                </button>
-              ) : (session.id.includes('_fork_') || session.id.includes('_branch_')) ? (
-                <span className="px-1 py-0.2 rounded bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-[9px] font-semibold shrink-0">
-                  🔱 Fork
-                </span>
-              ) : null}
-
-              {/* Threat Verdict Pill (Clickable for Score Provenance) */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
-                }}
-                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border whitespace-nowrap ${
-                  session.id === 'standby'
-                    ? 'bg-slate-800 text-slate-300 border-slate-700'
-                    : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)] hover:bg-rose-500/30'
-                    : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.2)] hover:bg-amber-500/30'
-                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.2)] hover:bg-emerald-500/30'
-                }`}
-                title={session.id !== 'standby' ? 'Click to inspect mathematical score provenance' : undefined}
-              >
-                <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
-                <span>
-                  {session.id === 'standby'
-                    ? 'STANDBY'
-                    : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
-                </span>
-              </button>
-
-              {/* Persistent Manual Stop Badge */}
-              {(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby')) && (
-                <span
-                  id="badge-cockpit-manual-stop"
-                  className="px-2 py-0.5 rounded text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-800 flex items-center gap-1 select-none animate-pulse shrink-0"
-                  title="Manual Stop Mode: Countdown auto-termination is disabled. VM runs until manually terminated."
-                >
-                  <span id="topbar-badge-manual-stop" className="flex items-center gap-1">
-                    <span>♾️</span>
-                    <span>MANUAL STOP</span>
-                  </span>
-                </span>
-              )}
-            </div>
-
-            {/* Center: Compact Forensic Metrics & Metadata (Shown in max_data mode to preserve split layout width) */}
-            <div className={`items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0 ${layoutMode === 'max_data' ? 'flex' : 'hidden'}`}>
-              {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
-                <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
-                  MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
-                </span>
-              )}
-              <span className="text-slate-600">·</span>
-              <span>
-                <strong className="text-cyan-300">{events.length}</strong> Evs
-              </span>
-              <span className="text-slate-600">·</span>
-              <span>
-                <strong className="text-cyan-300">{processTree.length}</strong> Procs
-              </span>
-              <span className="text-slate-600">·</span>
-              <span>
-                T+<strong className="text-white">{session.id === 'standby' ? '0s' : `${session.durationSec}s`}</strong>
-              </span>
-              <span className="text-slate-600">·</span>
-              <span className={`text-[10px] font-bold ${session.id === 'standby' ? 'text-slate-500' : 'text-emerald-400'}`}>
-                {session.id === 'standby' ? 'Idle' : 'KVM Tap'}
-              </span>
-            </div>
-
-            {/* Right: Consolidated Action Toolbar (Wraps gracefully on 1440px-1800px viewports without clipping) */}
-            <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] min-w-0">
-              {/* In-Deck Layout Switcher */}
-              <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0 mr-1">
+              {/* Right: Layout Switcher + ATT&CK Matrix Toggle */}
+              <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0">
                 <button
                   type="button"
                   id="btn-layout-split"
                   onClick={() => setLayoutMode('split')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                     layoutMode === 'split'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1192,7 +1166,7 @@ export const AnalystCockpit: React.FC = () => {
                   type="button"
                   id="btn-layout-max-vm"
                   onClick={() => setLayoutMode('max_vm')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                     layoutMode === 'max_vm'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1206,7 +1180,7 @@ export const AnalystCockpit: React.FC = () => {
                   type="button"
                   id="btn-layout-max-data"
                   onClick={() => setLayoutMode('max_data')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                     layoutMode === 'max_data'
                       ? 'bg-cyan-600 text-white font-bold shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1220,7 +1194,7 @@ export const AnalystCockpit: React.FC = () => {
                   type="button"
                   id="btn-layout-popout"
                   onClick={handlePopOutScreen}
-                  className="px-1.5 py-0.5 rounded text-slate-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded text-slate-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   title="Pop-Out VM to separate secondary monitor window"
                 >
                   <span>🪟 Pop-Out</span>
@@ -1229,207 +1203,212 @@ export const AnalystCockpit: React.FC = () => {
                   type="button"
                   id="btn-toggle-mitre-grid"
                   onClick={() => setShowMitreGridCard((prev) => !prev)}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                     showMitreGridCard
                       ? 'bg-rose-950/80 text-rose-300 border border-rose-500/50 font-bold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Toggle Visual MITRE ATT&CK Matrix Grid Card"
+                  title="Toggle Visual MITRE ATT&CK Matrix Grid Card [Shortcut: 6]"
                 >
                   <Crosshair className="w-3 h-3 text-rose-400" />
                   <span>ATT&amp;CK</span>
                 </button>
               </div>
+            </div>
 
-              {/* Prominent Wrap-Up Dossier Button when session completes or countdown expires */}
-              {(session.status === 'completed' || session.timeRemainingSec <= 0) && session.id !== 'standby' && (
+            {/* Row 2: Core Analyst Actions + Consolidated Actions Dropdown */}
+            <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] min-w-0">
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
                 <button
                   type="button"
-                  id="btn-view-wrap-up"
-                  onClick={() => setIsFinishModalOpen(true)}
-                  className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-amber-300 hover:text-amber-200 font-bold font-mono transition-all cursor-pointer flex items-center gap-1.5 shadow-[0_0_10px_rgba(245,158,11,0.3)] animate-pulse shrink-0"
-                  title="Detonation complete: Review forensic dossier wrap-up & triage decisions"
+                  id="btn-open-yara-generator"
+                  onClick={() => setShowYaraGeneratorModal(true)}
+                  className="px-2 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)] whitespace-nowrap shrink-0"
+                  title="Synthesize Production-Grade YARA Rule from Forensic Artifacts"
                 >
-                  <span>🏁</span>
-                  <span>Wrap-Up Dossier</span>
+                  <Shield className="w-3 h-3 text-cyan-400" />
+                  <span>YARA</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                id="btn-evasion-radar"
-                onClick={() => setShowEvasionModal(true)}
-                className={`px-2 py-1 rounded border font-mono font-bold text-[10.5px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
-                  (evasionRadar?.thwarted_count || 0) > 0
-                    ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)] animate-pulse'
-                    : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300'
-                }`}
-                title="Anti-Analysis Evasion Radar Scorecard & Countermeasures"
-              >
-                <span>🛡️ Evasion: {evasionRadar?.thwarted_count || 0} Thwarted</span>
-              </button>
-
-              <button
-                type="button"
-                id="btn-copy-soc-ticket"
-                onClick={handleCopySocTicket}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
-                title="Copy Defanged SOC Incident Ticket (Markdown)"
-              >
-                <span>📋 Ticket</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
-                title="Comprehensive Forensic Report"
-              >
-                <span>📑 Report</span>
-              </button>
-              <button
-                type="button"
-                id="btn-cockpit-vault"
-                onClick={() => setShowVaultModal(true)}
-                className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
-                title="Open Persistent Threat Vault Archive (Ctrl+B)"
-              >
-                <Database className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Vault</span>
-              </button>
-              <button
-                type="button"
-                id="btn-cockpit-export"
-                onClick={() => setShowExportModal(true)}
-                className="px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title="Export Forensic Bundle (.openware, PDF, STIX, SOAR)"
-              >
-                <span>Export</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowRuleModal(true)}
-                className="px-1.5 py-1 rounded bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 border border-[#00d2ff]/40 text-[#00d2ff] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title="Auto-Synthesized Detection Rules (Sigma/YARA/Suricata)"
-              >
-                <span>⚡ Rules</span>
-              </button>
-              <button
-                type="button"
-                id="btn-open-yara-generator"
-                onClick={() => setShowYaraGeneratorModal(true)}
-                className="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)] whitespace-nowrap shrink-0"
-                title="Synthesize Production-Grade YARA Rule from Forensic Artifacts"
-              >
-                <Shield className="w-3.5 h-3.5 text-cyan-400" />
-                <span>YARA</span>
-              </button>
-              <button
-                type="button"
-                id="btn-toggle-quickbake"
-                onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
-                className={`px-2 py-1 rounded border font-mono font-bold text-[10.5px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
-                  showQuickBakeDrawer
-                    ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
-                    : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300 hover:text-white'
-                }`}
-                title="In-Cockpit CyberChef Quick-Bake Drawer (Base64, XOR, Defang, URL, Hex)"
-              >
-                <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Quick-Bake</span>
-              </button>
-
-              {/* Inline on 2xl displays */}
-              <button
-                type="button"
-                onClick={() => setShowIocModal(true)}
-                className="hidden 2xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
-                title={`View IOCs (${iocCount})`}
-              >
-                <span>IOCs ({iocCount})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowDownloadModal(true)}
-                className="hidden 2xl:flex px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
-                title="Download Defanged Malware Sample"
-              >
-                <span>⬇ Sample</span>
-              </button>
-              <button
-                type="button"
-                id="btn-fork-session"
-                onClick={() => setShowForkModal(true)}
-                className="hidden 2xl:flex px-1.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-300 font-semibold transition-colors cursor-pointer"
-                title="Branch Detonation into Child Fork"
-              >
-                <span>🔱 Fork</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowRestartModal(true)}
-                className="hidden 2xl:flex px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                title="Restart Scenario"
-              >
-                <span>🔄</span>
-              </button>
-
-              {/* Sleek 'More' Dropdown on screens < 2xl */}
-              <div className="relative 2xl:hidden" ref={moreActionsRef}>
                 <button
                   type="button"
-                  id="btn-cockpit-more-actions"
-                  onClick={() => setShowMoreActions((prev) => !prev)}
-                  className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
-                  title="More actions (IOCs, Sample, Fork, Restart)"
+                  id="btn-toggle-quickbake"
+                  onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
+                  className={`px-2 py-0.5 rounded border font-mono font-bold text-[10px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
+                    showQuickBakeDrawer
+                      ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+                      : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300 hover:text-white'
+                  }`}
+                  title="In-Cockpit CyberChef Quick-Bake Drawer (Base64, XOR, Defang, URL, Hex)"
                 >
-                  <span>More</span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                  <Zap className="w-3 h-3 text-emerald-400" />
+                  <span>Quick-Bake</span>
                 </button>
-                {showMoreActions && (
-                  <div className="absolute right-0 top-full mt-1 w-44 bg-[#091726] border border-[#1c4a75] rounded shadow-xl py-1 z-50 flex flex-col font-mono text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        setShowIocModal(true);
-                      }}
-                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#143554] hover:text-cyan-300 flex items-center justify-between"
-                    >
-                      <span>Forensic IOCs</span>
-                      <span className="text-[10px] text-cyan-400 font-bold font-mono">({iocCount})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        setShowDownloadModal(true);
-                      }}
-                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#143554] hover:text-cyan-300 flex items-center gap-1.5"
-                    >
-                      <span>⬇ Download Sample</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        setShowForkModal(true);
-                      }}
-                      className="px-3 py-1.5 text-left text-purple-300 hover:bg-[#143554] hover:text-purple-200 flex items-center gap-1.5"
-                    >
-                      <span>🔱 Fork Scenario</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        setShowRestartModal(true);
-                      }}
-                      className="px-3 py-1.5 text-left text-slate-300 hover:bg-[#143554] hover:text-white flex items-center gap-1.5 border-t border-[#143554]/60"
-                    >
-                      <span>🔄 Restart Scenario</span>
-                    </button>
-                  </div>
+                <button
+                  type="button"
+                  id="btn-cockpit-report"
+                  onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
+                  className="px-2 py-0.5 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                  title="Comprehensive Forensic Report"
+                >
+                  <span>📑 Report</span>
+                </button>
+                {(session.status === 'completed' || session.timeRemainingSec <= 0) && session.id !== 'standby' && (
+                  <button
+                    type="button"
+                    id="btn-view-wrap-up"
+                    onClick={() => setIsFinishModalOpen(true)}
+                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-amber-300 hover:text-amber-200 font-bold font-mono transition-all cursor-pointer flex items-center gap-1 shadow-[0_0_10px_rgba(245,158,11,0.3)] animate-pulse whitespace-nowrap shrink-0"
+                    title="Detonation complete: Review forensic dossier wrap-up & triage decisions"
+                  >
+                    <span>🏁 Wrap-Up Dossier</span>
+                  </button>
                 )}
+                <button
+                  type="button"
+                  id="btn-evasion-radar"
+                  onClick={() => setShowEvasionModal(true)}
+                  className={`px-2 py-0.5 rounded border font-mono font-bold text-[10px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
+                    (evasionRadar?.thwarted_count || 0) > 0
+                      ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)] animate-pulse'
+                      : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300'
+                  }`}
+                  title="Anti-Analysis Evasion Radar Scorecard & Countermeasures"
+                >
+                  <span>🛡️ Evasion: {evasionRadar?.thwarted_count || 0}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {/* Compact Telemetry Strip (in Max Data mode) */}
+                <div className={`items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0 ${layoutMode === 'max_data' ? 'flex' : 'hidden'}`}>
+                  {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
+                    <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
+                      MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
+                    </span>
+                  )}
+                  <span className="text-slate-600">·</span>
+                  <span><strong className="text-cyan-300">{events.length}</strong> Evs</span>
+                  <span className="text-slate-600">·</span>
+                  <span><strong className="text-cyan-300">{processTree.length}</strong> Procs</span>
+                  <span className="text-slate-600">·</span>
+                  <span className={`text-[10px] font-bold ${session.id === 'standby' ? 'text-slate-500' : 'text-emerald-400'}`}>
+                    {session.id === 'standby' ? 'Idle' : 'KVM Tap'}
+                  </span>
+                </div>
+
+                {/* Consolidated Actions Dropdown Menu */}
+                <div className="relative" ref={moreActionsRef}>
+                  <button
+                    type="button"
+                    id="btn-cockpit-more-actions"
+                    onClick={() => setShowMoreActions((prev) => !prev)}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded border font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      showMoreActions
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                        : 'bg-[#143554] hover:bg-[#1c4a75] border-cyan-500/30 text-slate-100'
+                    }`}
+                    title="Secondary Analyst Tools (SOC Ticket, Export, Rules, Vault, Sample, Fork, Restart)"
+                  >
+                    <span>Actions</span>
+                    <ChevronDown className={`w-3 h-3 text-cyan-400 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
+                  </button>
+                  {showMoreActions && (
+                    <div
+                      id="menu-cockpit-actions"
+                      className="absolute right-0 top-full mt-1 w-56 bg-[#030712] border border-cyan-500/40 rounded-xl shadow-2xl shadow-black/80 py-1.5 z-50 flex flex-col font-mono text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        id="btn-copy-soc-ticket"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          handleCopySocTicket();
+                        }}
+                        className="px-3 py-1.5 text-left text-cyan-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>📋 Copy SOC Ticket</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-export"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowExportModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>📦 Export Artifacts</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-rules"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowRuleModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-[#00d2ff] hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>⚡ Synthesized Rules</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-vault"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowVaultModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>🗄️ Threat Vault</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-iocs"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowIocModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center justify-between cursor-pointer"
+                      >
+                        <span>🎯 Forensic IOCs</span>
+                        <span className="text-[10px] text-cyan-400 font-bold">({iocCount})</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-download-sample"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowDownloadModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>⬇ Download Sample</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-fork-session"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowForkModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-purple-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer border-t border-slate-800/80 mt-1 pt-1.5"
+                      >
+                        <span>🔱 Fork VM</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-cockpit-restart"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowRestartModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-slate-300 hover:bg-[#0c1f33] hover:text-white flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>🔄 Restart Task</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
