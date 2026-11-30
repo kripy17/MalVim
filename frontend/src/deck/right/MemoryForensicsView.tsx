@@ -113,9 +113,18 @@ interface MemoryDiffReport {
 
 interface MemoryForensicsViewProps {
   sessionId?: string;
+  isReadOnly?: boolean;
+  isLiveSession?: boolean;
 }
 
-export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({ sessionId }) => {
+export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
+  sessionId,
+  isReadOnly,
+  isLiveSession,
+}) => {
+  const isReplayReadOnly = Boolean(
+    isReadOnly ?? (isLiveSession === false || !sessionId || sessionId === 'standby')
+  );
   const navigate = useNavigate();
   const { sendPayloadToCyberChef } = useTelemetryContext();
 
@@ -202,7 +211,7 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({ sessio
 
   // Trigger memory dump capture
   const handleCaptureDump = async () => {
-    if (!sessionId) return;
+    if (!sessionId || isReplayReadOnly) return;
     setCapturing(true);
     setError(null);
     try {
@@ -291,10 +300,15 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({ sessio
           )}
 
           <button
+            id="btn-memory-capture-dump"
             onClick={handleCaptureDump}
-            disabled={capturing || !sessionId}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-semibold bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 text-[#00d2ff] border border-[#00d2ff]/40 rounded cursor-pointer transition-colors disabled:opacity-50"
-            title="Execute QMP dump-guest-memory or generate synthetic memory snapshot"
+            disabled={capturing || !sessionId || isReplayReadOnly}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-semibold bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 text-[#00d2ff] border border-[#00d2ff]/40 rounded cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              isReplayReadOnly
+                ? 'Live QEMU session required to capture physical RAM dump'
+                : 'Execute QMP dump-guest-memory or generate synthetic memory snapshot'
+            }
           >
             {capturing ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -305,10 +319,15 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({ sessio
           </button>
 
           <button
+            id="btn-memory-run-scan"
             onClick={() => handleRunScan()}
-            disabled={loading || !sessionId}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/40 rounded cursor-pointer transition-colors disabled:opacity-50"
-            title="Scan memory dump with Volatility 3 introspection engine"
+            disabled={loading || !sessionId || (isReplayReadOnly && dumps.length === 0)}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/40 rounded cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              isReplayReadOnly && dumps.length === 0
+                ? 'No archived RAM dump captured for this session'
+                : 'Scan memory dump with Volatility 3 introspection engine'
+            }
           >
             {loading ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -402,14 +421,23 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({ sessio
               No Memory Scan Data Loaded
             </div>
             <div className="text-xs max-w-sm mb-4">
-              Capture a live QEMU physical memory dump or click &quot;Run Scan&quot; to inspect unbacked RWX regions, DKOM process unlinking, and SSDT hooks.
+              {isReplayReadOnly && dumps.length === 0
+                ? 'Memory capture requires an active microVM session. Launch a live detonation to dump and inspect guest RAM, or view a session with saved dumps.'
+                : 'Capture a live QEMU physical memory dump or click "Run Scan" to inspect unbacked RWX regions, DKOM process unlinking, and SSDT hooks.'}
             </div>
             <button
+              id="btn-memory-init-introspection"
               onClick={() => handleRunScan()}
-              className="px-3 py-1.5 text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 rounded cursor-pointer transition-colors flex items-center gap-1.5"
+              disabled={isReplayReadOnly && dumps.length === 0}
+              title={
+                isReplayReadOnly && dumps.length === 0
+                  ? 'Live QEMU session required to capture physical RAM dump'
+                  : 'Scan memory dump with Volatility 3 engine'
+              }
+              className="px-3 py-1.5 text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 rounded cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Initialize Memory Introspection</span>
+              <span>{isReplayReadOnly && dumps.length === 0 ? 'Live MicroVM Required' : 'Initialize Memory Introspection'}</span>
             </button>
           </div>
         )}

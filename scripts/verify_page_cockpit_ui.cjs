@@ -259,13 +259,49 @@ const ARTIFACT_DIR = '/home/kripy/.gemini/antigravity/brain/a6d8314a-1089-4aa7-b
     throw new Error(`Vault Replay did not render screen preview image: ${JSON.stringify(replayScreenState)}`);
   }
 
-  // Capture Screenshot 2: ProcessDetailsDrawer open on credential_stealer.sh
+  // Capture Screenshot 2: ProcessDetailsDrawer open on credential_stealer.sh + Verify all 6 sub-tabs & TLS Keys unclipped
   const procCandidate =
     (await page.$('.tree-row:has-text("credential_stealer.sh")')) ||
     (await page.$('.tree-row'));
   if (procCandidate) {
     await procCandidate.click();
     await page.waitForTimeout(500);
+
+    const pdrCheck = await page.evaluate(() => {
+      const rightDeck = document.querySelector('.right-deck') || document.body;
+      const deckRect = rightDeck.getBoundingClientRect();
+      const tabIds = [
+        '#pdrtab-overview',
+        '#pdrtab-events',
+        '#pdrtab-network',
+        '#pdrtab-files',
+        '#pdrtab-registry',
+        '#pdrtab-rwx',
+      ];
+      const tabs = tabIds.map((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return { sel, missing: true, clipped: true };
+        const r = el.getBoundingClientRect();
+        const clipped =
+          r.width <= 0 ||
+          r.height <= 0 ||
+          r.left < deckRect.left - 2 ||
+          r.right > deckRect.right + 2 ||
+          el.scrollWidth > el.clientWidth + 2;
+        return { sel, missing: false, w: Math.round(r.width), right: Math.round(r.right), deckRight: Math.round(deckRect.right), clipped };
+      });
+      const sslBtn = document.querySelector('#btn-download-sslkeys');
+      const netPanel = document.querySelector('#deck-net-panel') || document.body;
+      const netRect = netPanel.getBoundingClientRect();
+      const sslRect = sslBtn ? sslBtn.getBoundingClientRect() : null;
+      const sslClipped = !sslBtn || sslRect.width <= 0 || sslRect.right > netRect.right + 2;
+      return { ok: tabs.every((t) => !t.missing && !t.clipped) && !sslClipped, tabs, sslClipped };
+    });
+    console.log('[*] Wave 27 ProcessDetailsDrawer Tabs & TLS Keys Check:', pdrCheck.ok ? 'PASS' : 'FAIL', JSON.stringify(pdrCheck));
+    if (!pdrCheck.ok) {
+      throw new Error(`Wave 27 ProcessDetailsDrawer or TLS Keys clipping failed: ${JSON.stringify(pdrCheck)}`);
+    }
+
     await page.screenshot({ path: path.join(ARTIFACT_DIR, 'cockpit_wave26_process_drawer.png'), fullPage: false });
     console.log('[*] Captured cockpit_wave26_process_drawer.png');
     await page.keyboard.press('Escape');
@@ -274,7 +310,7 @@ const ARTIFACT_DIR = '/home/kripy/.gemini/antigravity/brain/a6d8314a-1089-4aa7-b
     console.warn('[-] No .tree-row found for ProcessDetailsDrawer capture');
   }
 
-  // Capture Screenshot 3: SQL Hunt tab & Memory tab
+  // Capture Screenshot 3: SQL Hunt tab & Memory tab (verify Replay guard on Capture Dump)
   await page.click('#tab-causality-sql');
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(ARTIFACT_DIR, 'cockpit_wave26_sql_hunt.png'), fullPage: false });
@@ -282,6 +318,19 @@ const ARTIFACT_DIR = '/home/kripy/.gemini/antigravity/brain/a6d8314a-1089-4aa7-b
 
   await page.click('#tab-causality-memory');
   await page.waitForTimeout(500);
+  const memGuard = await page.evaluate(() => {
+    const capBtn = document.querySelector('#btn-memory-capture-dump');
+    return {
+      exists: Boolean(capBtn),
+      disabled: capBtn ? capBtn.hasAttribute('disabled') : false,
+      title: capBtn ? capBtn.getAttribute('title') : null,
+      bodyHasGuidance: (document.body.innerText || '').includes('Memory capture requires an active microVM session'),
+    };
+  });
+  console.log('[*] Wave 27 Memory Replay Guard Check:', JSON.stringify(memGuard));
+  if (!memGuard.exists || !memGuard.disabled || !(memGuard.title || '').includes('Live QEMU session required')) {
+    throw new Error(`Wave 27 Memory Replay guard failed: ${JSON.stringify(memGuard)}`);
+  }
   await page.screenshot({ path: path.join(ARTIFACT_DIR, 'cockpit_wave26_memory.png'), fullPage: false });
   console.log('[*] Captured cockpit_wave26_memory.png');
 

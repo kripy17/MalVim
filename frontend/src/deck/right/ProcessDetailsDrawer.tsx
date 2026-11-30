@@ -740,13 +740,13 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
       </div>
 
       {/* Process Drawer Sub-Tabs Strip */}
-      <div className="flex gap-1 px-3 bg-[#06111d] border-b border-[#143554] text-xs font-mono overflow-x-auto shrink-0">
+      <div className="flex flex-wrap gap-x-1 gap-y-0.5 px-2.5 py-1 bg-[#06111d] border-b border-[#143554] text-[11px] font-mono shrink-0">
         <button
           id="pdrtab-overview"
           onClick={() => setActiveTab('overview')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'overview'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -755,9 +755,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-events"
           onClick={() => setActiveTab('events')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'events'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -766,9 +766,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-network"
           onClick={() => setActiveTab('network')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'network'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -777,9 +777,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-files"
           onClick={() => setActiveTab('files')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'files'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -788,9 +788,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-registry"
           onClick={() => setActiveTab('registry')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'registry'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -799,9 +799,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-rwx"
           onClick={() => setActiveTab('rwx')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'rwx'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -810,9 +810,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-script"
           onClick={() => setActiveTab('script')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'script'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -821,9 +821,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-mitre"
           onClick={() => setActiveTab('mitre')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'mitre'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -832,9 +832,9 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
         <button
           id="pdrtab-meta"
           onClick={() => setActiveTab('meta')}
-          className={`pdr-tab-btn px-2.5 py-1.5 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`pdr-tab-btn px-2 py-1 border-b-2 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'meta'
-              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10'
+              ? 'border-[#00b4d8] text-[#00b4d8] bg-[#00b4d8]/10 rounded-t'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -1010,8 +1010,48 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               )}
             </div>
 
-            {/* Col 2: Actionable Security Counters (Interactive Jump to Tabs) */}
-            <div className="flex flex-col gap-1.5 bg-[#06111d] border border-[#143554] rounded p-2 min-w-[165px] flex-1 basis-[170px] max-w-[220px]">
+            {/* Col 2: Score Gauge Card + Actionable Security Counters */}
+            <div className="flex flex-col gap-2 min-w-[180px] flex-1 basis-[185px] max-w-[235px]">
+              {/* Compact Horizontal Score Provenance Card */}
+              <div className="bg-[#06111d] border border-[#143554] rounded p-2 flex items-center gap-2.5">
+                <div
+                  id="pdr-gauge-border"
+                  onClick={() => setShowScoreProvenance(true)}
+                  className="pdrawer-circular-gauge cursor-pointer shadow-lg transition-transform hover:scale-105 shrink-0"
+                  style={{
+                    width: '62px',
+                    height: '62px',
+                    borderWidth: '4px',
+                    borderColor: score >= 70 ? '#e74c3c' : score >= 30 ? '#f39c12' : '#2ecc71',
+                    flexShrink: 0,
+                  }}
+                  title="Click to view Mathematical Score Provenance"
+                >
+                  <div className="pdrawer-gauge-num text-center flex flex-col items-center">
+                    <span id="pdr-score" style={{ fontSize: '20px', fontWeight: 900, color: '#fff', lineHeight: 1 }}>
+                      {score}
+                    </span>
+                    <span style={{ fontSize: '6.5px', color: '#00b4d8', letterSpacing: '0.4px', marginTop: '2px' }}>
+                      OUT OF 100
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowScoreProvenance(true)}
+                    className="px-2 py-1 rounded text-[9.5px] font-mono font-semibold bg-[#00b4d8]/15 text-[#00b4d8] border border-[#00b4d8]/30 hover:bg-[#00b4d8]/25 transition cursor-pointer text-left truncate"
+                    title="View Mathematical Score Provenance & MITRE weights"
+                  >
+                    🧮 Score Provenance ⓘ
+                  </button>
+                  <div className="text-[9.5px] font-mono text-slate-400 truncate">
+                    Events: {procEvents.length} · +{node.startTimeSec.toFixed(2)}s
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 bg-[#06111d] border border-[#143554] rounded p-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono mb-0.5">
                 Investigate Artifacts
               </div>
@@ -1107,46 +1147,6 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
               >
                 Advanced details of process ›
               </button>
-            </div>
-
-            {/* Col 3: Score Gauge & Mathematical Provenance */}
-            <div className="flex flex-col items-center justify-center p-1 shrink-0 self-center min-w-[96px]">
-              <div
-                id="pdr-gauge-border"
-                onClick={() => setShowScoreProvenance(true)}
-                className="pdrawer-circular-gauge cursor-pointer shadow-lg transition-transform hover:scale-105 shrink-0 mx-auto"
-                style={{
-                  width: '80px',
-                  height: '80px',
-                  borderWidth: '5px',
-                  borderColor: score >= 70 ? '#e74c3c' : score >= 30 ? '#f39c12' : '#2ecc71',
-                  flexShrink: 0,
-                }}
-                title="Click to view Mathematical Score Provenance"
-              >
-                <div className="pdrawer-gauge-num text-center flex flex-col items-center">
-                  <span id="pdr-score" style={{ fontSize: '24px', fontWeight: 900, color: '#fff', lineHeight: 1 }}>
-                    {score}
-                  </span>
-                  <span style={{ fontSize: '7px', color: '#00b4d8', letterSpacing: '0.5px', marginTop: '2px' }}>
-                    OUT OF 100
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => setShowScoreProvenance(true)}
-                  className="px-2 py-0.5 rounded text-[9px] font-mono font-semibold bg-[#00b4d8]/15 text-[#00b4d8] border border-[#00b4d8]/30 hover:bg-[#00b4d8]/25 transition cursor-pointer"
-                  title="View Mathematical Score Provenance & MITRE weights"
-                >
-                  🧮 Score Provenance ⓘ
-                </button>
-              </div>
-
-              <div className="text-[9.5px] font-mono text-slate-500 mt-1 text-center">
-                Events: {procEvents.length} · +{node.startTimeSec.toFixed(2)}s
               </div>
             </div>
           </div>

@@ -911,12 +911,14 @@
 
     .net-tabs-bar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       background: #0a1b2d;
       border-bottom: 1px solid #143554;
-      padding: 0 8px;
-      height: 32px;
-      gap: 12px;
+      padding: 2px 8px;
+      min-height: 32px;
+      height: auto;
+      gap: 6px 12px;
     }
 
     .net-tab-btn {

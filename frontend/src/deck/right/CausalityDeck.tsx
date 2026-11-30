@@ -402,7 +402,11 @@ export const CausalityDeck: React.FC<CausalityDeckProps> = ({
         )}
         {currentTab === 'memory' && (
           <PanelErrorBoundary name="Memory Forensics">
-            <MemoryForensicsView sessionId={sessionId} />
+            <MemoryForensicsView
+              sessionId={sessionId}
+              isReadOnly={connectionMode !== 'live_ws'}
+              isLiveSession={connectionMode === 'live_ws'}
+            />
           </PanelErrorBoundary>
         )}
         {currentTab === 'botnet' && (
