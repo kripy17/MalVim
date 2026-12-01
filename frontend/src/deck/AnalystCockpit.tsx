@@ -17,6 +17,7 @@ import {
   DownloadSampleModal,
   RestartTaskModal,
   LicenseInfoModal,
+  DropPayloadModal,
 } from '../components/modals';
 import { ForkSessionModal } from '../components/modals/ForkSessionModal';
 import { RuleSynthesisModal } from '../components/modals/RuleSynthesisModal';
@@ -152,6 +153,7 @@ export const AnalystCockpit: React.FC = () => {
     setShowDetonateModal,
     sendPayloadToCyberChef,
     showToast,
+    updateSessionSample,
   } = useTelemetryContext();
 
   const [showVaultModal, setShowVaultModal] = useState(false);
@@ -183,6 +185,7 @@ export const AnalystCockpit: React.FC = () => {
   const [honeyVault, setHoneyVault] = useState<HoneyVaultSummary | null>(null);
   const [evasionRadar, setEvasionRadar] = useState<EvasionRadarSummary | null>(null);
   const [showEvasionModal, setShowEvasionModal] = useState(false);
+  const [showDropPayloadModal, setShowDropPayloadModal] = useState(false);
   const [dismissedHoneyVaultBanner, setDismissedHoneyVaultBanner] = useState(false);
   const [dismissedEvasionBanner, setDismissedEvasionBanner] = useState(false);
   const [showMitreGridCard, setShowMitreGridCard] = useState(false);
@@ -1229,6 +1232,17 @@ export const AnalystCockpit: React.FC = () => {
                   <Shield className="w-3 h-3 text-cyan-400" />
                   <span>YARA</span>
                 </button>
+                {isLiveStreaming && session.id !== 'standby' && (
+                  <button
+                    type="button"
+                    id="btn-drop-payload-modal"
+                    onClick={() => setShowDropPayloadModal(true)}
+                    className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(16,185,129,0.4)] whitespace-nowrap shrink-0"
+                    title="Drop & optionally detonate a payload inside the running microVM"
+                  >
+                    <span>📤 Drop Sample</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   id="btn-toggle-quickbake"
@@ -1753,6 +1767,17 @@ export const AnalystCockpit: React.FC = () => {
         isOpen={showForkModal}
         onClose={() => setShowForkModal(false)}
         parentSessionId={session.id}
+      />
+      <DropPayloadModal
+        isOpen={showDropPayloadModal}
+        onClose={() => setShowDropPayloadModal(false)}
+        sessionId={session.id}
+        osProfile={session.osProfile}
+        onDropped={(data) => {
+          if (data?.sample_promoted && data?.sample_metadata && updateSessionSample) {
+            updateSessionSample(data.sample_metadata);
+          }
+        }}
       />
       <RuleSynthesisModal
         isOpen={showRuleModal}

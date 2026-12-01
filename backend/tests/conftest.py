@@ -56,6 +56,7 @@ async def cleanup_sessions_per_async_test(request: pytest.FixtureRequest) -> Asy
         from app.api import sessions as api_sessions
 
         mgr = getattr(api_sessions, "_manager", None)
+        had_sessions = bool(mgr is not None and getattr(mgr, "_sessions", None))
         if mgr is not None:
             for sess in list(getattr(mgr, "_sessions", {}).values()):
                 if hasattr(sess, "_close_process_transport"):
@@ -68,5 +69,8 @@ async def cleanup_sessions_per_async_test(request: pytest.FixtureRequest) -> Asy
             except Exception:
                 pass
             mgr._sessions.clear()
-        await asyncio.sleep(0)
+        if had_sessions:
+            await asyncio.sleep(0.05)
+        else:
+            await asyncio.sleep(0)
         gc.collect()

@@ -161,6 +161,7 @@ def test_windows_qemu_args_composition(temp_detonate_env):
 async def test_process_kill_and_strings_endpoints(temp_detonate_env):
     """Verify in-flight process kill and memory string extraction endpoints."""
     tmpdir, base_img, manager = temp_detonate_env
+    manager.check_host_resources = lambda *a, **kw: (True, {"available_mb": 4096.0, "required_mb": 512.0})
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:

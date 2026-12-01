@@ -155,7 +155,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
 }) => {
   const { detonateModalInitialTab, stagedSampleFile, setStagedSampleFile, showToast } = useTelemetryContext();
   const { isHealthy } = useBackendHealth();
-  const [detonationMode, setDetonationMode] = useState<'file' | 'url'>('file');
+  const [detonationMode, setDetonationMode] = useState<'file' | 'url' | 'clean_vm'>('file');
 
   useEffect(() => {
     if (isOpen && detonateModalInitialTab) {
@@ -262,7 +262,9 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
           const sess = data.session || data;
           if (sess.state && sess.state !== 'queued') {
             if (active) {
-              onDetonateSuccess(data);
+              setIsQueued(false);
+              setQueueInfo(null);
+              onDetonateSuccess({ ...data, session_id: data.session_id || queueInfo.sessionId });
               onClose();
             }
           } else if (sess.queue_position !== undefined) {
@@ -568,7 +570,7 @@ echo "[+] Exfiltration payload executed."
         setErrorMessage('Please select a sample binary or script to detonate.');
         return;
       }
-    } else {
+    } else if (detonationMode === 'url') {
       if (!targetUrl.trim()) {
         setErrorMessage('Please enter a target URL to detonate.');
         return;
@@ -589,32 +591,48 @@ echo "[+] Exfiltration payload executed."
     setIsSubmitting(true);
     setErrorMessage(null);
 
-    const formData = new FormData();
-    if (detonationMode === 'file') {
-      formData.append('file', selectedFile!);
-      if (archiveInspection?.is_archive && selectedArchiveEntry) {
-        formData.append('archive_password', archivePassword);
-        formData.append('selected_entry', selectedArchiveEntry);
-      }
-    } else {
-      formData.append('url', targetUrl.trim());
-      formData.append('client_mode', clientMode);
-    }
-    formData.append('os_profile', osProfile);
-    formData.append('timeout_sec', (isManualStop ? 0 : timeoutSec).toString());
-    formData.append('manual_stop', isManualStop ? 'true' : 'false');
-    formData.append('enable_network', enableNetwork ? 'true' : 'false');
-    formData.append('ram_mb', ramMb.toString());
-    formData.append('smp_cores', '2');
-
     try {
-      const endpoint =
-        detonationMode === 'file' ? '/api/v1/sessions/detonate' : '/api/v1/sessions/detonate_url';
+      let resp: Response;
+      if (detonationMode === 'clean_vm') {
+        resp = await fetch('/api/v1/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            os_profile: osProfile,
+            timeout_sec: isManualStop ? 0 : timeoutSec,
+            manual_stop: isManualStop,
+            enable_network: enableNetwork,
+            ram_mb: ramMb,
+            smp_cores: 2,
+          }),
+        });
+      } else {
+        const formData = new FormData();
+        if (detonationMode === 'file') {
+          formData.append('file', selectedFile!);
+          if (archiveInspection?.is_archive && selectedArchiveEntry) {
+            formData.append('archive_password', archivePassword);
+            formData.append('selected_entry', selectedArchiveEntry);
+          }
+        } else {
+          formData.append('url', targetUrl.trim());
+          formData.append('client_mode', clientMode);
+        }
+        formData.append('os_profile', osProfile);
+        formData.append('timeout_sec', (isManualStop ? 0 : timeoutSec).toString());
+        formData.append('manual_stop', isManualStop ? 'true' : 'false');
+        formData.append('enable_network', enableNetwork ? 'true' : 'false');
+        formData.append('ram_mb', ramMb.toString());
+        formData.append('smp_cores', '2');
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        body: formData,
-      });
+        const endpoint =
+          detonationMode === 'file' ? '/api/v1/sessions/detonate' : '/api/v1/sessions/detonate_url';
+
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          body: formData,
+        });
+      }
 
       if (!resp.ok) {
         const errJson = await resp.json().catch(() => ({}));
@@ -648,7 +666,9 @@ echo "[+] Exfiltration payload executed."
     (archiveInspection.password_valid && Boolean(selectedArchiveEntry));
 
   const isFormValid =
-    (detonationMode === 'file'
+    (detonationMode === 'clean_vm'
+      ? true
+      : detonationMode === 'file'
       ? Boolean(selectedFile) && isArchiveValid
       : Boolean(targetUrl.trim())) &&
     isProfileInstalled &&
@@ -833,37 +853,55 @@ echo "[+] Exfiltration payload executed."
               </button>
             </div>
           )}
-          {/* Dual-Mode Selector Tabs */}
-          <div className="grid grid-cols-2 p-1 bg-slate-950 rounded-xl border border-slate-800/80 font-mono text-xs">
+          {/* Tri-Mode Selector Tabs */}
+          <div className="grid grid-cols-3 p-1 bg-slate-950 rounded-xl border border-slate-800/80 font-mono text-xs gap-1">
             <button
+              id="tab-mode-file"
               type="button"
               onClick={() => {
                 setDetonationMode('file');
                 setErrorMessage(null);
               }}
-              className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-bold transition-all cursor-pointer ${
                 detonationMode === 'file'
                   ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
               }`}
             >
-              <Upload className="h-3.5 w-3.5" />
-              <span>File Detonation</span>
+              <Upload className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">File Detonation</span>
             </button>
             <button
+              id="tab-mode-url"
               type="button"
               onClick={() => {
                 setDetonationMode('url');
                 setErrorMessage(null);
               }}
-              className={`flex items-center justify-center gap-2 py-2 rounded-lg font-bold transition-all ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-bold transition-all cursor-pointer ${
                 detonationMode === 'url'
                   ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
               }`}
             >
-              <Globe className="h-3.5 w-3.5" />
-              <span>URL &amp; Phishing</span>
+              <Globe className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">URL &amp; Phishing</span>
+            </button>
+            <button
+              id="tab-mode-clean-vm"
+              type="button"
+              onClick={() => {
+                setDetonationMode('clean_vm');
+                setErrorMessage(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-bold transition-all cursor-pointer ${
+                detonationMode === 'clean_vm'
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+              }`}
+            >
+              <Terminal className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">🖥️ Clean VM (No Sample)</span>
             </button>
           </div>
 
@@ -1208,7 +1246,7 @@ echo "[+] Exfiltration payload executed."
                 </div>
               </div>
             </>
-          ) : (
+          ) : detonationMode === 'url' ? (
             <div className="space-y-3">
               {/* Target URL Input */}
               <div>
@@ -1328,6 +1366,20 @@ echo "[+] Exfiltration payload executed."
                   </button>
                 </div>
               </div>
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/30 space-y-2.5 animate-in fade-in duration-150">
+              <div className="flex items-center gap-2 text-emerald-300 font-mono text-xs font-bold">
+                <Terminal className="h-4 w-4 shrink-0" />
+                <span>Interactive Clean-Room MicroVM Boot</span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px]">
+                  Zero Sample Required
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Boot an isolated copy-on-write guest VM directly into interactive noVNC / VirtIO terminal without staging malware up front.
+                Explore the clean OS baseline, plant honeyfiles or registry decoys, save a CoW snapshot checkpoint, and use <strong className="text-cyan-300">📤 Drop Sample</strong> inside the Cockpit whenever ready to drop and detonate a payload mid-session.
+              </p>
             </div>
           )}
 
@@ -1593,7 +1645,13 @@ echo "[+] Exfiltration payload executed."
                 ) : (
                   <>
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>{detonationMode === 'url' ? 'Launch URL Detonation' : 'Launch Detonation'}</span>
+                    <span>
+                      {detonationMode === 'clean_vm'
+                        ? 'Boot Interactive VM'
+                        : detonationMode === 'url'
+                        ? 'Launch URL Detonation'
+                        : 'Launch Detonation'}
+                    </span>
                   </>
                 )}
               </button>

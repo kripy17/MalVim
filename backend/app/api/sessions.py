@@ -57,9 +57,10 @@ def set_manager(manager: SessionManager) -> None:
 
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
+    os_profile: str = Field(default="linux_alpine")
     timeout_sec: int = Field(default=300, ge=0, le=3600)
     manual_stop: bool = False
-    ram_mb: int = Field(default=2048, ge=512, le=16384)
+    ram_mb: int | None = Field(default=None, ge=512, le=16384)
     smp_cores: int = Field(default=2, ge=1, le=8)
     enable_kvm: bool = True
     enable_virtio: bool = True
@@ -73,21 +74,52 @@ class ExtendSessionRequest(BaseModel):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
-    """Create and spawn a disposable QEMU/KVM malware detonation session."""
+    """Create and spawn a clean interactive QEMU/KVM microVM session (no sample required)."""
     manager = get_manager()
+
+    # Validate requested OS profile
+    try:
+        profile_enum = OSProfile(req.os_profile.lower().strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid os_profile '{req.os_profile}'. Allowed: {[p.value for p in OSProfile]}",
+        )
+
+    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    if not target_img.exists():
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
+        raise HTTPException(
+            status_code=400,
+            detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
+        )
+
     effective_timeout = 0 if req.manual_stop else req.timeout_sec
+    resolved_ram = (
+        req.ram_mb
+        if (req.ram_mb is not None and req.ram_mb > 0)
+        else recommended_ram_mb_for_profile(profile_enum)
+    )
+    if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
+        resolved_ram = max(resolved_ram, 2048)
+
+    session_id = req.session_id or f"sess_clean_{int(time.time() * 1000):x}"
     config = SessionConfig(
-        session_id=req.session_id or f"sess_{int(asyncio.get_event_loop().time() * 1000):x}",
+        session_id=session_id,
         timeout_sec=effective_timeout,
         manual_stop=req.manual_stop or (effective_timeout <= 0),
-        ram_mb=req.ram_mb,
+        ram_mb=resolved_ram,
         smp_cores=req.smp_cores,
         enable_kvm=req.enable_kvm,
         enable_virtio=req.enable_virtio,
         enable_network=req.enable_network,
+        custom_sessions_dir=manager.sessions_dir,
+        os_profile=profile_enum,
     )
     try:
         session = await manager.create_session(config)
+        session.sample_name = "clean_interactive_vm"
+        session.status.sample_name = "clean_interactive_vm"
         if session.status.state != SessionState.QUEUED:
             await session.spawn()
 
@@ -103,11 +135,27 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         except Exception as log_err:
             logger.debug("Failed logging create_session audit event: %s", log_err)
 
+        is_queued = session.status.state == SessionState.QUEUED
         return {
-            "status": "queued" if session.status.state == SessionState.QUEUED else "created",
+            "status": "queued" if is_queued else "created",
+            "session_id": session.session_id,
             "session": session.status,
             "queue_position": session.status.queue_position,
+            "reason": session.status.queue_reason,
+            "os_profile": profile_enum.value,
+            "ram_mb": resolved_ram,
+            "timeout_sec": effective_timeout,
+            "manual_stop": bool(req.manual_stop or effective_timeout <= 0),
+            "vnc_port": session.ws_port if session.ws_port > 0 else 6080,
             "vnc_url": f"ws://127.0.0.1:{session.ws_port}" if session.ws_port > 0 else "",
+            "events_url": f"/api/v1/sessions/{session.session_id}/events",
+            "sample_metadata": {
+                "name": "clean_interactive_vm",
+                "size_bytes": 0,
+                "hashes": {},
+                "architecture": "Interactive Clean VM",
+                "mime_type": "inode/directory",
+            },
         }
     except HypervisorError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
@@ -1472,7 +1520,7 @@ async def drop_session_payload(
     dest_path: str | None = Form(None),
     auto_execute: bool = Form(False),
 ) -> dict[str, Any]:
-    """Drop in-flight secondary payload into guest VM filesystem and optionally execute."""
+    """Drop in-flight payload into guest VM filesystem, optionally execute, and promote clean-VM sample metadata."""
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
@@ -1482,13 +1530,81 @@ async def drop_session_payload(
         raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
 
     content = await file.read()
-    filename = file.filename or "secondary_payload.bin"
-    return await session.drop_guest_payload(
+    raw_name = file.filename or "secondary_payload.bin"
+    filename = Path(raw_name).name or "secondary_payload.bin"
+
+    drop_result = await session.drop_guest_payload(
         filename=filename,
         content=content,
         dest_path=dest_path,
         auto_execute=auto_execute,
     )
+
+    # Promote clean interactive VM (or session without static baseline) when detonated in-flight
+    needs_promotion = (
+        auto_execute
+        and (
+            session.static_result is None
+            or not getattr(session, "sample_name", None)
+            or session.sample_name == "clean_interactive_vm"
+        )
+    )
+    if needs_promotion:
+        session.session_dir.mkdir(parents=True, exist_ok=True)
+        staged_path = session.session_dir / filename
+        staged_path.write_bytes(content)
+
+        preflight_report = None
+        static_result = None
+        try:
+            from ..analysis.triage import PreflightTriageEngine
+            triage_res = PreflightTriageEngine.triage_sample(staged_path, filename=filename)
+            preflight_report = triage_res.to_dict()
+            static_result = triage_res.static_result
+        except Exception as err:
+            logger.warning("In-flight triage failed for dropped sample %s: %s", filename, err)
+            try:
+                static_result = analyze_sample(staged_path)
+            except Exception:
+                pass
+
+        session.static_result = static_result
+        session.preflight_report = preflight_report
+        session.sample_name = filename
+        session.status.sample_name = filename
+        session.sample_bytes = content
+
+        drop_result["sample_promoted"] = True
+        drop_result["sample_metadata"] = {
+            "name": static_result.name if static_result else filename,
+            "size_bytes": static_result.size_bytes if static_result else len(content),
+            "hashes": static_result.hashes if static_result else {},
+            "architecture": static_result.architecture if static_result else "Unknown",
+            "mime_type": static_result.mime_type if static_result else "application/octet-stream",
+        }
+        drop_result["static_findings"] = {
+            "initial_risk": static_result.initial_risk if static_result else "clean",
+            "matched_rules": static_result.matched_rules if static_result else [],
+            "extracted_configs": static_result.extracted_configs if static_result else [],
+            "tags": static_result.tags if static_result else [],
+        }
+
+        # Pre-built lightweight Alpine guests run a POSIX /bin/sh agent loop whose drop_file
+        # handler only writes the file; issue a follow-up detonate command when shell agent is active.
+        is_sh_fallback_agent = any(
+            getattr(ev, "action", "") == "ready"
+            and getattr(getattr(ev, "actor", None), "exe", "") == "/bin/sh"
+            for ev in getattr(session, "events_history", [])
+        )
+        if is_sh_fallback_agent and getattr(session, "_virtio_reader", None):
+            import base64
+            await session._virtio_reader.send_command({
+                "action": "detonate",
+                "name": filename,
+                "content": base64.b64encode(content).decode("ascii"),
+            })
+
+    return drop_result
 
 
 def get_historical_or_fallback_screenshot(session_id: str, manager: Any) -> Response:

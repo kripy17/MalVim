@@ -635,6 +635,21 @@ export function useTelemetryFeed(initialSessionId?: string) {
     [currentSessionId]
   );
 
+  const updateSessionSample = useCallback((sampleMeta: any) => {
+    setSession((prev) => ({
+      ...prev,
+      sample: {
+        ...prev.sample,
+        name: sampleMeta?.name || prev.sample.name,
+        sizeBytes: sampleMeta?.size_bytes ?? prev.sample.sizeBytes,
+        md5: sampleMeta?.hashes?.md5 || prev.sample.md5,
+        sha256: sampleMeta?.hashes?.sha256 || prev.sample.sha256,
+        mimeType: sampleMeta?.mime_type || prev.sample.mimeType,
+        architecture: sampleMeta?.architecture || prev.sample.architecture,
+      },
+    }));
+  }, []);
+
   // Elapsed real-time and effective scrubber timestamp
   const liveElapsedSec = Math.max(0, session.durationSec - session.timeRemainingSec);
   const effectiveTime = timeTravelTime !== null ? timeTravelTime : liveElapsedSec;
@@ -715,6 +730,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
     switchSession,
     rehydrateSession,
     loadSession,
+    updateSessionSample,
     isFinishModalOpen,
     setIsFinishModalOpen,
     timeTravelTime,

@@ -12,8 +12,8 @@ export interface TelemetryContextType extends TelemetryFeedReturn {
   showHotkeyHelpModal: boolean;
   setShowHotkeyHelpModal: React.Dispatch<React.SetStateAction<boolean>>;
   sendPayloadToCyberChef: (payload: string) => void;
-  detonateModalInitialTab: 'file' | 'url';
-  setDetonateModalInitialTab: (tab: 'file' | 'url') => void;
+  detonateModalInitialTab: 'file' | 'url' | 'clean_vm';
+  setDetonateModalInitialTab: (tab: 'file' | 'url' | 'clean_vm') => void;
   selectedProcessName: string | null;
   setSelectedProcessName: (name: string | null) => void;
   stagedSampleFile: File | null;
@@ -39,7 +39,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [activeCyberChefInput, setActiveCyberChefInput] = useState<string>('');
   const [showDetonateModal, setShowDetonateModal] = useState<boolean>(false);
   const [showHotkeyHelpModal, setShowHotkeyHelpModal] = useState<boolean>(false);
-  const [detonateModalInitialTab, setDetonateModalInitialTab] = useState<'file' | 'url'>('file');
+  const [detonateModalInitialTab, setDetonateModalInitialTab] = useState<'file' | 'url' | 'clean_vm'>('file');
   const [selectedProcessName, setSelectedProcessName] = useState<string | null>(null);
   const [stagedSampleFile, setStagedSampleFile] = useState<File | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);

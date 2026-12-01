@@ -257,6 +257,13 @@ while read -r line <&3; do
                 chmod +x "$TARGET_PATH" 2>/dev/null || true
                 T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
                 echo "{\"type\":\"file:injected\",\"category\":\"file\",\"action\":\"injected\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\"},\"target\":{\"type\":\"file\",\"path\":\"$TARGET_PATH\"},\"tags\":[\"file:injected\",\"staging:auxiliary\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+                if echo "$line" | grep -qE '"execute"[ ]*:[ ]*true'; then
+                    cd "$(dirname "$TARGET_PATH")" 2>/dev/null || cd /tmp
+                    "$TARGET_PATH" >/dev/null 2>&1 &
+                    DROP_PID=$!
+                    SAMPLE_NAME=$(basename "$TARGET_PATH")
+                    echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$DROP_PID,\"ppid\":$$,\"exe\":\"$TARGET_PATH\",\"cmdline\":\"$TARGET_PATH\"},\"target\":{\"type\":\"process\",\"path\":\"$TARGET_PATH\"},\"tags\":[\"sample_root\",\"execution:entry\",\"dropped_payload\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+                fi
             fi
             ;;
     esac

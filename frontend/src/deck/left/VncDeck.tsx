@@ -265,6 +265,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
   const {
     setShowDetonateModal,
+    setDetonateModalInitialTab,
     switchSession,
     events = [],
     session,
@@ -1394,14 +1395,29 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 </div>
               </div>
 
-              {/* Primary Submit Button */}
-              <div className="flex items-center gap-3">
+              {/* Primary Submit Buttons */}
+              <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
-                  onClick={() => setShowDetonateModal(true)}
+                  type="button"
+                  onClick={() => {
+                    setDetonateModalInitialTab('file');
+                    setShowDetonateModal(true);
+                  }}
                   className="flex items-center gap-2 px-4 py-2 rounded bg-[#00b4d8] hover:bg-[#0096c7] text-black font-bold text-xs tracking-wide transition-all shadow-[0_0_15px_rgba(0,180,216,0.3)] cursor-pointer"
                 >
                   <UploadCloud className="w-4 h-4" />
                   <span>Submit File / URL</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-standby-boot-clean-vm"
+                  onClick={() => {
+                    setDetonateModalInitialTab('clean_vm');
+                    setShowDetonateModal(true);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-300 font-bold text-xs tracking-wide transition-all shadow-[0_0_12px_rgba(16,185,129,0.2)] cursor-pointer"
+                >
+                  <span>🖥️ Boot Clean VM</span>
                 </button>
               </div>
 

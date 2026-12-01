@@ -13,3 +13,4 @@ export * from './DifferentialLaunchModal';
 export * from './MalwareFamilyModal';
 export * from './IntelFeedExportModal';
 export * from './AuthUnlockModal';
+export * from './DropPayloadModal';

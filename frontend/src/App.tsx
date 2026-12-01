@@ -274,7 +274,9 @@ const AppLayout: React.FC = () => {
   }, [navigate, location.pathname, setShowDetonateModal, setShowHotkeyHelpModal]);
 
   const handleDetonateSuccess = (data: any) => {
-    const sessId = data?.session_id || (data?.session && typeof data.session === 'object' ? data.session.id : undefined);
+    const sessId =
+      data?.session_id ||
+      (data?.session && typeof data.session === 'object' ? (data.session.session_id || data.session.id) : undefined);
     const sample = data?.sample_metadata || data?.sample;
     const isManual = Boolean(
       data?.manual_stop ||
