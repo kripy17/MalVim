@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -680,7 +681,9 @@ class HypervisorSession:
                 if self._process.stderr:
                     err_bytes = await self._process.stderr.read()
                     err_text = err_bytes.decode("utf-8", errors="replace").strip()
-                raise HypervisorError(f"QEMU failed to start (exit code {self._process.returncode}): {err_text}")
+                rc = self._process.returncode
+                self._close_process_transport()
+                raise HypervisorError(f"QEMU failed to start (exit code {rc}): {err_text}")
 
             self.status.state = SessionState.INTERACTING
             logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
@@ -1807,9 +1810,23 @@ class HypervisorSession:
                 if self.status.state.is_terminal:
                     break
 
+    def _close_process_transport(self) -> None:
+        """Close the subprocess transport explicitly while its event loop is running."""
+        proc = self._process
+        if proc is None:
+            return
+        transport = getattr(proc, "_transport", None)
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
+        self._process = None
+
     async def terminate(self, reason: str = "requested") -> None:
         """Teardown QEMU process cleanly and destroy ephemeral overlay."""
         if self.status.state.is_terminal:
+            self._close_process_transport()
             return
 
         self.status.state = SessionState.TERMINATING
@@ -1843,21 +1860,23 @@ class HypervisorSession:
                 pass
 
         # Terminate QEMU process
-        if self._process and self._process.returncode is None:
-            try:
-                self._process.terminate()
+        if self._process:
+            if self._process.returncode is None:
                 try:
-                    await asyncio.wait_for(
-                        self._process.wait(),
-                        timeout=settings.CLEANUP_GRACE_PERIOD_SEC,
-                    )
-                    logger.info("QEMU PID %d exited cleanly (SIGTERM)", self.status.qemu_pid)
-                except asyncio.TimeoutError:
-                    logger.warning("QEMU PID %d did not exit cleanly. Sending SIGKILL.", self.status.qemu_pid)
-                    self._process.kill()
-                    await self._process.wait()
-            except ProcessLookupError:
-                pass
+                    self._process.terminate()
+                    try:
+                        await asyncio.wait_for(
+                            self._process.wait(),
+                            timeout=settings.CLEANUP_GRACE_PERIOD_SEC,
+                        )
+                        logger.info("QEMU PID %d exited cleanly (SIGTERM)", self.status.qemu_pid)
+                    except asyncio.TimeoutError:
+                        logger.warning("QEMU PID %d did not exit cleanly. Sending SIGKILL.", self.status.qemu_pid)
+                        self._process.kill()
+                        await self._process.wait()
+                except ProcessLookupError:
+                    pass
+            self._close_process_transport()
 
         # Stop synthetic HTTP sink & HTTPS MitM proxy after QEMU exits so connections drop
         if self._http_sink:
@@ -1886,7 +1905,12 @@ class HypervisorSession:
 
         # Stop VirtIO reader
         if self._virtio_reader:
-            await self._virtio_reader.close()
+            try:
+                close_res = self._virtio_reader.close()
+                if inspect.isawaitable(close_res):
+                    await close_res
+            except Exception as err:
+                logger.warning("Error closing VirtIO reader: %s", err)
         if self._reader_task and not self._reader_task.done():
             self._reader_task.cancel()
             try:
@@ -1946,6 +1970,7 @@ class HypervisorSession:
                 self._process.kill()
             except ProcessLookupError:
                 pass
+        self._close_process_transport()
 
         if self.status.qemu_pid:
             try:
@@ -1989,6 +2014,7 @@ class HypervisorSession:
 
                 if self._process and self._process.returncode is not None:
                     exit_code = self._process.returncode
+                    self._close_process_transport()
                     logger.warning("QEMU exited unexpectedly with code %d for session %s", exit_code, self.session_id)
                     self.status.error_message = f"Hypervisor crashed or exited with code {exit_code}"
                     self.status.state = SessionState.FAILED
@@ -2267,6 +2293,7 @@ class SessionManager:
                         sid,
                         sess._process.returncode,
                     )
+                    sess._close_process_transport()
                     sess.status.state = SessionState.TERMINATED
                     sess.status.terminated_at_epoch = now
                     self._release_ports(sess.vnc_display)

@@ -18,8 +18,10 @@ from httpx import ASGITransport, AsyncClient
 EICAR_PAYLOAD = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 
-@pytest.fixture
-def temp_detonate_env():
+import pytest_asyncio
+
+@pytest_asyncio.fixture
+async def temp_detonate_env():
     """Create isolated test environment with temporary directory and mock base image."""
     tmpdir = Path(tempfile.mkdtemp(prefix="malvim_test_detonate_"))
     base_img = tmpdir / "base_linux.qcow2"
@@ -36,6 +38,8 @@ def temp_detonate_env():
     set_manager(manager)
 
     yield tmpdir, base_img, manager
+    await manager.shutdown_all()
+    await asyncio.sleep(0.05)
     shutil.rmtree(tmpdir, ignore_errors=True)
 
 

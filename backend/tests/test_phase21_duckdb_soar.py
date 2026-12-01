@@ -414,7 +414,10 @@ def test_case_bundle_tamper_detection() -> None:
         # Unpack, modify a file, and repack
         tamper_dir = Path(tmpdir) / "tamper_staging"
         with tarfile.open(bundle_path, "r:gz") as tar:
-            tar.extractall(tamper_dir)
+            try:
+                tar.extractall(tamper_dir, filter="data")
+            except TypeError:
+                tar.extractall(tamper_dir)
 
         # Mutate report.json
         (tamper_dir / "report.json").write_text(json.dumps({"tampered": True}))

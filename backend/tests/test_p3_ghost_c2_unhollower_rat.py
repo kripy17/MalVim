@@ -171,70 +171,80 @@ def test_rat_config_extractors():
 @pytest.mark.asyncio
 async def test_ghost_c2_endpoints():
     """Verify Ghost C2 sinkhole toggling, mock responses, and status inspection."""
+    import asyncio
+    from app.api.sessions import get_manager
+
     transport = ASGITransport(app=app)
+    sid: str | None = None
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Create a session
-        detonate_res = await client.post(
-            "/api/v1/sessions/detonate",
-            files={"file": ("malware_test.exe", create_synthetic_memory_mapped_pe(), "application/octet-stream")},
-            data={"os_profile": "windows_10", "timeout_sec": 300},
-        )
-        assert detonate_res.status_code == 201
-        sid = detonate_res.json()["session_id"]
+        try:
+            # Create a session
+            detonate_res = await client.post(
+                "/api/v1/sessions/detonate",
+                files={"file": ("malware_test.exe", create_synthetic_memory_mapped_pe(), "application/octet-stream")},
+                data={"os_profile": "windows_10", "timeout_sec": 300},
+            )
+            assert detonate_res.status_code == 201
+            sid = detonate_res.json()["session_id"]
 
-        # 1. Test Sinkhole toggle
-        sink_res = await client.post(
-            f"/api/v1/sessions/{sid}/network/sinkhole",
-            json={"indicator": "dead-c2-infrastructure.com", "action": "sinkhole"},
-        )
-        assert sink_res.status_code == 200
-        sink_data = sink_res.json()
-        assert sink_data["success"] is True
-        assert sink_data["status"] == "sinkholed"
-        assert "dead-c2-infrastructure.com" in sink_data["active_sinkholes"]
+            # 1. Test Sinkhole toggle
+            sink_res = await client.post(
+                f"/api/v1/sessions/{sid}/network/sinkhole",
+                json={"indicator": "dead-c2-infrastructure.com", "action": "sinkhole"},
+            )
+            assert sink_res.status_code == 200
+            sink_data = sink_res.json()
+            assert sink_data["success"] is True
+            assert sink_data["status"] == "sinkholed"
+            assert "dead-c2-infrastructure.com" in sink_data["active_sinkholes"]
 
-        # 2. Test Ghost C2 Status endpoint
-        status_res = await client.get(f"/api/v1/sessions/{sid}/network/ghost_c2")
-        assert status_res.status_code == 200
-        status_data = status_res.json()
-        assert status_data["enabled"] is True
-        assert "dead-c2-infrastructure.com" in status_data["active_sinkholes"]
+            # 2. Test Ghost C2 Status endpoint
+            status_res = await client.get(f"/api/v1/sessions/{sid}/network/ghost_c2")
+            assert status_res.status_code == 200
+            status_data = status_res.json()
+            assert status_data["enabled"] is True
+            assert "dead-c2-infrastructure.com" in status_data["active_sinkholes"]
 
-        # 3. Test Mock Response Injection
-        mock_res = await client.post(
-            f"/api/v1/sessions/{sid}/network/mock_response",
-            json={
-                "stream_id": "dead-c2-infrastructure.com",
-                "body_text": '{"task":"terminate","delay":0}',
-                "content_type": "application/json",
-                "status_code": 200,
-            },
-        )
-        assert mock_res.status_code == 200
-        mock_data = mock_res.json()
-        assert mock_data["success"] is True
-        assert mock_data["status_code"] == 200
+            # 3. Test Mock Response Injection
+            mock_res = await client.post(
+                f"/api/v1/sessions/{sid}/network/mock_response",
+                json={
+                    "stream_id": "dead-c2-infrastructure.com",
+                    "body_text": '{"task":"terminate","delay":0}',
+                    "content_type": "application/json",
+                    "status_code": 200,
+                },
+            )
+            assert mock_res.status_code == 200
+            mock_data = mock_res.json()
+            assert mock_data["success"] is True
+            assert mock_data["status_code"] == 200
 
-        # 4. Test RAT Config extraction endpoint
-        rat_res = await client.get(f"/api/v1/sessions/{sid}/rat_config")
-        assert rat_res.status_code == 200
-        rat_data = rat_res.json()
-        # The synthetic PE has AsyncRAT strings embedded in its .data section!
-        assert rat_data["detected"] is True
-        assert rat_data["family"] == "AsyncRAT"
-        assert "103.224.182.251" in rat_data["c2_servers"]
+            # 4. Test RAT Config extraction endpoint
+            rat_res = await client.get(f"/api/v1/sessions/{sid}/rat_config")
+            assert rat_res.status_code == 200
+            rat_data = rat_res.json()
+            # The synthetic PE has AsyncRAT strings embedded in its .data section!
+            assert rat_data["detected"] is True
+            assert rat_data["family"] == "AsyncRAT"
+            assert "103.224.182.251" in rat_data["c2_servers"]
 
-        # 5. Test PE Carve endpoint
-        carve_res = await client.get(f"/api/v1/sessions/{sid}/processes/1000/carve_pe?address=0x00400000")
-        assert carve_res.status_code == 200
-        assert carve_res.headers["content-type"] == "application/vnd.microsoft.portable-executable"
-        pe_bytes = carve_res.content
-        assert pe_bytes[:2] == b"MZ"
+            # 5. Test PE Carve endpoint
+            carve_res = await client.get(f"/api/v1/sessions/{sid}/processes/1000/carve_pe?address=0x00400000")
+            assert carve_res.status_code == 200
+            assert carve_res.headers["content-type"] == "application/vnd.microsoft.portable-executable"
+            pe_bytes = carve_res.content
+            assert pe_bytes[:2] == b"MZ"
 
-        # 6. Release sinkhole
-        rel_res = await client.post(
-            f"/api/v1/sessions/{sid}/network/sinkhole",
-            json={"indicator": "dead-c2-infrastructure.com", "action": "release"},
-        )
-        assert rel_res.status_code == 200
-        assert rel_res.json()["status"] == "released"
+            # 6. Release sinkhole
+            rel_res = await client.post(
+                f"/api/v1/sessions/{sid}/network/sinkhole",
+                json={"indicator": "dead-c2-infrastructure.com", "action": "release"},
+            )
+            assert rel_res.status_code == 200
+            assert rel_res.json()["status"] == "released"
+        finally:
+            if sid:
+                await client.post(f"/api/v1/sessions/{sid}/terminate")
+            await get_manager().shutdown_all()
+            await asyncio.sleep(0.05)

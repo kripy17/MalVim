@@ -6,11 +6,15 @@ and never pollute the analyst's persistent Threat Vault database (~/.malvim/vaul
 
 from __future__ import annotations
 
+import asyncio
+import gc
+import inspect
 import os
 from pathlib import Path
-from typing import Generator
+from typing import AsyncGenerator, Generator
 
 import pytest
+import pytest_asyncio
 
 from app.core.config import settings
 from app.db.vault import ThreatVault
@@ -42,3 +46,27 @@ def isolate_test_vault(tmp_path_factory: pytest.TempPathFactory) -> Generator[Pa
 
     ThreatVault.reset_instance()
     AuditLogger.reset_instance()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_sessions_per_async_test(request: pytest.FixtureRequest) -> AsyncGenerator[None, None]:
+    """Terminate active API-manager sessions before async test event loops tear down."""
+    yield
+    if inspect.iscoroutinefunction(request.function):
+        from app.api import sessions as api_sessions
+
+        mgr = getattr(api_sessions, "_manager", None)
+        if mgr is not None:
+            for sess in list(getattr(mgr, "_sessions", {}).values()):
+                if hasattr(sess, "_close_process_transport"):
+                    try:
+                        sess._close_process_transport()
+                    except Exception:
+                        pass
+            try:
+                await mgr.shutdown_all()
+            except Exception:
+                pass
+            mgr._sessions.clear()
+        await asyncio.sleep(0)
+        gc.collect()
