@@ -950,12 +950,13 @@
     .net-table-container {
       flex: 1;
       overflow-y: auto;
+      overflow-x: auto;
     }
 
     .net-dense-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 11px;
+      font-size: 10.5px;
       font-family: var(--font-mono);
     }
 
@@ -963,17 +964,18 @@
       background: #0a1b2d;
       color: #5a7d9f;
       text-align: left;
-      padding: 5px 8px;
+      padding: 4px 6px;
       font-weight: 600;
       position: sticky;
       top: 0;
       border-bottom: 1px solid #143554;
-      font-size: 10.5px;
+      font-size: 10px;
       z-index: 5;
+      white-space: nowrap;
     }
 
     .net-dense-table td {
-      padding: 4px 8px;
+      padding: 4px 6px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.03);
       color: #c0d8ef;
       white-space: nowrap;

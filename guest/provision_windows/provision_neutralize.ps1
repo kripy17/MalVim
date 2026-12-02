@@ -92,9 +92,12 @@ powercfg /change monitor-timeout-ac 0
 powercfg /change disk-timeout-ac 0
 powercfg /hibernate off
 
-# 6. Disable Host Windows Firewall for Transparent SLIRP Sink Ingestion
-Write-Host "[*] Disabling guest firewall to permit transparent SLIRP sink captures..." -ForegroundColor Yellow
+# 6. Disable Host Windows Firewall & Enable Remote Desktop (RDP Bridge)
+Write-Host "[*] Disabling guest firewall and enabling Remote Desktop (3389)..." -ForegroundColor Yellow
 Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Type DWord -Force
+Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Type DWord -Force
+Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
 
 # 7. Configure Automated Desktop Logon for malvim user
 Write-Host "[*] Configuring registry auto-logon for 'malvim' user..." -ForegroundColor Yellow

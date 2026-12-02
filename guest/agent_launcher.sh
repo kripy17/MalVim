@@ -35,6 +35,19 @@ if [ -f /mnt/guest/ca.crt ]; then
     fi
 fi
 
+# Ensure Direct SSH Bridge (port 22 -> host loopback) is configured and running
+if [ -x /usr/sbin/sshd ]; then
+    mkdir -p /etc/ssh/sshd_config.d /var/empty /run 2>/dev/null || true
+    printf "PermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication yes\n" > /etc/ssh/sshd_config.d/99-openware.conf 2>/dev/null || true
+    if grep -qE '^root:[!*]' /etc/shadow 2>/dev/null; then
+        echo "root:malvim" | chpasswd 2>/dev/null || true
+    fi
+    [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null 2>&1 || true
+    if [ ! -f /run/sshd.pid ] || ! kill -0 "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null; then
+        /usr/sbin/sshd >/dev/null 2>&1 || true
+    fi
+fi
+
 # Locate the VirtIO channel with retry loop
 PORT=""
 for i in $(seq 1 30); do

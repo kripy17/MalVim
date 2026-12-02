@@ -17,6 +17,7 @@ import sys
 DEFAULT_USER_DATA = """#cloud-config
 preserve_hostname: false
 manage_etc_hosts: true
+ssh_pwauth: true
 bootcmd:
   - mkdir -p /etc/systemd/system/getty@tty1.service.d
   - printf "[Service]\\nExecStart=\\nExecStart=-/sbin/agetty --autologin root --noclear %%I 38400 linux\\n" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
@@ -24,13 +25,19 @@ bootcmd:
 users:
   - name: root
     lock_passwd: false
-    plain_text_passwd: root
+    plain_text_passwd: malvim
     shell: /bin/bash
 chpasswd:
   list: |
-    root:root
+    root:malvim
   expire: false
 write_files:
+  - path: /etc/ssh/sshd_config.d/99-openware.conf
+    permissions: '0644'
+    content: |
+      PermitRootLogin yes
+      PasswordAuthentication yes
+      KbdInteractiveAuthentication yes
   - path: /root/.hushlogin
     permissions: '0644'
     content: ''
@@ -125,6 +132,7 @@ runcmd:
   - systemctl daemon-reload
   - systemctl restart getty@tty1.service || true
   - chmod +x /usr/local/bin/agent_launcher.sh || true
+  - systemctl restart ssh || systemctl restart sshd || true
   - systemctl enable --now malvim-agent.service
   - systemctl restart malvim-agent.service || true
 """

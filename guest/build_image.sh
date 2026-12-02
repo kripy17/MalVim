@@ -102,6 +102,19 @@ if [ -f /mnt/guest/ca.crt ]; then
     update-ca-certificates 2>/dev/null || true
 fi
 
+# Ensure Direct SSH Bridge (port 22 -> host loopback) is configured and running
+if [ -x /usr/sbin/sshd ]; then
+    mkdir -p /etc/ssh/sshd_config.d /var/empty /run 2>/dev/null || true
+    printf "PermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication yes\n" > /etc/ssh/sshd_config.d/99-openware.conf 2>/dev/null || true
+    if grep -qE '^root:[!*]' /etc/shadow 2>/dev/null; then
+        echo "root:malvim" | chpasswd 2>/dev/null || true
+    fi
+    [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null 2>&1 || true
+    if [ ! -f /run/sshd.pid ] || ! kill -0 "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null; then
+        /usr/sbin/sshd >/dev/null 2>&1 || true
+    fi
+fi
+
 PORT=""
 for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
     if [ -e "$p" ]; then
@@ -282,21 +295,29 @@ EOF
   debugfs -w -R "write ${TMP_DIR}/extlinux.conf boot/extlinux.conf" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif boot/extlinux.conf mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
 
+  debugfs -w -R "rm usr/local/bin/agent.py" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${SCRIPT_DIR}/agent.py usr/local/bin/agent.py" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif usr/local/bin/agent.py mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
 
+  debugfs -w -R "rm usr/local/bin/agent_launcher.sh" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${TMP_DIR}/agent_launcher.sh usr/local/bin/agent_launcher.sh" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif usr/local/bin/agent_launcher.sh mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
 
+  debugfs -w -R "rm usr/local/bin/agent_shell.sh" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${TMP_DIR}/agent_shell.sh usr/local/bin/agent_shell.sh" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif usr/local/bin/agent_shell.sh mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
 
-  # Disable slow cloud-init, ssh keygen, and chronyd services for sub-2s boot
+  printf "PermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication yes\n" > "${TMP_DIR}/99-openware.conf"
+  debugfs -w -R "rm etc/ssh/sshd_config.d/99-openware.conf" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/99-openware.conf etc/ssh/sshd_config.d/99-openware.conf" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/ssh/sshd_config.d/99-openware.conf mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "symlink etc/runlevels/default/sshd /etc/init.d/sshd" "${RAW_IMG}" >/dev/null 2>&1 || true
+
+  # Disable slow cloud-init and chronyd services for sub-2s boot (keep sshd enabled for Direct Access Bridge)
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-early" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-main" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-final" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "rm etc/runlevels/boot/tiny-cloud-boot" "${RAW_IMG}" >/dev/null 2>&1 || true
-  debugfs -w -R "rm etc/runlevels/default/sshd" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "rm etc/runlevels/default/chronyd" "${RAW_IMG}" >/dev/null 2>&1 || true
 
   e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true

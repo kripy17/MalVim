@@ -3746,15 +3746,84 @@ async def get_session_ssh_info(session_id: str) -> dict[str, Any]:
     if not ssh_port:
         ssh_port = 2200 + getattr(session, "vnc_display", 0)
 
-    user = "root" if "alpine" in str(getattr(session, "os_profile", "")).lower() else "user"
+    user = "root"
     return {
         "session_id": session_id,
         "host": "127.0.0.1",
         "port": ssh_port,
         "user": user,
+        "password_hint": "malvim",
         "ssh_command": f"ssh -p {ssh_port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null {user}@127.0.0.1",
         "state": getattr(session.status, "state", "running"),
         "is_running": getattr(session, "is_running", True),
+    }
+
+
+async def _probe_bridge_reachability(host: str, port: int, protocol: str) -> bool:
+    """Probe a host-loopback guest portforwarding bridge without blocking the event loop."""
+    if port <= 0:
+        return False
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=1.0)
+        if protocol == "ssh":
+            try:
+                banner = await asyncio.wait_for(reader.read(64), timeout=0.9)
+            except TimeoutError:
+                return False
+            return banner.startswith(b"SSH-")
+        # For RDP / other protocols wrapped by QEMU SLIRP: SLIRP closes immediately (EOF b"")
+        # or resets if guest port 3389 isn't listening; timeout without EOF means listening.
+        try:
+            probe = await asyncio.wait_for(reader.read(32), timeout=0.3)
+        except TimeoutError:
+            return True
+        return len(probe) > 0
+    except (OSError, ConnectionError, TimeoutError):
+        return False
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+
+@router.get("/{session_id}/connect/status")
+async def get_session_connect_status(session_id: str) -> dict[str, Any]:
+    """Probe direct SSH/RDP bridge reachability for the active guest session."""
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found or not active")
+
+    os_profile = str(getattr(session, "os_profile", "linux_alpine")).lower()
+    is_win = "win" in os_profile
+    protocol = "rdp" if is_win else "ssh"
+    host = "127.0.0.1"
+    if is_win:
+        port = getattr(session, "rdp_port", 0) or getattr(session.status, "rdp_port", 0)
+        if not port:
+            port = 33890 + getattr(session, "vnc_display", 0)
+        user = "Administrator"
+    else:
+        port = getattr(session, "ssh_port", 0) or getattr(session.status, "ssh_port", 0)
+        if not port:
+            port = 2200 + getattr(session, "vnc_display", 0)
+        user = "root"
+
+    reachable = await _probe_bridge_reachability(host, int(port), protocol)
+    return {
+        "session_id": session_id,
+        "os_profile": os_profile,
+        "protocol": protocol,
+        "host": host,
+        "port": int(port),
+        "user": user,
+        "password_hint": "malvim",
+        "reachable": reachable,
+        "state": str(getattr(session.status, "state", "running")),
     }
 
 

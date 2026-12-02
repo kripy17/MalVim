@@ -201,9 +201,42 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [showQuickCmdDrawer, setShowQuickCmdDrawer] = useState<boolean>(false);
   const [isDirectAccessOpen, setIsDirectAccessOpen] = useState<boolean>(false);
   const [copiedSsh, setCopiedSsh] = useState<boolean>(false);
+  const [bridgeStatus, setBridgeStatus] = useState<{
+    protocol: 'ssh' | 'rdp';
+    host: string;
+    port: number;
+    user: string;
+    password_hint: string;
+    reachable: boolean;
+  } | null>(null);
+  const [bridgeLoading, setBridgeLoading] = useState<boolean>(false);
   const directAccessRef = useRef<HTMLDivElement>(null);
 
-  // Close direct access popup on click outside
+  const isWindowsGuest = useMemo(
+    () => String(osProfile || '').toLowerCase().includes('win'),
+    [osProfile]
+  );
+
+  const fetchBridgeStatus = useCallback(async () => {
+    if (!sessionId || sessionId === 'standby') {
+      setBridgeStatus(null);
+      return;
+    }
+    setBridgeLoading(true);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/connect/status`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setBridgeStatus(data);
+      }
+    } catch {
+      // ignore probe failure
+    } finally {
+      setBridgeLoading(false);
+    }
+  }, [sessionId]);
+
+  // Close direct access popup on click outside + live probe while open
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (directAccessRef.current && !directAccessRef.current.contains(e.target as Node)) {
@@ -212,11 +245,17 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     };
     if (isDirectAccessOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      fetchBridgeStatus();
+      const iv = window.setInterval(fetchBridgeStatus, 4000);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        window.clearInterval(iv);
+      };
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isDirectAccessOpen]);
+  }, [isDirectAccessOpen, fetchBridgeStatus]);
 
   const handleDownloadRdp = () => {
     if (!sessionId || sessionId === 'standby') {
@@ -229,7 +268,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast('Downloaded .RDP profile (Host loopback 127.0.0.1)');
+    showToast('Downloaded .RDP profile (127.0.0.1 · User: Administrator / Pass: malvim)');
     setIsDirectAccessOpen(false);
   };
 
@@ -238,29 +277,24 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       showToast('Direct SSH requires an active detonation session');
       return;
     }
+    let cmd = `ssh -p ${bridgeStatus?.port || 2200} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1`;
     try {
       const resp = await fetch(`/api/v1/sessions/${sessionId}/connect/ssh`);
       if (resp.ok) {
         const data = await resp.json();
-        await navigator.clipboard.writeText(data.ssh_command);
-        setCopiedSsh(true);
-        setTimeout(() => setCopiedSsh(false), 2000);
-        showToast(`Copied SSH Command: ${data.ssh_command}`);
-      } else {
-        const cmd = `ssh -p 2200 -o StrictHostKeyChecking=no root@127.0.0.1`;
-        await navigator.clipboard.writeText(cmd);
-        setCopiedSsh(true);
-        setTimeout(() => setCopiedSsh(false), 2000);
-        showToast(`Copied SSH Command: ${cmd}`);
+        cmd = data.ssh_command || cmd;
       }
     } catch {
-      const cmd = `ssh -p 2200 -o StrictHostKeyChecking=no root@127.0.0.1`;
-      await navigator.clipboard.writeText(cmd);
-      setCopiedSsh(true);
-      setTimeout(() => setCopiedSsh(false), 2000);
-      showToast(`Copied SSH Command: ${cmd}`);
+      // use fallback command
     }
-    setIsDirectAccessOpen(false);
+    try {
+      await navigator.clipboard.writeText(cmd);
+    } catch {
+      // clipboard blocked fallback
+    }
+    setCopiedSsh(true);
+    setTimeout(() => setCopiedSsh(false), 2000);
+    showToast(`Copied SSH Command (${cmd}) · Password: ${bridgeStatus?.password_hint || 'malvim'}`);
   };
 
   const {
@@ -1750,63 +1784,123 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             </button>
 
             {isDirectAccessOpen && (
-              <div className="absolute bottom-full right-0 mb-2 w-72 bg-[#06101e] border border-cyan-500/40 rounded-lg shadow-2xl p-2.5 z-50 text-slate-200 text-xs backdrop-blur-md">
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-cyan-900/50">
-                  <span className="font-mono font-bold text-[11px] text-cyan-300 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" /> Direct Bridge (127.0.0.1)
+              <div
+                id="popover-direct-access"
+                className="absolute bottom-full right-0 mb-2 w-80 bg-[#030712] border border-cyan-500/40 rounded-lg shadow-2xl p-2.5 z-50 text-slate-200 text-xs backdrop-blur-md"
+              >
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-cyan-900/50 gap-1.5">
+                  <span className="font-mono font-bold text-[11px] text-cyan-300 flex items-center gap-1.5 whitespace-nowrap">
+                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    <span>Direct Bridge (127.0.0.1)</span>
                   </span>
-                  <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Host Loopback
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span
+                      data-testid="bridge-reachability-pill"
+                      className={`text-[9px] px-1.5 py-0.5 rounded font-mono border whitespace-nowrap ${
+                        !sessionId || sessionId === 'standby'
+                          ? 'bg-slate-900 text-slate-400 border-slate-700'
+                          : bridgeLoading && !bridgeStatus
+                          ? 'bg-cyan-950/60 text-cyan-300 border-cyan-700/50'
+                          : bridgeStatus?.reachable
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {!sessionId || sessionId === 'standby'
+                        ? '○ Standby'
+                        : bridgeLoading && !bridgeStatus
+                        ? '⏳ Probing...'
+                        : bridgeStatus?.reachable
+                        ? '🟢 Listening'
+                        : '🟡 Booting/Unreachable'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={fetchBridgeStatus}
+                      disabled={bridgeLoading || !sessionId || sessionId === 'standby'}
+                      className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-cyan-300 disabled:opacity-40 cursor-pointer"
+                      title="Re-probe bridge reachability"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${bridgeLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
-                  {/* Windows RDP */}
-                  <div className="bg-[#0b1b2d] p-2 rounded border border-[#16385a] hover:border-cyan-500/40 transition-colors">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-slate-100 flex items-center gap-1 text-[11px]">
-                        🖥️ Windows RDP
-                      </span>
-                      <span className="font-mono text-[9px] text-cyan-400">Port 3389</span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 mb-2 leading-tight">
-                      Native 60 FPS remote desktop via mstsc.exe or Remmina.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleDownloadRdp}
-                      className="w-full flex items-center justify-center gap-1.5 py-1 px-2 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-[10px] font-bold shadow transition-all"
-                    >
-                      <Download className="w-3 h-3" />
-                      Download .RDP Profile
-                    </button>
-                  </div>
+                  {/* Primary OS-Matched Direct Access Card */}
+                  {!isWindowsGuest ? (
+                    <>
+                      <div className="bg-[#0a1320] p-2.5 rounded border border-emerald-500/40 transition-colors">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-semibold text-slate-100 flex items-center gap-1 text-[11px]">
+                            🔑 Linux Shell SSH
+                          </span>
+                          <span className="font-mono text-[9.5px] text-emerald-300 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-500/30">
+                            127.0.0.1:{bridgeStatus?.port ?? 2200}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] font-mono text-slate-300 mb-1.5 bg-[#030712] px-2 py-1 rounded border border-[#143554]">
+                          <span>User: <strong className="text-cyan-300">{bridgeStatus?.user || 'root'}</strong></span>
+                          <span className="text-slate-600">·</span>
+                          <span>Pass: <strong className="text-amber-300">{bridgeStatus?.password_hint || 'malvim'}</strong></span>
+                        </div>
+                        <div className="text-[9.5px] font-mono text-cyan-200/80 bg-[#030712] px-2 py-1 rounded border border-[#143554] mb-2 truncate" title={`ssh -p ${bridgeStatus?.port ?? 2200} ${bridgeStatus?.user || 'root'}@127.0.0.1`}>
+                          ssh -p {bridgeStatus?.port ?? 2200} {bridgeStatus?.user || 'root'}@127.0.0.1
+                        </div>
+                        <button
+                          type="button"
+                          id="btn-copy-ssh-cmd"
+                          onClick={handleCopySsh}
+                          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-700/80 hover:bg-emerald-600 text-white font-mono text-[10px] font-bold shadow transition-all cursor-pointer"
+                        >
+                          {copiedSsh ? <Check className="w-3 h-3 text-white" /> : <Copy className="w-3 h-3" />}
+                          {copiedSsh ? 'Copied SSH Command!' : 'Copy SSH Command'}
+                        </button>
+                      </div>
 
-                  {/* Linux SSH */}
-                  <div className="bg-[#0b1b2d] p-2 rounded border border-[#16385a] hover:border-emerald-500/40 transition-colors">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-slate-100 flex items-center gap-1 text-[11px]">
-                        🔑 Linux Shell SSH
-                      </span>
-                      <span className="font-mono text-[9px] text-emerald-400">Port 22</span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 mb-2 leading-tight">
-                      Direct raw shell access via local terminal SSH client.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleCopySsh}
-                      className="w-full flex items-center justify-center gap-1.5 py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/40 font-mono text-[10px] font-bold shadow transition-all"
-                    >
-                      {copiedSsh ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                      {copiedSsh ? 'Copied SSH Command!' : 'Copy SSH Command'}
-                    </button>
-                  </div>
+                      <div className="px-2 py-1 rounded bg-[#070d16] border border-slate-800/80 flex items-center justify-between text-[9.5px] text-slate-500">
+                        <span>🖥️ Windows RDP</span>
+                        <span>Windows guests only</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="bg-[#0a1320] p-2.5 rounded border border-cyan-500/40 transition-colors">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-semibold text-slate-100 flex items-center gap-1 text-[11px]">
+                            🖥️ Windows RDP
+                          </span>
+                          <span className="font-mono text-[9.5px] text-cyan-300 bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-500/30">
+                            127.0.0.1:{bridgeStatus?.port ?? 33890}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] font-mono text-slate-300 mb-2 bg-[#030712] px-2 py-1 rounded border border-[#143554]">
+                          <span>User: <strong className="text-cyan-300">{bridgeStatus?.user || 'Administrator'}</strong></span>
+                          <span className="text-slate-600">·</span>
+                          <span>Pass: <strong className="text-amber-300">{bridgeStatus?.password_hint || 'malvim'}</strong></span>
+                        </div>
+                        <button
+                          type="button"
+                          id="btn-download-rdp"
+                          onClick={handleDownloadRdp}
+                          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-[10px] font-bold shadow transition-all cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          Download .RDP Profile
+                        </button>
+                      </div>
+
+                      <div className="px-2 py-1 rounded bg-[#070d16] border border-slate-800/80 flex items-center justify-between text-[9.5px] text-slate-500">
+                        <span>🔑 Linux Shell SSH</span>
+                        <span>Linux guests only</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="mt-2 pt-1.5 border-t border-[#16385a] flex items-center justify-between text-[9px] text-slate-400">
-                  <span>🔒 Isolated sandbox network</span>
-                  <span className="text-cyan-400/80 font-mono">MalVim Guard</span>
+                  <span>🔒 Isolated host loopback</span>
+                  <span className="text-cyan-400/80 font-mono">OpenWare Guard</span>
                 </div>
               </div>
             )}
