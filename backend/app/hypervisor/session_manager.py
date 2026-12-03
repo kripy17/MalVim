@@ -220,6 +220,7 @@ class HypervisorSession:
             duration_sec=-1 if is_manual else config.timeout_sec,
             is_manual_stop=is_manual,
             os_profile=config.os_profile,
+            sample_name=config.sample_path.name if config.sample_path else None,
         )
 
         self.os_profile = config.os_profile
@@ -239,6 +240,7 @@ class HypervisorSession:
         self.irc_sink_port = 20000 + (vnc_display % 200) * 10 + 2
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
+        self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
         self.agent_tcp_port = 25000 + (vnc_display % 200)
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
@@ -316,6 +318,7 @@ class HypervisorSession:
         self.irc_sink_port = 20000 + (vnc_display % 200) * 10 + 2
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
+        self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
         self.agent_tcp_port = 25000 + (vnc_display % 200)
 
         self.status.vnc_display = vnc_display
@@ -457,6 +460,7 @@ class HypervisorSession:
                 f",guestfwd=tcp:192.168.100.2:21-tcp:127.0.0.1:{self.ftp_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:6667-tcp:127.0.0.1:{self.irc_sink_port}"
                 f",guestfwd=tcp:192.168.100.2:445-tcp:127.0.0.1:{self.smb_sink_port}"
+                f",guestfwd=tcp:192.168.100.2:4444-tcp:127.0.0.1:{self.raw_c2_port}"
             )
             # Direct Guest Access Bridge (SSH & RDP) strictly on host loopback 127.0.0.1
             is_win = "win" in str(self.os_profile).lower()
@@ -627,6 +631,7 @@ class HypervisorSession:
                         irc_port=self.irc_sink_port,
                         ftp_port=self.ftp_sink_port,
                         smb_port=self.smb_sink_port,
+                        raw_c2_port=self.raw_c2_port,
                     )
                     await self._fake_services.start_all()
 
@@ -644,6 +649,8 @@ class HypervisorSession:
                     p = Path(self.config.sample_path)
                     self.sample_name = self.sample_name or p.name
                     self.sample_bytes = self.sample_bytes or p.read_bytes()
+                if self.sample_name and not self.status.sample_name:
+                    self.status.sample_name = self.sample_name
 
                 sample_payload = None
                 if self.sample_name and self.sample_bytes:

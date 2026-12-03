@@ -831,6 +831,136 @@ class SmbSinkServer:
                 pass
 
 
+class RawC2SinkServer:
+    """Catch-all async TCP sink capturing raw non-HTTP/SMTP/IRC/FTP/SMB C2 traffic & reverse shells."""
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        session_id: str = "",
+        artifacts_dir: Path | None = None,
+        on_event: Callable[[GuestEvent, NetworkSinkEntry], None] | None = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.session_id = session_id
+        self.artifacts_dir = artifacts_dir or Path(f"/tmp/malvim_artifacts_{session_id or 'default'}")
+        self.on_event = on_event
+        self.server: asyncio.Server | None = None
+        self.captured_connections: list[dict[str, Any]] = []
+        self._active_writers: set[asyncio.StreamWriter] = set()
+
+    async def start(self) -> int:
+        """Start catch-all TCP C2 listener and return bound host loopback port."""
+        self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        self.server = await asyncio.start_server(self._handle_client, self.host, self.port)
+        self.port = self.server.sockets[0].getsockname()[1]
+        logger.info("Raw C2 Catch-All Sink bound on %s:%d", self.host, self.port)
+        return self.port
+
+    async def stop(self) -> None:
+        """Close listening socket and any active client writers cleanly."""
+        for writer in list(self._active_writers):
+            try:
+                writer.close()
+            except Exception:
+                pass
+        if self.server:
+            self.server.close()
+            try:
+                await asyncio.wait_for(self.server.wait_closed(), timeout=2.0)
+            except Exception:
+                pass
+            self.server = None
+
+    async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        client_addr = writer.get_extra_info("peername")
+        client_ip = client_addr[0] if client_addr else "127.0.0.1"
+        self._active_writers.add(writer)
+        logger.info("RawC2SinkServer accepted client=%s port=%d", client_ip, self.port)
+
+        try:
+            # Keep the stream open across QEMU SLIRP's persistent guestfwd pre-connect
+            # so boot-time setup emits no spurious 0B events and real C2 bursts trigger immediately.
+            while True:
+                raw_bytes = await reader.read(8192)
+                if not raw_bytes:
+                    break
+
+                ascii_preview = "".join(
+                    chr(b) if (32 <= b <= 126 or b in (9, 10, 13)) else "."
+                    for b in raw_bytes[:512]
+                ).strip()
+                hex_preview = raw_bytes[:128].hex()
+                logger.info(
+                    "RawC2SinkServer captured %dB from client=%s port=%d preview=%r",
+                    len(raw_bytes),
+                    client_ip,
+                    self.port,
+                    raw_bytes[:64],
+                )
+
+                record = {
+                    "client_ip": client_ip,
+                    "port": self.port,
+                    "size_bytes": len(raw_bytes),
+                    "ascii_preview": ascii_preview,
+                    "hex_preview": hex_preview,
+                    "timestamp_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+                self.captured_connections.append(record)
+
+                if self.on_event:
+                    event = GuestEvent(
+                        session_id=self.session_id or "default",
+                        timestamp_ns=time.time_ns(),
+                        category="network",
+                        action="connect",
+                        actor=ActorInfo(pid=0, exe=f"raw_c2:{client_ip}"),
+                        target=EventTarget(
+                            type="network",
+                            path=f"tcp://{client_ip}:{self.port}",
+                            addr=f"{client_ip}:{self.port}",
+                            port=self.port,
+                            protocol="tcp",
+                            details=record,
+                        ),
+                        tags=["network:c2_raw", "C2", "T1071.001"],
+                        severity="malicious",
+                        source="raw_c2_sink",
+                    )
+                    sink_entry = NetworkSinkEntry(
+                        id=f"rawc2_{str(uuid.uuid4())[:8]}",
+                        timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        type="raw_tcp",
+                        method="TCP",
+                        path="192.168.100.2:4444",
+                        request=ascii_preview or f"RAW_TCP_DATA ({len(raw_bytes)}B)",
+                        request_body=ascii_preview,
+                        response="ACK|OK",
+                        response_body="ACK|OK",
+                        bytes=len(raw_bytes),
+                        status="intercepted",
+                        threat_score=85,
+                        ioc_type="raw_c2_tcp",
+                        process_name="guest_c2",
+                    )
+                    self.on_event(event, sink_entry)
+
+                writer.write(b"ACK|OK\n")
+                await writer.drain()
+        except Exception as exc:
+            logger.warning("Raw C2 sink client error: %s", exc)
+        finally:
+            self._active_writers.discard(writer)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+
 class FakeServicesManager:
     """Orchestrates ephemeral pure-Python protocol sinks for a sandbox detonation session."""
 
@@ -843,6 +973,7 @@ class FakeServicesManager:
         irc_port: int = 0,
         ftp_port: int = 0,
         smb_port: int = 0,
+        raw_c2_port: int = 0,
     ) -> None:
         self.session_id = session_id
         self.artifacts_dir = artifacts_dir or Path(f"/tmp/malvim_artifacts_{session_id}")
@@ -852,11 +983,13 @@ class FakeServicesManager:
         self.irc_sink: IrcSinkServer | None = None
         self.ftp_sink: FtpSinkServer | None = None
         self.smb_sink: SmbSinkServer | None = None
+        self.raw_c2_sink: RawC2SinkServer | None = None
 
         self.smtp_port = smtp_port
         self.irc_port = irc_port
         self.ftp_port = ftp_port
         self.smb_port = smb_port
+        self.raw_c2_port = raw_c2_port
 
     async def start_all(self, host: str = "127.0.0.1") -> dict[str, int]:
         """Start all simulated protocol listeners and return their allocated ports."""
@@ -894,11 +1027,21 @@ class FakeServicesManager:
         )
         self.smb_port = await self.smb_sink.start()
 
+        self.raw_c2_sink = RawC2SinkServer(
+            host=host,
+            port=self.raw_c2_port,
+            session_id=self.session_id,
+            artifacts_dir=self.artifacts_dir,
+            on_event=self.on_event,
+        )
+        self.raw_c2_port = await self.raw_c2_sink.start()
+
         return {
             "smtp": self.smtp_port,
             "irc": self.irc_port,
             "ftp": self.ftp_port,
             "smb": self.smb_port,
+            "raw_c2": self.raw_c2_port,
         }
 
     async def stop_all(self) -> None:
@@ -912,6 +1055,8 @@ class FakeServicesManager:
             tasks.append(self.ftp_sink.stop())
         if self.smb_sink:
             tasks.append(self.smb_sink.stop())
+        if self.raw_c2_sink:
+            tasks.append(self.raw_c2_sink.stop())
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -921,6 +1066,7 @@ class FakeServicesManager:
         return {
             "smtp_messages": len(self.smtp_sink.captured_messages) if self.smtp_sink else 0,
             "irc_messages": len(self.irc_sink.captured_messages) if self.irc_sink else 0,
+            "raw_c2_connections": len(self.raw_c2_sink.captured_connections) if self.raw_c2_sink else 0,
             "captured_credentials": (
                 (self.smtp_sink.captured_credentials if self.smtp_sink else [])
                 + (self.ftp_sink.captured_credentials if self.ftp_sink else [])
@@ -935,5 +1081,6 @@ class FakeServicesManager:
                 "irc": self.irc_port,
                 "ftp": self.ftp_port,
                 "smb": self.smb_port,
+                "raw_c2": self.raw_c2_port,
             },
         }

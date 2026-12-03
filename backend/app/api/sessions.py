@@ -262,6 +262,7 @@ async def detonate_sample(
         session.static_result = static_result
         session.preflight_report = preflight_report
         session.sample_name = filename
+        session.status.sample_name = filename
         session.sample_bytes = content
 
         # Register any preflight child payloads from complex archives, containers, emails, or HTML smuggling
@@ -457,6 +458,7 @@ async def detonate_url_endpoint(
         session.client_mode = client_mode
         session.static_result = static_result
         session.sample_name = "url_launcher.sh"
+        session.status.sample_name = clean_url or "url_launcher.sh"
         session.sample_bytes = launcher_content
 
         if session.status.state == SessionState.QUEUED:
@@ -564,8 +566,25 @@ async def get_session(session_id: str) -> dict[str, Any]:
     manager = get_manager()
     session = manager.get_session(session_id)
     if session:
+        resolved_sample_name = (
+            getattr(session, "sample_name", None)
+            or getattr(session.status, "sample_name", None)
+            or (session.config.sample_path.name if getattr(session.config, "sample_path", None) else None)
+        )
+        if resolved_sample_name:
+            session.status.sample_name = resolved_sample_name
+        static_res = getattr(session, "static_result", None)
+        sample_hashes = getattr(static_res, "hashes", {}) if static_res else {}
+        sample_size = (
+            getattr(static_res, "size_bytes", 0)
+            if static_res
+            else len(getattr(session, "sample_bytes", None) or b"")
+        )
         return {
             "session": session.status,
+            "sample_name": resolved_sample_name,
+            "sample_hashes": sample_hashes,
+            "sample_size_bytes": sample_size,
             "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
             "events_count": len(session.events_history),
         }
@@ -581,7 +600,9 @@ async def get_session(session_id: str) -> dict[str, Any]:
                 "status": "completed",
                 "source": "vault",
                 "os_profile": entry.os_profile,
+                "sample_name": entry.sample_name,
             },
+            "sample_name": entry.sample_name,
             "status": "completed",
             "source": "vault",
             "vnc_url": "",

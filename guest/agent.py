@@ -600,8 +600,27 @@ class InGuestAgent:
         self._detonated_keys: set[tuple[str, str]] = set()
         self._strace_seen_execs: set[tuple[int, str]] = set()
 
+    def _detect_transparent_nat(self) -> bool:
+        """Check whether guest OUTPUT NAT redirection to 192.168.100.2 is active."""
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            return False
+        ipt = shutil.which("iptables")
+        if not ipt:
+            return False
+        try:
+            res = subprocess.run(
+                [ipt, "-t", "nat", "-S", "OUTPUT"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            return res.returncode == 0 and "192.168.100.2:4444" in (res.stdout or "")
+        except Exception:
+            return False
+
     def send_handshake(self) -> None:
         uname = os.uname()
+        nat_active = self._detect_transparent_nat()
         event = {
             "category": "system",
             "action": "ready",
@@ -616,6 +635,7 @@ class InGuestAgent:
                 "type": "system",
                 "details": {
                     "runtime": "python3",
+                    "transparent_nat": nat_active,
                     "sysname": uname.sysname,
                     "release": uname.release,
                     "version": uname.version,
@@ -627,6 +647,26 @@ class InGuestAgent:
             "source": "virtio_serial",
         }
         self.channel.emit(event)
+
+        # Emit dedicated agent:status telemetry on real VirtIO/guest boots (skip --socket unit harness)
+        if not self.channel.socket_path:
+            self.channel.emit({
+                "type": "agent:status",
+                "category": "system",
+                "action": "status",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "exe": sys.executable},
+                "target": {
+                    "type": "system",
+                    "details": {
+                        "runtime": "python3",
+                        "transparent_nat": nat_active,
+                    },
+                },
+                "tags": ["agent:status", "transparent_nat:active" if nat_active else "transparent_nat:inactive"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
 
     def scan_volatile_files(self) -> None:
         """Scan volatile staging directories for new files or modifications."""

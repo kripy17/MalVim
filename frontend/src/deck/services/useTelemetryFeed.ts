@@ -184,12 +184,22 @@ export function useTelemetryFeed(initialSessionId?: string) {
           (sessObj?.timeout_sec !== undefined && sessObj.timeout_sec <= 0) ||
           data?.manual_stop
         );
+        const resolvedSampleName = data?.sample_name || sessObj?.sample_name;
+        const sampleHashes = data?.sample_hashes || {};
         setSession((prev) => ({
           ...prev,
           vncUrl: prev.vncUrl || `ws://127.0.0.1:${data?.vnc_port || 6080}`,
           parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
           fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
-          sample: data?.session?.sample_name ? { ...prev.sample, name: data.session.sample_name } : prev.sample,
+          sample: resolvedSampleName
+            ? {
+                ...prev.sample,
+                name: resolvedSampleName,
+                md5: sampleHashes?.md5 || prev.sample?.md5,
+                sha256: sampleHashes?.sha256 || prev.sample?.sha256,
+                sizeBytes: data?.sample_size_bytes || prev.sample?.sizeBytes || 0,
+              }
+            : prev.sample,
           isManualStop: isManual ? true : prev.isManualStop,
           timeRemainingSec: isManual ? -1 : (sessObj?.time_remaining_sec ?? prev.timeRemainingSec),
           durationSec: isManual ? -1 : (sessObj?.duration_sec ?? prev.durationSec),
@@ -246,6 +256,18 @@ export function useTelemetryFeed(initialSessionId?: string) {
           source: raw.source || 'virtio_serial',
         };
         setEvents((prev) => [...prev, ev]);
+        const targetPath = ev.target?.path;
+        if (
+          targetPath &&
+          (ev.tags.includes('sample_root') || ev.tags.includes('execution:entry'))
+        ) {
+          const baseName = targetPath.split(/[\\/]/).pop() || targetPath;
+          setSession((prev) =>
+            prev.sample?.name === 'Awaiting Detonation' || prev.sample?.name === 'clean_interactive_vm'
+              ? { ...prev, sample: { ...prev.sample, name: baseName } }
+              : prev
+          );
+        }
       } catch (e) {
         console.error('Failed to parse SSE telemetry event:', e);
       }
