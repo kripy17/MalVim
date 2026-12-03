@@ -596,6 +596,7 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
             chromium*)
                 DISPLAY=:0 "$BROWSER_BIN" \\
                     --no-sandbox \\
+                    --test-type \\
                     --disable-dev-shm-usage \\
                     --disable-gpu \\
                     --disable-extensions \\
@@ -605,8 +606,9 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
                     --no-default-browser-check \\
                     --ignore-certificate-errors \\
                     --user-agent="$USER_AGENT" \\
-                    --window-size=980,680 \\
-                    --window-position=16,16 \\
+                    --window-size=1260,780 \\
+                    --window-position=0,0 \\
+                    --start-maximized \\
                     --user-data-dir=/tmp/chromium_profile \\
                     "$TARGET_URL" >/tmp/browser.log 2>&1 &
                 ;;

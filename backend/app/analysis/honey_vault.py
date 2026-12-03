@@ -131,6 +131,25 @@ SYSTEM_WHITELIST = {
 }
 
 
+# Synthetic browser & URL detonation staging paths owned by OpenWare instrumentation
+SYNTHETIC_BROWSER_STAGING_PREFIXES = (
+    "/tmp/chromium_profile",
+    "/tmp/.chromium",
+    "/tmp/web_detonation",
+    "/tmp/chr_prof",
+    "/dev/shm/chromium",
+)
+
+BROWSER_PROCESS_NAMES = {
+    "chromium",
+    "chromium-browser",
+    "chrome",
+    "chrome_crashpad_handler",
+    "firefox",
+    "netsurf",
+}
+
+
 class HoneyVaultBreach(BaseModel):
     """Structured record of an unauthorized access to Honey-Vault decoy secrets."""
 
@@ -169,8 +188,19 @@ def inspect_path_for_honey_vault(
         return None
 
     norm_path = path.replace("\\", "/")
+    norm_lower = norm_path.lower()
+
+    # Ignore OpenWare's own synthetic GUI browser profile / URL detonation staging dirs
+    if norm_lower.startswith(SYNTHETIC_BROWSER_STAGING_PREFIXES) or "/chromium_profile/" in norm_lower:
+        return None
 
     for decoy, patterns in COMPILED_DECOYS:
+        if (
+            decoy["type"] == "chrome_login_data"
+            and proc_base in BROWSER_PROCESS_NAMES
+            and norm_lower.startswith("/.config/chromium")
+        ):
+            continue
         for pat in patterns:
             if pat.search(norm_path) or pat.search(path):
                 return HoneyVaultBreach(

@@ -833,14 +833,23 @@ export const AnalystCockpit: React.FC = () => {
 
   // High-Priority Threat Alert Banner Determinations
   const hasCanaryTouch = useMemo(() => {
-    return events.some(
-      (e) =>
-        e.tags?.some((t) => t.toLowerCase().includes('honey') || t.toLowerCase().includes('decoy')) ||
-        e.target?.path?.includes('.aws') ||
-        e.target?.path?.includes('Login Data') ||
-        e.target?.path?.includes('wallet.dat') ||
-        e.target?.path?.includes('passwords.kdbx')
-    );
+    return events.some((e) => {
+      const targetPath = (e.target?.path || '').replace(/\\/g, '/').toLowerCase();
+      const isSyntheticStaging =
+        targetPath.startsWith('/tmp/chromium_profile') ||
+        targetPath.startsWith('/tmp/.chromium') ||
+        targetPath.startsWith('/tmp/web_detonation') ||
+        targetPath.startsWith('/tmp/chr_prof') ||
+        targetPath.includes('/chromium_profile/');
+      if (isSyntheticStaging) return false;
+      return (
+        Boolean(e.tags?.some((t) => t.toLowerCase().includes('honey') || t.toLowerCase().includes('decoy'))) ||
+        targetPath.includes('.aws') ||
+        targetPath.includes('login data') ||
+        targetPath.includes('wallet.dat') ||
+        targetPath.includes('passwords.kdbx')
+      );
+    });
   }, [events]);
 
   const activeBreach = honeyVault?.breaches?.[0];

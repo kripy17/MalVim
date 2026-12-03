@@ -221,11 +221,15 @@ class RatConfigExtractor:
     @classmethod
     def _extract_remcos(cls, raw_bytes: bytes, text: str) -> RatConfig | None:
         """Heuristic parser for Remcos C++ RAT configuration."""
+        text_lower = text.lower()
+        has_host_port_pwd = bool(
+            re.search(r"[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}:\d{2,5}:[^\r\n|:]{4,}", text)
+        )
         is_match = (
-            "remcos" in text.lower()
-            or "rmc-" in text.lower()
-            or "[settings]" in text
-            or bool(re.search(r"[a-zA-Z0-9.-]+:\d{2,5}:[^\r\n|:]{3,}", text))
+            "remcos" in text_lower
+            or "breakingsecurity" in text_lower
+            or bool(re.search(r"\brmc-[a-z0-9]{4,}\b", text, re.IGNORECASE))
+            or ("[settings]" in text_lower and has_host_port_pwd)
         )
         if not is_match:
             return None
@@ -237,10 +241,15 @@ class RatConfigExtractor:
         c2_matches = re.findall(r"([a-zA-Z0-9.-]+):(\d{2,5})(?::([^\r\n|:]*))?", text)
         enc_pass = None
         for host, port_str, pwd in c2_matches:
-            if host.lower() not in ("localhost", "127.0.0.1", "schema"):
+            host_l = host.lower()
+            if (
+                host_l not in ("localhost", "127.0.0.1", "0.0.0.0", "schema")
+                and not host_l.startswith(("127.", "192.168.100."))
+                and port_str.isdigit()
+                and 1 <= int(port_str) <= 65535
+            ):
                 c2_servers.append(host)
-                if port_str.isdigit():
-                    ports.append(int(port_str))
+                ports.append(int(port_str))
                 if pwd:
                     enc_pass = pwd
 

@@ -269,7 +269,7 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
       </div>
 
       {/* Traffic Table */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto overflow-x-auto">
         {filteredSinks.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-slate-500 text-center gap-2">
             <Radio className="w-8 h-8 text-slate-600 animate-pulse" />
@@ -279,15 +279,15 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
             </span>
           </div>
         ) : (
-          <table id="table-network-traffic-deck" className="w-full text-left border-collapse">
+          <table id="table-network-traffic-deck" className="w-full text-left border-collapse table-fixed">
             <thead className="sticky top-0 bg-[#06121f] border-b border-[#143554] text-slate-400 text-[10.5px]">
               <tr>
-                <th className="py-1.5 px-3">PROTO</th>
-                <th className="py-1.5 px-3">HOST / SNI</th>
-                <th className="py-1.5 px-3">REQUEST / METHOD</th>
-                <th className="py-1.5 px-3">RESPONSE / STATUS</th>
-                <th className="py-1.5 px-3">JA3 / TLS</th>
-                <th className="py-1.5 px-3 text-right">ACTIONS</th>
+                <th className="py-1.5 px-2 w-[64px]">PROTO</th>
+                <th className="py-1.5 px-2 w-[23%]">HOST / SNI</th>
+                <th className="py-1.5 px-2 w-[27%]">REQUEST / METHOD</th>
+                <th className="py-1.5 px-2 w-[21%]">RESPONSE / STATUS</th>
+                <th className="py-1.5 px-2 w-[12%]">JA3 / TLS</th>
+                <th className="py-1.5 px-2 w-[92px] text-right">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#10273f]/60 text-[11px]">
@@ -303,7 +303,7 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                       isSelected ? 'bg-[#0f2b47]' : ''
                     }`}
                   >
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-2">
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                           s.type === 'dns'
@@ -318,8 +318,8 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                         {s.type.toUpperCase()}
                       </span>
                     </td>
-                    <td className="py-2 px-3">
-                      <div className="flex items-center gap-1.5 max-w-[220px]">
+                    <td className="py-2 px-2 overflow-hidden">
+                      <div className="flex items-center gap-1 min-w-0">
                         <span className="text-white font-semibold truncate" title={s.sni || s.request}>
                           {s.sni || s.request.replace(/^https?:\/\//i, '').split('/')[0]}
                         </span>
@@ -330,27 +330,28 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                         />
                       </div>
                     </td>
-                    <td className="py-2 px-3 max-w-[280px]">
+                    <td className="py-2 px-2 overflow-hidden">
                       <span className="text-slate-300 truncate block" title={s.request}>
                         {s.request}
                       </span>
                     </td>
-                    <td className="py-2 px-3">
-                      <div className="flex items-center gap-1.5">
+                    <td className="py-2 px-2 overflow-hidden">
+                      <div className="flex items-center gap-1 min-w-0">
                         <span
-                          className={`text-xs font-bold ${
+                          className={`text-xs font-bold truncate ${
                             s.status === 'blocked'
                               ? 'text-rose-400'
                               : s.status === 'intercepted'
                               ? 'text-emerald-400'
                               : 'text-cyan-400'
                           }`}
+                          title={s.response || s.status}
                         >
                           {s.response || s.status}
                         </span>
                         {isAlert && (
                           <span
-                            className="px-1.5 py-0.2 rounded bg-rose-950 border border-rose-600/60 text-rose-300 text-[10px] font-bold"
+                            className="px-1 py-0.2 rounded bg-rose-950 border border-rose-600/60 text-rose-300 text-[10px] font-bold shrink-0"
                             title={s.ids_alerts?.map((a) => a.name).join(', ')}
                           >
                             ⚠️ IDS
@@ -358,18 +359,18 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                         )}
                       </div>
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-2 overflow-hidden">
                       {s.ja3 ? (
-                        <div className="flex items-center gap-1.5 max-w-[140px]" title={`JA3: ${s.ja3}`}>
+                        <div className="flex items-center gap-1 min-w-0" title={`JA3: ${s.ja3}`}>
                           <Lock className="w-3 h-3 text-purple-400 shrink-0" />
-                          <span className="text-purple-300 font-mono text-[10px] truncate">{s.ja3.substring(0, 10)}...</span>
+                          <span className="text-purple-300 font-mono text-[10px] truncate">{s.ja3.substring(0, 8)}...</span>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               copyJa3(s.ja3!, `ja3-${s.id || s.ja3}`);
                             }}
-                            className="hover:text-cyan-300 p-0.5 rounded text-slate-400 hover:bg-slate-800 transition-colors"
+                            className="hover:text-cyan-300 p-0.5 rounded text-slate-400 hover:bg-slate-800 transition-colors shrink-0"
                             title="Copy full JA3 fingerprint"
                           >
                             {copiedKey === `ja3-${s.id || s.ja3}` ? (
@@ -380,12 +381,12 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                           </button>
                         </div>
                       ) : s.tls_decrypted ? (
-                        <span className="text-emerald-400 font-semibold text-[10px]">🔓 Decrypted</span>
+                        <span className="text-emerald-400 font-semibold text-[10px] truncate block">🔓 Decrypted</span>
                       ) : (
                         <span className="text-slate-600 text-[10px]">—</span>
                       )}
                     </td>
-                    <td className="py-2 px-3 text-right">
+                    <td className="py-2 px-2 text-right">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -393,10 +394,10 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                           sendPayloadToCyberChef(s.request_body || s.request);
                           if (showToast) showToast('Piped network payload to CyberChef');
                         }}
-                        className="px-2 py-0.5 rounded bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-600/50 text-cyan-300 text-[10px] font-bold cursor-pointer transition-colors"
+                        className="px-1.5 py-0.5 rounded bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-600/50 text-cyan-300 text-[10px] font-bold cursor-pointer transition-colors whitespace-nowrap"
                         title="Pipe payload directly to CyberChef Studio"
                       >
-                        ⚡ CyberChef
+                        ⚡ Chef
                       </button>
                     </td>
                   </tr>
