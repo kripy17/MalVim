@@ -277,14 +277,15 @@ def calculate_verdict(
     # 3. Process network sinks and IDS alerts
     if network_sinks:
         for sink in network_sinks:
-            if sink.status == "sinked":
+            if sink.status in ("sinked", "intercepted"):
+                sink_desc = getattr(sink, "target", None) or sink.request or sink.path or sink.sni or "unknown"
                 if sink.type in ("https", "raw_tcp"):
                     score += 10
                     score_candidates.append({
                         "rule": "C2 Network Sink",
                         "technique_id": "T1071.001",
                         "points": 10,
-                        "reason": f"Intercepted outbound {sink.type} connection to {sink.target or sink.request}",
+                        "reason": f"Intercepted outbound {sink.type} connection to {sink_desc}",
                         "category": "command_and_control",
                     })
                     technique_counts["T1071.001"] = technique_counts.get("T1071.001", 0) + 1

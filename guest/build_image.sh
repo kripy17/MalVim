@@ -55,25 +55,29 @@ if command -v debugfs &>/dev/null; then
   RAW_IMG="${IMAGE_PATH}.raw"
   qemu-img convert -f qcow2 -O raw "${IMAGE_PATH}" "${RAW_IMG}"
 
-  # Ensure at least 384M ext4 rootfs capacity so python3 + strace + tools install cleanly
+  # Ensure at least 1536M ext4 rootfs capacity so python3 + strace + X11 + Openbox + Chromium install cleanly
   CUR_BYTES=$(stat -c%s "${RAW_IMG}" 2>/dev/null || echo 0)
-  TARGET_BYTES=$((384 * 1024 * 1024))
+  TARGET_BYTES=$((1536 * 1024 * 1024))
   if [[ "${CUR_BYTES}" -lt "${TARGET_BYTES}" ]] && command -v resize2fs &>/dev/null; then
-    echo "[+] Expanding Alpine rootfs to 384M for python3 + strace telemetry runtime..."
-    truncate -s 384M "${RAW_IMG}"
+    echo "[+] Expanding Alpine rootfs to 1536M for python3 + strace + X11 GUI desktop & Chromium..."
+    truncate -s 1536M "${RAW_IMG}"
     e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
     resize2fs "${RAW_IMG}" >/dev/null 2>&1 || true
   fi
 
-  # Install python3, strace, inotify-tools, curl, openssh-server, iptables via ephemeral headless QEMU if missing
+  # Install core telemetry + X11 GUI desktop + Chromium via ephemeral headless QEMU if missing
   HAS_PY3=$(debugfs -R "stat usr/bin/python3" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
   HAS_STRACE=$(debugfs -R "stat usr/bin/strace" "${RAW_IMG}" 2>&1 | grep -c "Type: regular" || true)
   HAS_IPTABLES=$(debugfs -R "stat sbin/iptables" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
   if [[ "${HAS_IPTABLES}" -eq 0 ]]; then
     HAS_IPTABLES=$(debugfs -R "stat usr/sbin/iptables" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
   fi
-  if [[ "${HAS_PY3}" -eq 0 || "${HAS_STRACE}" -eq 0 || "${HAS_IPTABLES}" -eq 0 ]] && command -v qemu-system-x86_64 &>/dev/null && [[ -f "${OUTPUT_DIR}/vmlinuz-virt" && -f "${OUTPUT_DIR}/initramfs-virt" ]]; then
-    echo "[+] Provisioning python3, strace, inotify-tools, curl, openssh-server, iptables inside Alpine image..."
+  HAS_XORG=$(debugfs -R "stat usr/bin/Xorg" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_OPENBOX=$(debugfs -R "stat usr/bin/openbox" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_CHROMIUM=$(debugfs -R "stat usr/bin/chromium" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_EUDEV=$(debugfs -R "stat sbin/udevd" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  if [[ "${HAS_PY3}" -eq 0 || "${HAS_STRACE}" -eq 0 || "${HAS_IPTABLES}" -eq 0 || "${HAS_XORG}" -eq 0 || "${HAS_OPENBOX}" -eq 0 || "${HAS_CHROMIUM}" -eq 0 || "${HAS_EUDEV}" -eq 0 ]] && command -v qemu-system-x86_64 &>/dev/null && [[ -f "${OUTPUT_DIR}/vmlinuz-virt" && -f "${OUTPUT_DIR}/initramfs-virt" ]]; then
+    echo "[+] Provisioning python3, strace, inotify-tools, curl, sshd, iptables, X11, Openbox, xterm & Chromium inside Alpine image..."
     PROV_TMP=$(mktemp -d /tmp/malvim_prov_XXXXXX)
     cat << 'EOF' > "${PROV_TMP}/prov_inittab"
 ::sysinit:/sbin/openrc sysinit
@@ -88,8 +92,12 @@ exec > /dev/ttyS0 2>&1
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 echo "=== [OPENWARE PROV START] ==="
 [ -s /etc/resolv.conf ] || printf "nameserver 10.0.2.3\n" > /etc/resolv.conf
-apk update && apk add --no-cache python3 strace inotify-tools curl openssh-server iptables
+apk update && apk add --no-cache \
+  python3 strace inotify-tools curl openssh-server iptables \
+  xorg-server xf86-video-fbdev xf86-video-vesa xf86-input-libinput xf86-input-evdev \
+  xinit openbox xterm ttf-dejavu dbus chromium eudev xsetroot
 RC=$?
+rm -rf /var/cache/apk/* /tmp/* 2>/dev/null || true
 echo "=== [OPENWARE_PROVISION_RC=${RC}] ==="
 sync
 poweroff -f
@@ -109,7 +117,7 @@ EOF
       KVM_FLAGS="-cpu qemu64"
     fi
 
-    timeout 90 qemu-system-x86_64 \
+    timeout 150 qemu-system-x86_64 \
       ${KVM_FLAGS} \
       -m 512 \
       -smp 2 \
@@ -132,15 +140,15 @@ EOF
 
   TMP_DIR=$(mktemp -d /tmp/malvim_inject_XXXXXX)
   
-  # 1. Custom inittab with tty1 auto-login and agent launcher
+  # 1. Custom inittab: dedicate VT1 to Xorg GUI desktop, keep tty2 & ttyS0 login shells + agent launcher
   cat << 'EOF' > "${TMP_DIR}/inittab"
 # /etc/inittab
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
 
-# Auto-login root shell on tty1 (VNC viewport) and ttyS0 (serial)
-tty1::respawn:/sbin/getty -n -l /bin/sh 38400 tty1
+# Auto-login root shell on tty2 and ttyS0 (VT1 reserved for Xorg :0 GUI desktop)
+tty2::respawn:/sbin/getty -n -l /bin/sh 38400 tty2
 ttyS0::respawn:/sbin/getty -n -l /bin/sh 115200 ttyS0 vt100
 
 # MalVim in-guest agent daemon
@@ -201,7 +209,9 @@ else
 fi
 
 # Transparent All-IP C2 Redirection to QEMU Host SLIRP Sinks (192.168.100.2)
-modprobe ip_tables iptable_nat nf_nat xt_tcpudp xt_multiport nft_compat nft_nat 2>/dev/null || true
+for _m in ip_tables iptable_nat nf_nat xt_tcpudp xt_multiport nft_compat nft_nat; do
+    modprobe "$_m" 2>/dev/null || true
+done
 if command -v iptables >/dev/null 2>&1 && ! iptables -t nat -S OUTPUT 2>/dev/null | grep -q "192.168.100.2:4444"; then
     iptables -t nat -A OUTPUT -d 127.0.0.0/8 -j RETURN 2>/dev/null || true
     iptables -t nat -A OUTPUT -d 192.168.100.0/24 -j RETURN 2>/dev/null || true
@@ -217,6 +227,31 @@ if command -v iptables >/dev/null 2>&1 && ! iptables -t nat -S OUTPUT 2>/dev/nul
     iptables -t nat -A OUTPUT -p udp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
     iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
     iptables -t nat -A OUTPUT -p tcp ! -d 192.168.100.0/24 -j DNAT --to-destination 192.168.100.2:4444 2>/dev/null || true
+fi
+
+# Allow virtual memory overcommit so Chromium V8 CodeRange mmaps cleanly inside 512 MB microVMs
+sysctl -w vm.overcommit_memory=1 >/dev/null 2>&1 || true
+
+# Start X11 + Openbox GUI Desktop on DISPLAY=:0 (VT1) cleanly in background if provisioned
+if [ -x /usr/bin/Xorg ] && [ ! -S /tmp/.X11-unix/X0 ]; then
+    mkdir -p /dev/shm /run/dbus /tmp/.X11-unix 2>/dev/null || true
+    chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+    mountpoint -q /dev/shm 2>/dev/null || mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
+    for _m in bochs simpledrm evdev uhci_hcd ehci_pci xhci_pci usbhid hid_generic; do
+        modprobe "$_m" 2>/dev/null || true
+    done
+    if command -v udevd >/dev/null 2>&1 && ! pgrep -x udevd >/dev/null 2>&1; then
+        udevd --daemon 2>/dev/null || true
+        udevadm trigger --type=subsystems --action=add 2>/dev/null || true
+        udevadm trigger --type=devices --action=add 2>/dev/null || true
+        udevadm settle --timeout=2 2>/dev/null || true
+    fi
+    if [ ! -f /run/malvim-x11.pid ] || ! kill -0 "$(cat /run/malvim-x11.pid 2>/dev/null)" 2>/dev/null; then
+        dbus-uuidgen --ensure 2>/dev/null || true
+        pgrep -x dbus-daemon >/dev/null 2>&1 || dbus-daemon --system --fork 2>/dev/null || true
+        nohup sh -c 'HOME=/root DISPLAY=:0 exec xinit /root/.xinitrc -- /usr/bin/Xorg :0 vt1 -nolisten tcp -noreset' >/tmp/xorg_boot.log 2>&1 &
+        echo $! > /run/malvim-x11.pid
+    fi
 fi
 
 PORT=""
@@ -443,6 +478,71 @@ EOF
   debugfs -w -R "sif etc/ssh/sshd_config.d/99-openware.conf mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "symlink etc/runlevels/default/sshd /etc/init.d/sshd" "${RAW_IMG}" >/dev/null 2>&1 || true
 
+  # Inject X11 Openbox GUI desktop configuration for DISPLAY=:0 (VT1)
+  cat << 'EOF' > "${TMP_DIR}/dot_xresources"
+XTerm*background: #07101c
+XTerm*foreground: #e2e8f0
+XTerm*cursorColor: #22d3ee
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 10
+XTerm*scrollBar: false
+EOF
+  cat << 'EOF' > "${TMP_DIR}/dot_xinitrc"
+#!/bin/sh
+export HOME=/root
+export DISPLAY=:0
+[ -f /root/.Xresources ] && xrdb -merge /root/.Xresources 2>/dev/null || true
+xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
+openbox-session &
+OB_PID=$!
+sleep 0.5
+xterm -title "OpenWare Alpine Sandbox Console" -geometry 92x24+28+28 -e /bin/sh -l &
+wait $OB_PID
+EOF
+  cat << 'EOF' > "${TMP_DIR}/openbox_rc.xml"
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <theme>
+    <name>Onyx</name>
+    <titleLayout>NLIMC</titleLayout>
+  </theme>
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+  </desktops>
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+  </focus>
+  <applications>
+    <application class="*">
+      <decor>yes</decor>
+    </application>
+  </applications>
+</openbox_config>
+EOF
+  printf "allowed_users=anybody\nneeds_root_rights=yes\n" > "${TMP_DIR}/Xwrapper.config"
+
+  debugfs -w -R "mkdir root/.config" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "mkdir root/.config/openbox" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "mkdir etc/X11" "${RAW_IMG}" >/dev/null 2>&1 || true
+
+  debugfs -w -R "rm root/.Xresources" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/dot_xresources root/.Xresources" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/.Xresources mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "rm root/.xinitrc" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/dot_xinitrc root/.xinitrc" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/.xinitrc mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "rm root/.config/openbox/rc.xml" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/openbox_rc.xml root/.config/openbox/rc.xml" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/.config/openbox/rc.xml mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+
+  debugfs -w -R "rm etc/X11/Xwrapper.config" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/Xwrapper.config etc/X11/Xwrapper.config" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/X11/Xwrapper.config mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+
   # Disable slow cloud-init and chronyd services for sub-2s boot (keep sshd enabled for Direct Access Bridge)
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-early" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-main" "${RAW_IMG}" >/dev/null 2>&1 || true
@@ -452,7 +552,7 @@ EOF
 
   e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
 
-  qemu-img convert -f raw -O qcow2 "${RAW_IMG}" "${IMAGE_PATH}"
+  qemu-img convert -f raw -O qcow2 -c "${RAW_IMG}" "${IMAGE_PATH}"
   rm -rf "${RAW_IMG}" "${TMP_DIR}"
   echo "[✓] In-guest agent & console configuration successfully injected."
 fi

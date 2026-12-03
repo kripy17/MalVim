@@ -308,6 +308,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   } = useTelemetryContext();
   const sampleName = session?.sample?.name || 'sample';
   const isWindows = Boolean(osProfile?.toLowerCase().includes('win'));
+  const isSessionTerminalRef = useRef<boolean>(false);
+  isSessionTerminalRef.current =
+    session?.status === 'completed' || session?.status === 'terminating';
 
   const isTimedSession = !isManualStop && !session?.isManualStop && (timeRemainingSec > 0 || (session?.timeRemainingSec !== undefined && session.timeRemainingSec > 0));
   const showTeardownWarning =
@@ -517,6 +520,10 @@ export const VncDeck: React.FC<VncDeckProps> = ({
 
       rfb.addEventListener('disconnect', (e: any) => {
         rfbRef.current = null;
+        if (isSessionTerminalRef.current) {
+          setConnectionStatus('disconnected');
+          return;
+        }
         setRetryAttempt((prev) => {
           if (prev < 15) {
             setConnectionStatus('connecting');
@@ -656,14 +663,19 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     drawerTerminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalEntries, viewMode, showQuickCmdDrawer]);
 
-  // Smart default: Vault Replay defaults to Desktop/Keyframe screen; Live Linux VM defaults to Guest Shell
+  // Smart default: Vault Replay, Windows, and URL/GUI Browser sessions default to Screen (noVNC); live CLI Linux defaults to Guest Shell
   useEffect(() => {
     if (!sessionId || sessionId === 'standby') return;
-    const switchKey = `${sessionId}:${connectionMode}`;
+    const isUrlDetonation =
+      sessionId.startsWith('sess_url_') ||
+      session?.sample?.mimeType === 'text/uri-list' ||
+      String(session?.sample?.name || '').startsWith('http://') ||
+      String(session?.sample?.name || '').startsWith('https://');
+    const switchKey = `${sessionId}:${connectionMode}:${isUrlDetonation ? 'url' : 'file'}`;
     if (hasAutoSwitchedRef.current === switchKey) return;
     hasAutoSwitchedRef.current = switchKey;
 
-    if (connectionMode !== 'live_ws') {
+    if (connectionMode !== 'live_ws' || isUrlDetonation) {
       setViewMode('screen');
       return;
     }
@@ -680,7 +692,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     ) {
       setViewMode('terminal');
     }
-  }, [sessionId, osProfile, connectionMode]);
+  }, [sessionId, osProfile, connectionMode, session?.sample?.mimeType, session?.sample?.name]);
 
   // Ingest real-time terminal:output telemetry stream
   useEffect(() => {

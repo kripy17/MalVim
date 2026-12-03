@@ -574,7 +574,51 @@ else
     echo "[!] No HTTP client found in guest!" >&2
 fi
 
-# 2. Check if response is a binary or script payload (Drive-by download)
+# 2. Render URL visually inside guest X11 browser on DISPLAY=:0 when desktop is available
+BROWSER_BIN=""
+for cand in chromium-browser chromium netsurf; do
+    if command -v "$cand" >/dev/null 2>&1; then
+        BROWSER_BIN="$cand"
+        break
+    fi
+done
+
+if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
+    for _wait_x in $(seq 1 16); do
+        [ -S /tmp/.X11-unix/X0 ] && break
+        sleep 0.5
+    done
+    if [ -S /tmp/.X11-unix/X0 ]; then
+        sysctl -w vm.overcommit_memory=1 >/dev/null 2>&1 || true
+        export DISPLAY=:0
+        mkdir -p /tmp/chromium_profile 2>/dev/null || true
+        case "$BROWSER_BIN" in
+            chromium*)
+                DISPLAY=:0 "$BROWSER_BIN" \\
+                    --no-sandbox \\
+                    --disable-dev-shm-usage \\
+                    --disable-gpu \\
+                    --disable-extensions \\
+                    --renderer-process-limit=1 \\
+                    --disable-background-networking \\
+                    --no-first-run \\
+                    --no-default-browser-check \\
+                    --ignore-certificate-errors \\
+                    --user-agent="$USER_AGENT" \\
+                    --window-size=980,680 \\
+                    --window-position=16,16 \\
+                    --user-data-dir=/tmp/chromium_profile \\
+                    "$TARGET_URL" >/tmp/browser.log 2>&1 &
+                ;;
+            *)
+                DISPLAY=:0 "$BROWSER_BIN" "$TARGET_URL" >/tmp/browser.log 2>&1 &
+                ;;
+        esac
+        echo "[+] Launched GUI browser ($BROWSER_BIN) on DISPLAY=:0 -> $TARGET_URL"
+    fi
+fi
+
+# 3. Check if response is a binary or script payload (Drive-by download)
 if [ -s /tmp/landing.html ]; then
     HEAD_MAGIC=$(head -c 4 /tmp/landing.html 2>/dev/null)
     case "$HEAD_MAGIC" in
