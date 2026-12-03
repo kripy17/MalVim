@@ -55,6 +55,77 @@ if command -v debugfs &>/dev/null; then
   RAW_IMG="${IMAGE_PATH}.raw"
   qemu-img convert -f qcow2 -O raw "${IMAGE_PATH}" "${RAW_IMG}"
 
+  # Ensure at least 384M ext4 rootfs capacity so python3 + strace + tools install cleanly
+  CUR_BYTES=$(stat -c%s "${RAW_IMG}" 2>/dev/null || echo 0)
+  TARGET_BYTES=$((384 * 1024 * 1024))
+  if [[ "${CUR_BYTES}" -lt "${TARGET_BYTES}" ]] && command -v resize2fs &>/dev/null; then
+    echo "[+] Expanding Alpine rootfs to 384M for python3 + strace telemetry runtime..."
+    truncate -s 384M "${RAW_IMG}"
+    e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
+    resize2fs "${RAW_IMG}" >/dev/null 2>&1 || true
+  fi
+
+  # Install python3, strace, inotify-tools, curl, openssh-server via ephemeral headless QEMU if missing
+  HAS_PY3=$(debugfs -R "stat usr/bin/python3" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_STRACE=$(debugfs -R "stat usr/bin/strace" "${RAW_IMG}" 2>&1 | grep -c "Type: regular" || true)
+  if [[ "${HAS_PY3}" -eq 0 || "${HAS_STRACE}" -eq 0 ]] && command -v qemu-system-x86_64 &>/dev/null && [[ -f "${OUTPUT_DIR}/vmlinuz-virt" && -f "${OUTPUT_DIR}/initramfs-virt" ]]; then
+    echo "[+] Provisioning python3, strace, inotify-tools, curl, openssh-server inside Alpine image..."
+    PROV_TMP=$(mktemp -d /tmp/malvim_prov_XXXXXX)
+    cat << 'EOF' > "${PROV_TMP}/prov_inittab"
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::once:/usr/local/bin/openware_provision.sh
+::shutdown:/sbin/openrc shutdown
+EOF
+    cat << 'EOF' > "${PROV_TMP}/openware_provision.sh"
+#!/bin/sh
+exec > /dev/ttyS0 2>&1
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+echo "=== [OPENWARE PROV START] ==="
+[ -s /etc/resolv.conf ] || printf "nameserver 10.0.2.3\n" > /etc/resolv.conf
+apk update && apk add --no-cache python3 strace inotify-tools curl openssh-server
+RC=$?
+echo "=== [OPENWARE_PROVISION_RC=${RC}] ==="
+sync
+poweroff -f
+EOF
+    debugfs -w -R "rm etc/inittab" "${RAW_IMG}" >/dev/null 2>&1 || true
+    debugfs -w -R "write ${PROV_TMP}/prov_inittab etc/inittab" "${RAW_IMG}" >/dev/null 2>&1
+    debugfs -w -R "sif etc/inittab mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+    debugfs -w -R "rm usr/local/bin/openware_provision.sh" "${RAW_IMG}" >/dev/null 2>&1 || true
+    debugfs -w -R "write ${PROV_TMP}/openware_provision.sh usr/local/bin/openware_provision.sh" "${RAW_IMG}" >/dev/null 2>&1
+    debugfs -w -R "sif usr/local/bin/openware_provision.sh mode 0100755" "${RAW_IMG}" >/dev/null 2>&1
+    e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
+
+    KVM_FLAGS=""
+    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+      KVM_FLAGS="-enable-kvm -cpu host"
+    else
+      KVM_FLAGS="-cpu qemu64"
+    fi
+
+    timeout 90 qemu-system-x86_64 \
+      ${KVM_FLAGS} \
+      -m 512 \
+      -smp 2 \
+      -display none \
+      -no-reboot \
+      -serial "file:${PROV_TMP}/provision.log" \
+      -kernel "${OUTPUT_DIR}/vmlinuz-virt" \
+      -initrd "${OUTPUT_DIR}/initramfs-virt" \
+      -append "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk,virtio_net console=ttyS0,115200n8 ds=nocloud;s=/dev/null" \
+      -drive "file=${RAW_IMG},format=raw,if=virtio,cache=writeback" \
+      -netdev "user,id=net0" \
+      -device "virtio-net-pci,netdev=net0" || true
+
+    tail -n 20 "${PROV_TMP}/provision.log" || true
+    e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
+    debugfs -w -R "rm usr/local/bin/openware_provision.sh" "${RAW_IMG}" >/dev/null 2>&1 || true
+    rm -rf "${PROV_TMP}"
+  fi
+  e2fsck -fy "${RAW_IMG}" >/dev/null 2>&1 || true
+
   TMP_DIR=$(mktemp -d /tmp/malvim_inject_XXXXXX)
   
   # 1. Custom inittab with tty1 auto-login and agent launcher
@@ -92,6 +163,7 @@ EOF
   # 3. Agent launcher wrapper
   cat << 'EOF' > "${TMP_DIR}/agent_launcher.sh"
 #!/bin/sh
+modprobe 9pnet_virtio 9p virtio_console 2>/dev/null || true
 mkdir -p /mnt/guest 2>/dev/null
 mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
 
@@ -277,6 +349,32 @@ while read -r line <&3; do
                     SAMPLE_NAME=$(basename "$TARGET_PATH")
                     echo "{\"category\":\"process\",\"action\":\"execve\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$DROP_PID,\"ppid\":$$,\"exe\":\"$TARGET_PATH\",\"cmdline\":\"$TARGET_PATH\"},\"target\":{\"type\":\"process\",\"path\":\"$TARGET_PATH\"},\"tags\":[\"sample_root\",\"execution:entry\",\"dropped_payload\"],\"severity\":\"malicious\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
                 fi
+            fi
+            ;;
+        *'"action":'*'"suspend"'*)
+            SUSP_PID=$(echo "$line" | sed -n 's/.*"pid"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+            if [ -n "$SUSP_PID" ]; then
+                kill -STOP "$SUSP_PID" 2>/dev/null || true
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"process:suspend\",\"category\":\"process\",\"action\":\"suspend\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$SUSP_PID},\"target\":{\"type\":\"process\",\"details\":{\"signal\":\"SIGSTOP\",\"status\":\"SUSPENDED\"}},\"tags\":[\"process:suspended\",\"analyst:action\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            fi
+            ;;
+        *'"action":'*'"resume"'*)
+            RES_PID=$(echo "$line" | sed -n 's/.*"pid"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+            if [ -n "$RES_PID" ]; then
+                kill -CONT "$RES_PID" 2>/dev/null || true
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"process:resume\",\"category\":\"process\",\"action\":\"resume\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$RES_PID},\"target\":{\"type\":\"process\",\"details\":{\"signal\":\"SIGCONT\",\"status\":\"RUNNING\"}},\"tags\":[\"process:resumed\",\"analyst:action\"],\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
+            fi
+            ;;
+        *'"action":'*'"exec"'*)
+            CMD_ID=$(echo "$line" | sed -n 's/.*"cmd_id"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            CMD_STR=$(echo "$line" | sed -n 's/.*"command"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+            if [ -n "$CMD_STR" ]; then
+                OUT_STR=$(/bin/sh -c "$CMD_STR" 2>&1 | head -c 4096 | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' ')
+                RC=$?
+                T_NS=$(date +%s%N 2>/dev/null || echo $(($(date +%s)*1000000000)))
+                echo "{\"type\":\"system:command_output\",\"category\":\"system\",\"action\":\"command_output\",\"timestamp_ns\":$T_NS,\"actor\":{\"pid\":$$,\"exe\":\"/bin/sh\",\"cmdline\":\"$CMD_STR\"},\"target\":{\"type\":\"system\",\"details\":{\"cmd_id\":\"$CMD_ID\",\"command\":\"$CMD_STR\",\"exit_code\":$RC,\"stdout\":\"$OUT_STR\",\"stderr\":\"\"}},\"severity\":\"info\",\"source\":\"virtio_serial\"}" >&3 2>/dev/null || true
             fi
             ;;
     esac

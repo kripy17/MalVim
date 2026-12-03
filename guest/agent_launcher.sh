@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # ==============================================================================
 # MalVim In-Guest Agent Launcher & VirtIO Forwarder
 # ==============================================================================
@@ -11,18 +11,18 @@ echo "[malvim_agent] Launcher started (PID $$)..."
 # Probe necessary kernel modules
 modprobe 9pnet_virtio 9p virtio_console 2>/dev/null || true
 
-# Mount 9p shared folder from host hypervisor with retry loop
+# Mount 9p shared folder from host hypervisor with brief non-blocking retry
 mkdir -p /mnt/guest 2>/dev/null || true
-for i in $(seq 1 15); do
-    if mountpoint -q /mnt/guest 2>/dev/null; then
+for i in 1 2 3; do
+    if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
         break
     fi
     mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
-    if mountpoint -q /mnt/guest 2>/dev/null; then
+    if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
         echo "[malvim_agent] Successfully mounted 9p guest_share at /mnt/guest"
         break
     fi
-    sleep 0.5
+    sleep 0.2
 done
 
 # Stage and trust MalVim In-Guest Root CA if present in guest share

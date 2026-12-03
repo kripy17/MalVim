@@ -9,14 +9,19 @@ out-of-band over /dev/virtio-ports/malvim.agent directly to the host.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
+import re
+import shlex
+import shutil
 import signal
 import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
@@ -101,8 +106,11 @@ class VirtIOChannel:
         self.socket_path = socket_path or os.environ.get("MALVIM_AGENT_SOCKET")
         self.use_stdout = use_stdout
         self._file: TextIO | None = None
-        self._read_file: TextIO | None = None
+        self._read_file: BinaryIO | None = None
+        self._read_fd: int | None = None
+        self._read_buf = bytearray()
         self._sock: socket.socket | None = None
+        self._emit_lock = threading.Lock()
 
     def connect(self) -> bool:
         if self.use_stdout:
@@ -114,7 +122,7 @@ class VirtIOChannel:
                 self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 self._sock.connect(self.socket_path)
                 self._file = self._sock.makefile("w", buffering=1, encoding="utf-8")
-                self._read_file = self._sock.makefile("r", buffering=1, encoding="utf-8")
+                self._read_fd = self._sock.fileno()
                 logger.info("Connected to host UNIX domain socket: %s", self.socket_path)
                 return True
             except Exception as err:
@@ -125,7 +133,8 @@ class VirtIOChannel:
                 fd = os.open(self.port_path, os.O_RDWR)
                 fd_r = os.dup(fd)
                 self._file = os.fdopen(fd, "w", buffering=1, encoding="utf-8")
-                self._read_file = os.fdopen(fd_r, "r", buffering=1, encoding="utf-8")
+                self._read_file = os.fdopen(fd_r, "rb", buffering=0)
+                self._read_fd = fd_r
                 logger.info("Opened VirtIO serial port: %s", self.port_path)
                 return True
             except Exception as err:
@@ -137,36 +146,49 @@ class VirtIOChannel:
         return True
 
     def read_line(self, timeout: float = 0.0) -> str | None:
-        """Non-blocking or timed read of a single line from the host channel."""
-        if not self._read_file:
-            return None
+        """Non-blocking or timed read of a single line without Python TextIOWrapper buffer starvation."""
         import select
-        try:
-            if hasattr(self._read_file, "buffer") and hasattr(self._read_file.buffer, "peek"):
-                if len(self._read_file.buffer.peek()) > 0:
-                    line = self._read_file.readline()
-                    return line.strip() if line else None
 
-            rlist, _, _ = select.select([self._read_file], [], [], timeout)
+        def _pop_line() -> str | None:
+            nl_idx = self._read_buf.find(b"\n")
+            if nl_idx != -1:
+                raw_line = bytes(self._read_buf[:nl_idx])
+                del self._read_buf[: nl_idx + 1]
+                return raw_line.decode("utf-8", errors="replace").strip()
+            return None
+
+        existing = _pop_line()
+        if existing is not None:
+            return existing
+
+        fd = self._read_fd
+        if fd is None:
+            return None
+
+        try:
+            rlist, _, _ = select.select([fd], [], [], timeout)
             if rlist:
-                line = self._read_file.readline()
-                return line.strip() if line else None
+                chunk = self._sock.recv(4096) if self._sock is not None else os.read(fd, 4096)
+                if chunk:
+                    self._read_buf.extend(chunk)
+                    return _pop_line()
         except Exception:
             pass
         return None
 
     def emit(self, event: dict[str, Any]) -> None:
-        if not self._file:
-            return
-        try:
-            line = json.dumps(event, separators=(",", ":")) + "\n"
-            self._file.write(line)
-            self._file.flush()
-        except (BrokenPipeError, OSError) as err:
-            logger.debug("Channel pipe closed: %s", err)
-            self._file = None
-        except Exception as err:
-            logger.error("Failed to emit event: %s", err)
+        with self._emit_lock:
+            if not self._file:
+                return
+            try:
+                line = json.dumps(event, separators=(",", ":")) + "\n"
+                self._file.write(line)
+                self._file.flush()
+            except (BrokenPipeError, OSError) as err:
+                logger.debug("Channel pipe closed: %s", err)
+                self._file = None
+            except Exception as err:
+                logger.error("Failed to emit event: %s", err)
 
     def close(self) -> None:
         if self._file and self._file != sys.stdout:
@@ -288,6 +310,283 @@ def get_process_memory_map(pid: int) -> list[dict[str, Any]]:
     return segments
 
 
+_STRACE_PID_PREFIX_RE = re.compile(r"^(?:\[pid\s+(\d+)\]|(\d+))\s+(.*)$")
+_STRACE_RESUMED_RE = re.compile(r"^<\.\.\.\s+(\w+)\s+resumed>(.*)$")
+_STRACE_UNFINISHED_RE = re.compile(r"^(.*)<unfinished \.\.\.>$")
+_STRACE_EXECVE_RE = re.compile(r'^execve\("([^"]+)",\s*\[(.*?)\],\s*.*?\)\s*=\s*(-?\d+.*)$')
+_STRACE_CONNECT_RE = re.compile(r'^connect\(\d+,\s*\{([^}]*)\},\s*\d+\)\s*=\s*(.+)$')
+_STRACE_OPENAT_RE = re.compile(
+    r'^(?:openat\([^,]+,|open\()\s*"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$'
+)
+_STRACE_UNLINK_RE = re.compile(r'^(?:unlink|unlinkat)\((?:[^,]+,\s*)?"([^"]+)"(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
+_STRACE_CHMOD_RE = re.compile(r'^(?:chmod|fchmodat)\((?:[^,]+,\s*)?"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
+_STRACE_MPROTECT_RE = re.compile(r'^mprotect\((0x[0-9a-fA-F]+|NULL),\s*(\d+),\s*([^)]+)\)\s*=\s*(-?\d+.*)$')
+_STRACE_MEMFD_RE = re.compile(r'^memfd_create\("([^"]*)",\s*([^)]+)\)\s*=\s*(-?\d+.*)$')
+_STRACE_PTRACE_RE = re.compile(r'^ptrace\(([^,)]+)(?:,\s*(\d+))?.*\)\s*=\s*(-?\d+.*)$')
+
+_STRACE_IGNORED_OPEN_PREFIXES = (
+    "/dev/null",
+    "/dev/tty",
+    "/dev/ptmx",
+    "/dev/pts/",
+    "/dev/console",
+    "/proc/",
+    "/sys/",
+    "/tmp/.malvim_trace.log",
+)
+
+
+def parse_strace_line(
+    line: str,
+    sample_pid: int = 0,
+    sample_exe: str = "",
+) -> dict[str, Any] | None:
+    """Normalize a complete strace -f -qq output line into a MalVim GuestEvent dict."""
+    raw = line.strip()
+    if not raw or raw.startswith(("+++ ", "--- ")):
+        return None
+    if "<unfinished ...>" in raw:
+        return None
+
+    traced_pid = sample_pid
+    body = raw
+    m_pid = _STRACE_PID_PREFIX_RE.match(raw)
+    if m_pid:
+        traced_pid = int(m_pid.group(1) or m_pid.group(2))
+        body = m_pid.group(3).strip()
+
+    now_ns = time.time_ns()
+    ppid = sample_pid if (sample_pid and traced_pid != sample_pid) else os.getpid()
+
+    # 1. execve(...) — captures fast <50ms child processes with full cmdline
+    m_exec = _STRACE_EXECVE_RE.match(body)
+    if m_exec:
+        exe_path = m_exec.group(1)
+        args_blob = m_exec.group(2)
+        if exe_path.endswith("/strace") or os.path.basename(exe_path) == "strace":
+            return None
+        argv = re.findall(r'"((?:\\.|[^"\\])*)"', args_blob)
+        cmdline = " ".join(argv) if argv else exe_path
+        is_volatile = any(loc in exe_path or loc in cmdline for loc in ("/tmp/", "/dev/shm/", "/var/tmp/"))
+        tags = ["process:execve", "syscall:strace"]
+        if is_volatile:
+            tags.append("staging:tmp")
+        return {
+            "category": "process",
+            "action": "execve",
+            "timestamp_ns": now_ns,
+            "actor": {
+                "pid": traced_pid,
+                "ppid": ppid,
+                "exe": exe_path,
+                "cmdline": cmdline,
+            },
+            "target": {"type": "process", "path": exe_path},
+            "tags": tags,
+            "severity": "suspicious" if is_volatile else "info",
+            "source": "strace",
+        }
+
+    # 2. connect(...) — captures outbound C2 TCP/UDP socket attempts including blocked public IPs
+    m_conn = _STRACE_CONNECT_RE.match(body)
+    if m_conn:
+        sock_struct = m_conn.group(1)
+        ret_str = m_conn.group(2).strip()
+        fam_m = re.search(r"sa_family=(AF_\w+)", sock_struct)
+        sa_family = fam_m.group(1) if fam_m else ""
+        if sa_family not in ("AF_INET", "AF_INET6"):
+            return None
+        port_m = re.search(r"sin6?_port=htons\((\d+)\)", sock_struct)
+        ip_m = re.search(r'inet_addr\("([^"]+)"\)', sock_struct) or re.search(
+            r'inet_pton\(AF_INET6,\s*"([^"]+)"', sock_struct
+        )
+        if not ip_m:
+            return None
+        dst_ip = ip_m.group(1)
+        dst_port = int(port_m.group(1)) if port_m else 0
+        is_loopback = dst_ip in ("127.0.0.1", "::1", "0.0.0.0")
+        tags = ["network:connect", "syscall:strace"]
+        if not is_loopback:
+            tags.extend(["network:attempt", "C2", "T1071"])
+        return {
+            "type": "network:connect",
+            "category": "network",
+            "action": "connect",
+            "timestamp_ns": now_ns,
+            "actor": {
+                "pid": traced_pid,
+                "ppid": ppid,
+                "exe": sample_exe or f"pid_{traced_pid}",
+            },
+            "target": {
+                "type": "network",
+                "path": f"{dst_ip}:{dst_port}",
+                "addr": dst_ip,
+                "port": dst_port,
+                "protocol": "tcp",
+                "details": {
+                    "dst_ip": dst_ip,
+                    "dst_port": dst_port,
+                    "sa_family": sa_family,
+                    "return": ret_str,
+                },
+            },
+            "tags": tags,
+            "severity": "info" if is_loopback else "suspicious",
+            "source": "strace",
+        }
+
+    # 3. openat(...) — captures file writes/creates anywhere on disk
+    m_open = _STRACE_OPENAT_RE.match(body)
+    if m_open:
+        fpath, flags = m_open.group(1), m_open.group(2)
+        if not any(w in flags for w in ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND")):
+            return None
+        if fpath.startswith(_STRACE_IGNORED_OPEN_PREFIXES):
+            return None
+        act = "create" if "O_CREAT" in flags else "write"
+        is_hidden = os.path.basename(fpath).startswith(".")
+        is_volatile = any(fpath.startswith(p) for p in ("/tmp/", "/dev/shm/", "/var/tmp/"))
+        tags = [f"file:{act}", "syscall:strace"]
+        if is_hidden:
+            tags.extend(["T1564.001", "defense-evasion"])
+        if is_volatile:
+            tags.append("staging:tmp")
+        return {
+            "category": "file",
+            "action": act,
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+            "target": {"type": "file", "path": fpath, "details": {"flags": flags}},
+            "tags": tags,
+            "severity": "suspicious" if (is_hidden or is_volatile) else "info",
+            "source": "strace",
+        }
+
+    # 4. unlink / unlinkat
+    m_unl = _STRACE_UNLINK_RE.match(body)
+    if m_unl:
+        fpath = m_unl.group(1)
+        if fpath.startswith("/tmp/.malvim_trace.log"):
+            return None
+        return {
+            "category": "file",
+            "action": "delete",
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+            "target": {"type": "file", "path": fpath},
+            "tags": ["file:delete", "syscall:strace"],
+            "severity": "suspicious" if os.path.basename(fpath).startswith(".") else "info",
+            "source": "strace",
+        }
+
+    # 5. chmod / fchmodat
+    m_chm = _STRACE_CHMOD_RE.match(body)
+    if m_chm:
+        fpath, mode_str = m_chm.group(1), m_chm.group(2).strip()
+        if fpath.startswith("/tmp/.malvim_trace.log"):
+            return None
+        return {
+            "category": "file",
+            "action": "chmod",
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+            "target": {"type": "file", "path": fpath, "details": {"mode": mode_str}},
+            "tags": ["file:chmod", "T1222.002", "syscall:strace"],
+            "severity": "suspicious",
+            "source": "strace",
+        }
+
+    # 6. mprotect (RWX allocation)
+    m_mp = _STRACE_MPROTECT_RE.match(body)
+    if m_mp:
+        addr, size_str, prot = m_mp.group(1), m_mp.group(2), m_mp.group(3)
+        if "PROT_WRITE" in prot and "PROT_EXEC" in prot:
+            return {
+                "category": "memory",
+                "action": "rwx_alloc",
+                "timestamp_ns": now_ns,
+                "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+                "target": {
+                    "type": "memory",
+                    "path": addr,
+                    "details": {"addr": addr, "size": int(size_str), "prot": prot},
+                },
+                "tags": ["memory:rwx", "T1055", "syscall:strace"],
+                "severity": "malicious",
+                "source": "strace",
+            }
+        return None
+
+    # 7. memfd_create (fileless ELF memory execution)
+    m_mfd = _STRACE_MEMFD_RE.match(body)
+    if m_mfd:
+        name = m_mfd.group(1)
+        return {
+            "category": "memory",
+            "action": "memfd_create",
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+            "target": {"type": "memory", "path": name or "anon_memfd"},
+            "tags": ["fileless", "T1620", "syscall:strace"],
+            "severity": "malicious",
+            "source": "strace",
+        }
+
+    # 8. ptrace (anti-debug / process injection)
+    m_pt = _STRACE_PTRACE_RE.match(body)
+    if m_pt:
+        req = m_pt.group(1)
+        return {
+            "category": "process",
+            "action": "ptrace",
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+            "target": {"type": "process", "details": {"request": req, "target_pid": m_pt.group(2) or ""}},
+            "tags": ["T1055.008", "anti-debug", "syscall:strace"],
+            "severity": "malicious",
+            "source": "strace",
+        }
+
+    return None
+
+
+class StraceStreamParser:
+    """Stateful line assembler rejoining strace <unfinished ...>/<resumed> multi-process lines."""
+
+    def __init__(self, sample_pid: int = 0, sample_exe: str = "") -> None:
+        self.sample_pid = sample_pid
+        self.sample_exe = sample_exe
+        self._pending: dict[int, str] = {}
+
+    def feed(self, line: str) -> dict[str, Any] | None:
+        raw = line.strip()
+        if not raw or raw.startswith(("+++ ", "--- ")):
+            return None
+
+        traced_pid = self.sample_pid
+        body = raw
+        m_pid = _STRACE_PID_PREFIX_RE.match(raw)
+        if m_pid:
+            traced_pid = int(m_pid.group(1) or m_pid.group(2))
+            body = m_pid.group(3).strip()
+
+        m_unf = _STRACE_UNFINISHED_RE.match(body)
+        if m_unf:
+            self._pending[traced_pid] = m_unf.group(1).rstrip()
+            return None
+
+        m_res = _STRACE_RESUMED_RE.match(body)
+        if m_res:
+            prefix = self._pending.pop(traced_pid, "")
+            if not prefix:
+                return None
+            reassembled = f"{traced_pid}  {prefix}{m_res.group(2)}"
+            return parse_strace_line(reassembled, sample_pid=self.sample_pid, sample_exe=self.sample_exe)
+
+        return parse_strace_line(raw, sample_pid=self.sample_pid, sample_exe=self.sample_exe)
+
+
 class InGuestAgent:
     """Main in-guest sensor and execution runner."""
 
@@ -298,6 +597,8 @@ class InGuestAgent:
         self.running = False
         self.known_files: dict[Path, float] = {}
         self.tracked_pids: set[int] = set()
+        self._detonated_keys: set[tuple[str, str]] = set()
+        self._strace_seen_execs: set[tuple[int, str]] = set()
 
     def send_handshake(self) -> None:
         uname = os.uname()
@@ -314,13 +615,14 @@ class InGuestAgent:
             "target": {
                 "type": "system",
                 "details": {
+                    "runtime": "python3",
                     "sysname": uname.sysname,
                     "release": uname.release,
                     "version": uname.version,
                     "machine": uname.machine,
                 },
             },
-            "tags": ["agent:ready", "kernel:" + uname.release],
+            "tags": ["agent:ready", "runtime:python3", "kernel:" + uname.release],
             "severity": "info",
             "source": "virtio_serial",
         }
@@ -616,34 +918,133 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-    def detonate_payload(self, name: str, content_b64: str) -> None:
-        """Drop base64 sample payload to /tmp, chmod +x, and execute."""
-        import base64
-        target_path = Path("/tmp") / name
+    def _tail_strace_log(
+        self,
+        trace_log: Path,
+        proc: subprocess.Popen[bytes],
+        sample_pid: int,
+        sample_exe: str,
+        stop_event: threading.Event,
+    ) -> None:
+        """Stream and normalize real-time strace syscall lines without blocking the agent loop."""
+        parser = StraceStreamParser(sample_pid=sample_pid, sample_exe=sample_exe)
+        deadline = time.monotonic() + 3.0
+        while not trace_log.exists():
+            if not self.running or stop_event.is_set() or (proc.poll() is not None and time.monotonic() > deadline):
+                return
+            if time.monotonic() > deadline:
+                return
+            time.sleep(0.02)
+
         try:
-            raw_bytes = base64.b64decode(content_b64)
-            target_path.write_bytes(raw_bytes)
-            os.chmod(target_path, 0o755)
+            with open(trace_log, "r", encoding="utf-8", errors="replace") as tf:
+                idle_after_exit = 0
+                while self.running and not stop_event.is_set():
+                    line = tf.readline()
+                    if line:
+                        idle_after_exit = 0
+                        ev = parser.feed(line)
+                        if ev:
+                            if ev.get("action") == "execve":
+                                key = (int(ev.get("actor", {}).get("pid", 0)), str(ev.get("actor", {}).get("exe", "")))
+                                self._strace_seen_execs.add(key)
+                            self.channel.emit(ev)
+                    else:
+                        if proc.poll() is not None:
+                            idle_after_exit += 1
+                            if idle_after_exit >= 5:
+                                break
+                        time.sleep(0.03)
+        except Exception as err:
+            logger.debug("Strace tailer finished with error: %s", err)
+
+    def detonate_payload(
+        self,
+        name: str,
+        content_b64: str,
+        force: bool = False,
+        target_path_override: Path | None = None,
+    ) -> None:
+        """Drop base64 sample payload to target path, acknowledge host dispatcher, and run under strace."""
+        import base64
+
+        target_path = target_path_override if target_path_override is not None else (Path("/tmp") / name)
+        try:
+            raw_bytes = base64.b64decode(content_b64) if content_b64 else (target_path.read_bytes() if target_path.exists() else b"")
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            dedup_key = (str(target_path), digest)
+
+            # Always send explicit ACK immediately so host _payload_dispatcher stops retrying
+            if not force and dedup_key in self._detonated_keys:
+                logger.info("Ignoring duplicate detonate command for %s (%s)", target_path, digest[:12])
+                self.channel.emit({
+                    "type": "sample:ack",
+                    "category": "system",
+                    "action": "ack",
+                    "timestamp_ns": time.time_ns(),
+                    "actor": {"pid": os.getpid(), "exe": sys.executable},
+                    "target": {"type": "file", "path": str(target_path), "details": {"sha256": digest, "duplicate": True}},
+                    "tags": ["payload:ack", "payload:dropped"],
+                    "severity": "info",
+                    "source": "virtio_serial",
+                })
+                return
+
+            self._detonated_keys.add(dedup_key)
+
+            if target_path_override is None or not target_path.exists():
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.write_bytes(raw_bytes)
+                os.chmod(target_path, 0o755)
+
             self.channel.emit({
                 "category": "file",
                 "action": "write",
                 "timestamp_ns": time.time_ns(),
                 "actor": {"pid": os.getpid(), "exe": sys.executable},
-                "target": {"type": "file", "path": str(target_path), "details": {"size": len(raw_bytes)}},
-                "tags": ["payload:dropped"],
+                "target": {"type": "file", "path": str(target_path), "details": {"size": len(raw_bytes), "sha256": digest}},
+                "tags": ["payload:dropped", "payload:ack"],
                 "severity": "suspicious",
                 "source": "virtio_serial",
             })
+            self.channel.emit({
+                "type": "sample:ack",
+                "category": "system",
+                "action": "ack",
+                "timestamp_ns": time.time_ns(),
+                "actor": {"pid": os.getpid(), "exe": sys.executable},
+                "target": {"type": "file", "path": str(target_path), "details": {"sha256": digest}},
+                "tags": ["payload:ack"],
+                "severity": "info",
+                "source": "virtio_serial",
+            })
 
-            # 1. Build interactive execution wrapper (ANY.RUN style)
+            # 1. Build interactive execution wrapper (ANY.RUN style) with kernel strace tracing
             sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
             ext = target_path.suffix.lower()
+            quoted_target = shlex.quote(str(target_path))
             if ext in (".sh", ".bash"):
-                exec_part = f"{sh_bin} '{target_path}'"
+                exec_part = f"{sh_bin} {quoted_target}"
             elif ext == ".py":
-                exec_part = f"{sys.executable} '{target_path}'"
+                exec_part = f"{sys.executable} {quoted_target}"
             else:
-                exec_part = f"'{target_path}'"
+                exec_part = quoted_target
+
+            trace_log = Path(f"/tmp/.malvim_trace_{time.time_ns()}.log")
+            try:
+                trace_log.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+            strace_bin = shutil.which("strace")
+            if strace_bin:
+                traced_exec = (
+                    f"{strace_bin} -f -qq -s 256 "
+                    "-e trace=execve,connect,open,openat,unlink,unlinkat,chmod,fchmodat,mprotect,ptrace,memfd_create "
+                    f"-o {shlex.quote(str(trace_log))} {exec_part}"
+                )
+            else:
+                traced_exec = exec_part
 
             banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
             if Path("/dev/tty0").exists():
@@ -653,7 +1054,7 @@ class InGuestAgent:
             else:
                 interactive_shell = f"exec {sh_bin} -i"
 
-            wrapped_script = f"{exec_part}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
+            wrapped_script = f"{traced_exec}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
             cmd = [sh_bin, "-c", wrapped_script]
 
             # 2. Acquire active visual console (tty0 -> console -> tty1)
@@ -665,11 +1066,10 @@ class InGuestAgent:
                 except Exception:
                     continue
 
-            # Write ANY.RUN banner BEFORE spawning process
             banner = (
                 "\033[1;36m===================================================================\033[0m\n"
                 f"\033[1;32m>>> [OPENWARE] DETONATING: {name} <<<\033[0m\n"
-                "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+                "\033[1;33m>>> Kernel strace + live terminal telemetry active. <<<\033[0m\n"
                 "\033[1;36m===================================================================\033[0m\n\n"
             )
             if tty_out:
@@ -686,7 +1086,18 @@ class InGuestAgent:
                 cwd="/tmp",
             )
             self.tracked_pids.add(proc.pid)
-            logger.info("Detonated pushed sample PID: %d", proc.pid)
+            self._strace_seen_execs.add((proc.pid, str(target_path)))
+            logger.info("Detonated pushed sample PID: %d (strace=%s)", proc.pid, bool(strace_bin))
+
+            if strace_bin:
+                stop_ev = threading.Event()
+                strace_thread = threading.Thread(
+                    target=self._tail_strace_log,
+                    args=(trace_log, proc, proc.pid, str(target_path), stop_ev),
+                    daemon=True,
+                    name="strace_tailer",
+                )
+                strace_thread.start()
 
             # Emit initial banner as terminal output
             self.channel.emit({
@@ -721,8 +1132,8 @@ class InGuestAgent:
                 "actor": {
                     "pid": proc.pid,
                     "ppid": os.getpid(),
-                    "exe": cmd[0],
-                    "cmdline": " ".join(cmd),
+                    "exe": str(target_path),
+                    "cmdline": exec_part,
                 },
                 "target": {"type": "process", "path": str(target_path)},
                 "tags": ["sample_root", "execution:entry"],
@@ -1265,7 +1676,12 @@ class InGuestAgent:
                             auto_exec = bool(cmd_data.get("execute", False))
                             ok = self.inject_file(target_path, b64, chmod_val)
                             if ok and auto_exec:
-                                self.detonate_payload(Path(target_path).name, b64)
+                                self.detonate_payload(
+                                    Path(target_path).name,
+                                    b64,
+                                    force=True,
+                                    target_path_override=Path(target_path),
+                                )
                         elif action == "exec":
                             cmd_id = str(cmd_data.get("cmd_id") or "")
                             command_str = str(cmd_data.get("command") or "")

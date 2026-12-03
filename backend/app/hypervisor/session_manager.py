@@ -849,6 +849,33 @@ class HypervisorSession:
                     except Exception as err:
                         logger.debug("Failed scanning http headers: %s", err)
 
+        # Promote strace / in-guest connect(...) telemetry into NetworkSinkEntry so Cockpit Network tab shows C2 attempts
+        if event.category == "network" and event.action in ("connect", "attempt"):
+            details = event.target.details if event.target and event.target.details else {}
+            dst_ip = str(details.get("dst_ip") or (event.target.addr if event.target else "") or "")
+            dst_port = int(details.get("dst_port") or (event.target.port if event.target else 0) or 0)
+            if dst_ip and dst_ip not in ("127.0.0.1", "::1", "0.0.0.0"):
+                proc_name = Path(event.actor.exe).name if event.actor and event.actor.exe else f"pid_{event.actor.pid}"
+                sink_key = f"strace:{event.actor.pid}:{dst_ip}:{dst_port}"
+                if not any(s.id == sink_key for s in self.network_sinks):
+                    self.record_network_sink(
+                        NetworkSinkEntry(
+                            id=sink_key,
+                            timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            relative_sec=event.relative_sec,
+                            type="raw_tcp",
+                            request=f"TCP CONNECT {dst_ip}:{dst_port}",
+                            response=str(details.get("return") or "blocked_or_attempted"),
+                            pid=event.actor.pid,
+                            status="blocked",
+                            method="CONNECT",
+                            path=f"{dst_ip}:{dst_port}",
+                            threat_score=80,
+                            ioc_type="ip_port",
+                            process_name=proc_name,
+                        )
+                    )
+
         # Precision Sleep-Bomb Acceleration (T1497.003)
         if event.action == "sleep_bomb_detected" or "T1497.003" in event.tags:
             dur = 60

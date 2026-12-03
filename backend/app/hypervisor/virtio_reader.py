@@ -223,6 +223,7 @@ class VirtioReader:
         self._running = False
         self._payload_sent = False
         self._payload_acknowledged = False
+        self._last_dispatch_ts = -10.0
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._tcp_server: asyncio.Server | None = None
@@ -342,13 +343,18 @@ class VirtioReader:
         elapsed_sec = max(0.0, (now_ns - self._start_time_ns) / 1_000_000_000.0)
         event.relative_sec = round(elapsed_sec, 2)
 
-        # Push sample whenever the guest agent signals it is ready or any line is received before ack
-        if not self._payload_acknowledged and self.sample_payload:
-            await self.send_sample_payload()
-
-        # Mark payload acknowledged once agent reports dropping or executing the sample
-        if any(tag in event.tags for tag in ("payload:dropped", "sample_root", "sample:detonated")):
+        # Mark payload acknowledged IMMEDIATELY on ack / dropped / sample_root before any dispatch retry
+        if event.action == "ack" or any(
+            tag in event.tags for tag in ("payload:ack", "payload:dropped", "sample_root", "sample:detonated")
+        ):
             self._payload_acknowledged = True
+
+        # Push sample when agent signals ready or on >=1.5s retry cadence until ACK arrives
+        if not self._payload_acknowledged and self.sample_payload:
+            now_mono = time.monotonic()
+            if event.action == "ready" or (now_mono - self._last_dispatch_ts) >= 1.5:
+                self._last_dispatch_ts = now_mono
+                await self.send_sample_payload()
 
         if event.action == "malformed_telemetry":
             self.malformed_lines_count += 1
