@@ -96,7 +96,10 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/bash
-      modprobe 9pnet_virtio 9p virtio_console 2>/dev/null || true
+      # modprobe 9pnet_virtio 9p virtio_console modules safely under kmod/busybox
+      for _m in 9pnet_virtio 9p virtio_console; do
+          modprobe "$_m" 2>/dev/null || true
+      done
       mkdir -p /mnt/guest 2>/dev/null || true
       for i in $(seq 1 15); do
           if mountpoint -q /mnt/guest 2>/dev/null; then
@@ -108,8 +111,20 @@ write_files:
           fi
           sleep 0.5
       done
-      if [ -f /mnt/guest/agent_launcher.sh ]; then
-          exec /bin/bash /mnt/guest/agent_launcher.sh
+      if mountpoint -q /mnt/guest 2>/dev/null; then
+          [ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true
+          [ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates 2>/dev/null || true
+          if [ -s /mnt/guest/agent_launcher.sh ] && ! grep -q "umount /mnt/guest" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
+              cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
+                  chmod 0755 /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
+                  mv -f /usr/local/bin/agent_launcher.sh.next /usr/local/bin/agent_launcher.sh 2>/dev/null || true
+          fi
+          sync 2>/dev/null || true
+          umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
+          rmdir /mnt/guest 2>/dev/null || true
+      fi
+      if [ -f /usr/local/bin/agent_launcher.sh ] && grep -q "umount /mnt/guest" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
+          exec /bin/sh /usr/local/bin/agent_launcher.sh
       fi
       PORT=""
       for i in $(seq 1 30); do
@@ -121,17 +136,22 @@ write_files:
           done
           sleep 1
       done
-      if [ -n "$PORT" ] && [ -f /mnt/guest/agent.py ]; then
-          exec python3 /mnt/guest/agent.py --virtio-port "$PORT"
+      if [ -n "$PORT" ] && [ -f /usr/local/bin/agent.py ]; then
+          exec python3 /usr/local/bin/agent.py --virtio-port "$PORT"
       fi
       exit 1
 runcmd:
-  - modprobe 9pnet_virtio 9p || true
-  - mkdir -p /mnt/guest
+  - for _m in 9pnet_virtio 9p virtio_console; do modprobe "$_m" || true; done
+  - mkdir -p /mnt/guest /run/sshd
   - mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest || true
+  - "[ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true"
+  - "[ -s /mnt/guest/agent_launcher.sh ] && cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh && chmod 0755 /usr/local/bin/agent_launcher.sh || true"
+  - "[ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates || true"
+  - umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
+  - rmdir /mnt/guest 2>/dev/null || true
   - systemctl daemon-reload
   - systemctl restart getty@tty1.service || true
-  - chmod +x /usr/local/bin/agent_launcher.sh || true
+  - systemctl enable --now ssh.socket || systemctl enable --now ssh || true
   - systemctl restart ssh || systemctl restart sshd || true
   - systemctl enable --now malvim-agent.service
   - systemctl restart malvim-agent.service || true

@@ -13,7 +13,7 @@ for _m in 9pnet_virtio 9p virtio_console; do
     modprobe "$_m" 2>/dev/null || true
 done
 
-# Mount 9p shared folder from host hypervisor with brief non-blocking retry
+# Mount 9p shared folder temporarily to sync agent & Root CA, then unmount for anti-sandbox cloaking
 mkdir -p /mnt/guest 2>/dev/null || true
 for i in 1 2 3; do
     if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
@@ -21,42 +21,54 @@ for i in 1 2 3; do
     fi
     mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
     if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
-        echo "[malvim_agent] Successfully mounted 9p guest_share at /mnt/guest"
+        echo "[malvim_agent] Mounted 9p guest_share transiently at /mnt/guest"
         break
     fi
     sleep 0.2
 done
 
-# Stage and trust MalVim In-Guest Root CA if present in guest share
-if [ -f /mnt/guest/ca.crt ]; then
-    if [ -d /usr/local/share/ca-certificates ]; then
-        cp /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt 2>/dev/null || true
-        update-ca-certificates 2>/dev/null || true
-    elif [ -d /etc/ssl/certs ]; then
-        cp /mnt/guest/ca.crt /etc/ssl/certs/malvim-ca.pem 2>/dev/null || true
+# Stage latest agent & Root CA locally before unmounting 9p host share
+if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
+    if [ -s /mnt/guest/agent.py ]; then
+        cp -f /mnt/guest/agent.py /usr/local/bin/agent.py.tmp 2>/dev/null && \
+            chmod 0755 /usr/local/bin/agent.py.tmp 2>/dev/null && \
+            mv -f /usr/local/bin/agent.py.tmp /usr/local/bin/agent.py 2>/dev/null || true
     fi
+    if [ -f /mnt/guest/ca.crt ]; then
+        if [ -d /usr/local/share/ca-certificates ]; then
+            cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt 2>/dev/null || true
+            update-ca-certificates 2>/dev/null || true
+        elif [ -d /etc/ssl/certs ]; then
+            cp -f /mnt/guest/ca.crt /etc/ssl/certs/malvim-ca.pem 2>/dev/null || true
+        fi
+    fi
+    sync 2>/dev/null || true
+    umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
+    rmdir /mnt/guest 2>/dev/null || true
 fi
 
 # Ensure Direct SSH Bridge (port 22 -> host loopback) is configured and running
 if [ -x /usr/sbin/sshd ]; then
-    mkdir -p /etc/ssh/sshd_config.d /var/empty /run 2>/dev/null || true
+    mkdir -p /etc/ssh/sshd_config.d /var/empty /run /run/sshd 2>/dev/null || true
     printf "PermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication yes\n" > /etc/ssh/sshd_config.d/99-openware.conf 2>/dev/null || true
     if grep -qE '^root:[!*]' /etc/shadow 2>/dev/null; then
         echo "root:malvim" | chpasswd 2>/dev/null || true
     fi
     [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null 2>&1 || true
-    if [ ! -f /run/sshd.pid ] || ! kill -0 "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null; then
+    if ! pgrep -x sshd >/dev/null 2>&1; then
         /usr/sbin/sshd >/dev/null 2>&1 || true
     fi
 fi
 
 # Ensure guest IPv4 default route exists even under QEMU SLIRP restrict=on so OUTPUT DNAT routes external IPs cleanly
-if ip addr show dev eth0 2>/dev/null | grep -q "inet "; then
-    ip route replace default via 192.168.100.2 dev eth0 2>/dev/null || ip route replace default via 192.168.100.1 dev eth0 2>/dev/null || true
+DEF_IF=$(ip -o link show 2>/dev/null | awk -F': ' '$2 != "lo" {print $2; exit}')
+[ -z "$DEF_IF" ] && DEF_IF="eth0"
+if ip addr show dev "$DEF_IF" 2>/dev/null | grep -q "inet "; then
+    ip route replace default via 192.168.100.2 dev "$DEF_IF" 2>/dev/null || ip route replace default via 192.168.100.1 dev "$DEF_IF" 2>/dev/null || true
 else
-    ip addr add 192.168.100.15/24 dev eth0 2>/dev/null || true
-    ip link set eth0 up 2>/dev/null || true
-    ip route replace default via 192.168.100.2 dev eth0 2>/dev/null || true
+    ip addr add 192.168.100.15/24 dev "$DEF_IF" 2>/dev/null || true
+    ip link set "$DEF_IF" up 2>/dev/null || true
+    ip route replace default via 192.168.100.2 dev "$DEF_IF" 2>/dev/null || true
 fi
 
 # Transparent All-IP C2 Redirection to QEMU Host SLIRP Sinks (192.168.100.2)
@@ -125,11 +137,15 @@ fi
 
 echo "[malvim_agent] Virtio port found: $PORT"
 
-# Launch agent with python3
+# Ensure 9p share stays unmounted before launching local agent binary
+if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
+    umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
+    rmdir /mnt/guest 2>/dev/null || true
+fi
+
+# Launch local agent with python3 (no host 9p path exposure in ps aux)
 AGENT_SCRIPT=""
-if [ -f /mnt/guest/agent.py ]; then
-    AGENT_SCRIPT="/mnt/guest/agent.py"
-elif [ -f /usr/local/bin/agent.py ]; then
+if [ -f /usr/local/bin/agent.py ]; then
     AGENT_SCRIPT="/usr/local/bin/agent.py"
 fi
 

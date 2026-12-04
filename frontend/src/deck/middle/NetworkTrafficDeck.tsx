@@ -20,6 +20,66 @@ import { useTelemetryContext } from '../../context/TelemetryContext';
 
 export type NetworkProtocolFilter = 'ALL' | 'DNS' | 'HTTP' | 'HTTPS' | 'TLS' | 'TCP' | 'UDP';
 
+const isIpAddress = (val: string): boolean => {
+  const clean = val.replace(/^\[|\]$/g, '').split(':')[0];
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean) || /^[0-9a-f:]{4,}$/i.test(clean);
+};
+
+const isPivotableHost = (host: string): boolean => {
+  if (!host || host === '—') return false;
+  if (isIpAddress(host)) return true;
+  return !/\s/.test(host) && host.includes('.') && /^[a-z0-9.-]+$/i.test(host);
+};
+
+export function extractSinkHost(s: NetworkSinkEntry): {
+  display: string;
+  pivotValue: string;
+  pivotType: 'ip' | 'domain' | null;
+} {
+  const sni = (s.sni || '').trim();
+  const hdrHost = (s.headers?.host || s.headers?.Host || '').trim();
+  const rawReq = (s.request || '').trim();
+  const rawPath = (s.path || '').trim();
+
+  let candidate = '';
+  if (sni) {
+    candidate = sni;
+  } else if (hdrHost) {
+    candidate = hdrHost;
+  } else {
+    const urlMatch = rawReq.match(/https?:\/\/([^/\s:]+(?::\d+)?)/i);
+    const tcpMatch = rawReq.match(/(?:TCP|UDP)\s+(?:CONNECT|SEND)\s+([^\s]+)/i);
+    const dnsMatch = rawReq.match(/^DNS\s+(?:[A-Z]+\s+)?([^\s]+)/i);
+    if (urlMatch) {
+      candidate = urlMatch[1];
+    } else if (tcpMatch) {
+      candidate = tcpMatch[1];
+    } else if (dnsMatch) {
+      candidate = dnsMatch[1];
+    } else if (rawPath && !rawPath.startsWith('/')) {
+      candidate = rawPath;
+    } else if (s.response && /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(s.response.trim())) {
+      candidate = s.response.trim();
+    }
+  }
+
+  const hostOnly = candidate
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .replace(/:\d+$/, '')
+    .trim();
+
+  if (!hostOnly) {
+    return { display: '—', pivotValue: '', pivotType: null };
+  }
+  const pivotType = isPivotableHost(hostOnly) ? (isIpAddress(hostOnly) ? 'ip' : 'domain') : null;
+  return {
+    display: candidate.includes(':') && isIpAddress(hostOnly) ? candidate : hostOnly,
+    pivotValue: hostOnly,
+    pivotType,
+  };
+}
+
 interface NetworkTrafficDeckProps {
   sinks: NetworkSinkEntry[];
   sessionId?: string;
@@ -319,16 +379,23 @@ export const NetworkTrafficDeck: React.FC<NetworkTrafficDeckProps> = ({
                       </span>
                     </td>
                     <td className="py-2 px-2 overflow-hidden">
-                      <div className="flex items-center gap-1 min-w-0">
-                        <span className="text-white font-semibold truncate" title={s.sni || s.request}>
-                          {s.sni || s.request.replace(/^https?:\/\//i, '').split('/')[0]}
-                        </span>
-                        <IntelPivotDropdown
-                          value={s.sni || s.request.replace(/^https?:\/\//i, '').split('/')[0]}
-                          type="domain"
-                          compact
-                        />
-                      </div>
+                      {(() => {
+                        const hostInfo = extractSinkHost(s);
+                        return (
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-white font-semibold truncate" title={hostInfo.display !== '—' ? hostInfo.display : s.request}>
+                              {hostInfo.display}
+                            </span>
+                            {hostInfo.pivotType && hostInfo.pivotValue && (
+                              <IntelPivotDropdown
+                                value={hostInfo.pivotValue}
+                                type={hostInfo.pivotType}
+                                compact
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-2 px-2 overflow-hidden">
                       <span className="text-slate-300 truncate block" title={s.request}>
