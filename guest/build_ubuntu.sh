@@ -100,8 +100,8 @@ echo "[+] Generating Cloud-Init cidata seed configuration..."
 SEED_TMP=$(mktemp -d /tmp/malvim_cidata_XXXXXX)
 
 cat << 'EOF' > "${SEED_TMP}/meta-data"
-instance-id: malvim-ubuntu-2404
-local-hostname: malvim-ubuntu
+instance-id: ws-eng-04-2404
+local-hostname: ws-eng-04
 EOF
 
 cat << 'EOF' > "${SEED_TMP}/user-data"
@@ -221,7 +221,7 @@ runcmd:
 EOF
 
 if command -v python3 &>/dev/null && [ -f "${SCRIPT_DIR}/make_cidata_iso.py" ]; then
-  python3 "${SCRIPT_DIR}/make_cidata_iso.py" "${CIDATA_PATH}" "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
+  python3 "${SCRIPT_DIR}/make_cidata_iso.py" "${CIDATA_PATH}" >/dev/null 2>&1 || true
 elif command -v genisoimage &>/dev/null; then
   genisoimage -output "${CIDATA_PATH}" -volid cidata -joliet -rock "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
 elif command -v mkisofs &>/dev/null; then

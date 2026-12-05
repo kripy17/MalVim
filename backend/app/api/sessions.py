@@ -55,6 +55,17 @@ def set_manager(manager: SessionManager) -> None:
     _manager = manager
 
 
+def _normalize_os_profile(raw_profile: Any, default: str = "linux_alpine") -> str:
+    """Normalize an OSProfile enum or raw string into canonical profile value (e.g. 'linux_ubuntu')."""
+    if raw_profile is None:
+        return default
+    val = getattr(raw_profile, "value", raw_profile)
+    text = str(val).strip().lower()
+    if text.startswith("osprofile."):
+        text = text.split(".", 1)[1]
+    return text or default
+
+
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
     os_profile: str = Field(default="linux_alpine")
@@ -580,8 +591,14 @@ async def get_session(session_id: str) -> dict[str, Any]:
             if static_res
             else len(getattr(session, "sample_bytes", None) or b"")
         )
+        normalized_os_profile = _normalize_os_profile(
+            getattr(session, "os_profile", None)
+            or getattr(session.status, "os_profile", None)
+            or getattr(session.config, "os_profile", None)
+        )
         return {
             "session": session.status,
+            "os_profile": normalized_os_profile,
             "sample_name": resolved_sample_name,
             "sample_hashes": sample_hashes,
             "sample_size_bytes": sample_size,
@@ -593,15 +610,17 @@ async def get_session(session_id: str) -> dict[str, Any]:
 
     entry = ThreatVault.get_instance().get_entry(session_id, include_bundle=False)
     if entry:
+        vault_os_profile = _normalize_os_profile(entry.os_profile)
         return {
             "session": {
                 "session_id": entry.session_id,
                 "state": "completed",
                 "status": "completed",
                 "source": "vault",
-                "os_profile": entry.os_profile,
+                "os_profile": vault_os_profile,
                 "sample_name": entry.sample_name,
             },
+            "os_profile": vault_os_profile,
             "sample_name": entry.sample_name,
             "status": "completed",
             "source": "vault",
@@ -3819,7 +3838,11 @@ async def get_session_connect_status(session_id: str) -> dict[str, Any]:
     if not session:
         raise HTTPException(status_code=404, detail="Session not found or not active")
 
-    os_profile = str(getattr(session, "os_profile", "linux_alpine")).lower()
+    os_profile = _normalize_os_profile(
+        getattr(session, "os_profile", None)
+        or getattr(session.status, "os_profile", None)
+        or getattr(session.config, "os_profile", None)
+    )
     is_win = "win" in os_profile
     protocol = "rdp" if is_win else "ssh"
     host = "127.0.0.1"

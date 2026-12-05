@@ -590,15 +590,23 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
     done
     if [ -S /tmp/.X11-unix/X0 ]; then
         sysctl -w vm.overcommit_memory=1 >/dev/null 2>&1 || true
+        export HOME=/root
         export DISPLAY=:0
-        mkdir -p /tmp/chromium_profile 2>/dev/null || true
+        export XDG_CONFIG_HOME=/root/.config
+        export XDG_CACHE_HOME=/tmp/xdg_cache
+        mkdir -p /tmp/chromium_profile /tmp/xdg_cache 2>/dev/null || true
         case "$BROWSER_BIN" in
             chromium*)
-                DISPLAY=:0 "$BROWSER_BIN" \\
+                HOME=/root DISPLAY=:0 "$BROWSER_BIN" \\
+                    --ozone-platform=x11 \\
                     --no-sandbox \\
                     --test-type \\
                     --disable-dev-shm-usage \\
                     --disable-gpu \\
+                    --use-gl=disabled \\
+                    --disable-features=Vulkan,CalculateNativeWinOcclusion \\
+                    --no-proxy-server \\
+                    --password-store=basic \\
                     --disable-extensions \\
                     --renderer-process-limit=1 \\
                     --disable-background-networking \\

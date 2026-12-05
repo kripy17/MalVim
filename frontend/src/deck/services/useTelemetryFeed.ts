@@ -50,6 +50,18 @@ const STANDBY_SESSION: SessionInfo = {
   isManualStop: false,
 };
 
+function normalizeOsProfile(
+  raw?: unknown,
+  fallback: SessionInfo['osProfile'] = 'linux_alpine'
+): SessionInfo['osProfile'] {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  let clean = raw.trim().toLowerCase();
+  if (clean.startsWith('osprofile.')) {
+    clean = clean.slice('osprofile.'.length);
+  }
+  return (clean || fallback) as SessionInfo['osProfile'];
+}
+
 export function useTelemetryFeed(initialSessionId?: string) {
   const urlSessionId =
     typeof window !== 'undefined'
@@ -186,9 +198,16 @@ export function useTelemetryFeed(initialSessionId?: string) {
         );
         const resolvedSampleName = data?.sample_name || sessObj?.sample_name;
         const sampleHashes = data?.sample_hashes || {};
+        const resolvedOsProfile = normalizeOsProfile(
+          data?.os_profile ?? sessObj?.os_profile ?? data?.architecture,
+          undefined
+        );
+        const resolvedVncPort = data?.vnc_port || sessObj?.ws_port || 6080;
         setSession((prev) => ({
           ...prev,
-          vncUrl: prev.vncUrl || `ws://127.0.0.1:${data?.vnc_port || 6080}`,
+          id: currentSessionId,
+          vncUrl: data?.vnc_url || prev.vncUrl || `ws://127.0.0.1:${resolvedVncPort}`,
+          osProfile: resolvedOsProfile || prev.osProfile || 'linux_alpine',
           parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
           fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
           sample: resolvedSampleName
@@ -198,8 +217,14 @@ export function useTelemetryFeed(initialSessionId?: string) {
                 md5: sampleHashes?.md5 || prev.sample?.md5,
                 sha256: sampleHashes?.sha256 || prev.sample?.sha256,
                 sizeBytes: data?.sample_size_bytes || prev.sample?.sizeBytes || 0,
+                architecture:
+                  prev.sample?.architecture || resolvedOsProfile || prev.osProfile || 'linux_alpine',
               }
-            : prev.sample,
+            : {
+                ...prev.sample,
+                architecture:
+                  prev.sample?.architecture || resolvedOsProfile || prev.osProfile || '',
+              },
           isManualStop: isManual ? true : prev.isManualStop,
           timeRemainingSec: isManual ? -1 : (sessObj?.time_remaining_sec ?? prev.timeRemainingSec),
           durationSec: isManual ? -1 : (sessObj?.duration_sec ?? prev.durationSec),
@@ -372,6 +397,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
       const manual = Boolean(isManualStop || (timeoutSec !== undefined && timeoutSec <= 0));
       const effectiveSec = manual ? -1 : (timeoutSec || 300);
 
+      const normalizedSwitchOs = normalizeOsProfile(osProfile, undefined);
       setSession((prev) => ({
         ...prev,
         id: newSessionId,
@@ -383,7 +409,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
               sha256: sampleInfo.hashes?.sha256 || sampleInfo.sha256 || '',
               md5: sampleInfo.hashes?.md5 || sampleInfo.md5 || '',
               mimeType: sampleInfo.mime_type || sampleInfo.mimeType || 'application/octet-stream',
-              architecture: sampleInfo.architecture || osProfile || 'linux_alpine',
+              architecture: sampleInfo.architecture || normalizedSwitchOs || 'linux_alpine',
             }
           : prev.sample,
         status: 'interacting',
@@ -391,7 +417,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
         timeRemainingSec: effectiveSec,
         durationSec: effectiveSec,
         vncUrl: `ws://127.0.0.1:${vncPort || 6080}`,
-        osProfile: osProfile || prev.osProfile || 'linux_alpine',
+        osProfile: normalizedSwitchOs || prev.osProfile || 'linux_alpine',
       }));
 
       triggerNotification(`Detonation initialized: ${newSessionId}`);
@@ -468,6 +494,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
         });
       }
 
+      const rehydratedOs = normalizeOsProfile(vaultEntry.os_profile ?? bundle?.os_profile, 'linux_alpine');
       // Populate session info
       setSession({
         id: sessionId,
@@ -477,7 +504,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
           sha256: vaultEntry.sample_sha256 || bundle.sample_sha256 || '',
           md5: vaultEntry.sample_md5 || bundle.sample_md5 || '',
           mimeType: 'application/octet-stream',
-          architecture: vaultEntry.os_profile || 'linux_alpine',
+          architecture: rehydratedOs || 'linux_alpine',
         },
         status: 'completed',
         durationSec: 120,
@@ -487,7 +514,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
         vncUrl: '',
         eventsWsUrl: '',
         startedAt: vaultEntry.created_at_iso || new Date().toISOString(),
-        osProfile: vaultEntry.os_profile || 'linux_alpine',
+        osProfile: rehydratedOs || 'linux_alpine',
         parent_session_id: vaultEntry.parent_session_id || bundle?.parent_session_id || null,
         fork_metadata: vaultEntry.fork_metadata || bundle?.fork_metadata || null,
       });

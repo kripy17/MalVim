@@ -72,6 +72,47 @@ write_files:
     permissions: '0644'
     content: |
       CONFIDENTIAL AUDITED FINANCIAL STATEMENT 2026 - OPENWARE CANARY
+  - path: /root/Documents/sprint_notes_q4.md
+    permissions: '0644'
+    content: |
+      # Q4 Platform Engineering Sprint Notes
+      - Upgrade ingress NGINX upstream keepalive pool to 64 connections
+      - Audit CI cache hit ratio on build runners
+      - Rotate staging TLS certificates before Friday release window
+  - path: /root/Downloads/docker-compose.yml
+    permissions: '0644'
+    content: |
+      services:
+        web:
+          image: nginx:1.25-alpine
+          ports:
+            - "8080:80"
+          restart: unless-stopped
+  - path: /root/Desktop/todo_weekly.txt
+    permissions: '0644'
+    content: |
+      1. Review PR #418 (cache invalidation)
+      2. Verify backup restore checksums on staging
+      3. Update onboarding docs for new dev setup
+  - path: /root/.bash_history
+    permissions: '0600'
+    content: |
+      cd ~/Documents
+      ls -la
+      git status
+      docker compose ps
+      df -h
+      ip addr show
+      cat /etc/os-release
+      python3 --version
+  - path: /root/.config/chromium/Default/Bookmarks
+    permissions: '0644'
+    content: |
+      {"checksum":"a8c1f40e7b11234567890abcdef12345","roots":{"bookmark_bar":{"children":[{"name":"GitHub","type":"url","url":"https://github.com/"},{"name":"MDN Web Docs","type":"url","url":"https://developer.mozilla.org/"}],"name":"Bookmarks bar","type":"folder"}},"version":1}
+  - path: /root/.config/chromium/Default/Preferences
+    permissions: '0644'
+    content: |
+      {"browser":{"check_default_browser":false,"has_seen_welcome_page":true},"bookmark_bar":{"show_on_all_tabs":true}}
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |
       [Service]
@@ -114,7 +155,7 @@ write_files:
       if mountpoint -q /mnt/guest 2>/dev/null; then
           [ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true
           [ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates 2>/dev/null || true
-          if [ -s /mnt/guest/agent_launcher.sh ] && ! grep -q "umount /mnt/guest" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
+          if [ -s /mnt/guest/agent_launcher.sh ] && ! grep -q "_seed_user_home" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
               cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
                   chmod 0755 /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
                   mv -f /usr/local/bin/agent_launcher.sh.next /usr/local/bin/agent_launcher.sh 2>/dev/null || true
@@ -123,7 +164,7 @@ write_files:
           umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
           rmdir /mnt/guest 2>/dev/null || true
       fi
-      if [ -f /usr/local/bin/agent_launcher.sh ] && grep -q "umount /mnt/guest" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
+      if [ -f /usr/local/bin/agent_launcher.sh ] && grep -q "_seed_user_home" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
           exec /bin/sh /usr/local/bin/agent_launcher.sh
       fi
       PORT=""
@@ -157,8 +198,8 @@ runcmd:
   - systemctl restart malvim-agent.service || true
 """
 
-DEFAULT_META_DATA = """instance-id: malvim-ubuntu-2404
-local-hostname: malvim-ubuntu
+DEFAULT_META_DATA = """instance-id: ws-eng-04-2404
+local-hostname: ws-eng-04
 """
 
 

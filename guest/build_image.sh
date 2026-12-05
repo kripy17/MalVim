@@ -172,109 +172,33 @@ LABEL virt
   APPEND root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=tty0 console=ttyS0,115200n8 ds=nocloud;s=/dev/null
 EOF
 
-  # 3. Agent launcher wrapper
-  cat << 'EOF' > "${TMP_DIR}/agent_launcher.sh"
+  # 3. Stage latest unified agent_launcher.sh from guest/ (with full inline fallback)
+  if [[ -f "${SCRIPT_DIR}/agent_launcher.sh" ]]; then
+    cp -f "${SCRIPT_DIR}/agent_launcher.sh" "${TMP_DIR}/agent_launcher.sh"
+  else
+    cat << 'EOF' > "${TMP_DIR}/agent_launcher.sh"
 #!/bin/sh
-modprobe 9pnet_virtio 9p virtio_console 2>/dev/null || true
-mkdir -p /mnt/guest 2>/dev/null
+export HOME=/root
+for _m in 9pnet_virtio 9p virtio_console; do modprobe "$_m" 2>/dev/null || true; done
+mkdir -p /mnt/guest 2>/dev/null || true
 mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest 2>/dev/null || true
-
-# Stage and trust MalVim In-Guest Root CA if present in guest share
-if [ -f /mnt/guest/ca.crt ]; then
-    mkdir -p /usr/local/share/ca-certificates 2>/dev/null
-    cp /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt 2>/dev/null || true
-    update-ca-certificates 2>/dev/null || true
-fi
-
-# Ensure Direct SSH Bridge (port 22 -> host loopback) is configured and running
 if [ -x /usr/sbin/sshd ]; then
-    mkdir -p /etc/ssh/sshd_config.d /var/empty /run 2>/dev/null || true
+    mkdir -p /etc/ssh/sshd_config.d /var/empty /run /run/sshd 2>/dev/null || true
     printf "PermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication yes\n" > /etc/ssh/sshd_config.d/99-openware.conf 2>/dev/null || true
-    if grep -qE '^root:[!*]' /etc/shadow 2>/dev/null; then
-        echo "root:malvim" | chpasswd 2>/dev/null || true
-    fi
     [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A >/dev/null 2>&1 || true
-    if [ ! -f /run/sshd.pid ] || ! kill -0 "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null; then
-        /usr/sbin/sshd >/dev/null 2>&1 || true
-    fi
+    pgrep -x sshd >/dev/null 2>&1 || /usr/sbin/sshd >/dev/null 2>&1 || true
 fi
-
-# Ensure guest IPv4 default route exists even under QEMU SLIRP restrict=on so OUTPUT DNAT routes external IPs cleanly
-if ip addr show dev eth0 2>/dev/null | grep -q "inet "; then
-    ip route replace default via 192.168.100.2 dev eth0 2>/dev/null || ip route replace default via 192.168.100.1 dev eth0 2>/dev/null || true
-else
-    ip addr add 192.168.100.15/24 dev eth0 2>/dev/null || true
-    ip link set eth0 up 2>/dev/null || true
-    ip route replace default via 192.168.100.2 dev eth0 2>/dev/null || true
-fi
-
-# Transparent All-IP C2 Redirection to QEMU Host SLIRP Sinks (192.168.100.2)
-for _m in ip_tables iptable_nat nf_nat xt_tcpudp xt_multiport nft_compat nft_nat; do
-    modprobe "$_m" 2>/dev/null || true
-done
 if command -v iptables >/dev/null 2>&1 && ! iptables -t nat -S OUTPUT 2>/dev/null | grep -q "192.168.100.2:4444"; then
     iptables -t nat -A OUTPUT -d 127.0.0.0/8 -j RETURN 2>/dev/null || true
     iptables -t nat -A OUTPUT -d 192.168.100.0/24 -j RETURN 2>/dev/null || true
     iptables -t nat -A OUTPUT -p tcp --dport 80 -j DNAT --to-destination 192.168.100.2:80 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 8080 -j DNAT --to-destination 192.168.100.2:80 2>/dev/null || true
     iptables -t nat -A OUTPUT -p tcp --dport 443 -j DNAT --to-destination 192.168.100.2:443 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 8443 -j DNAT --to-destination 192.168.100.2:443 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 25 -j DNAT --to-destination 192.168.100.2:25 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 587 -j DNAT --to-destination 192.168.100.2:25 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 21 -j DNAT --to-destination 192.168.100.2:21 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 6667 -j DNAT --to-destination 192.168.100.2:6667 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 445 -j DNAT --to-destination 192.168.100.2:445 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p udp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
-    iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
     iptables -t nat -A OUTPUT -p tcp ! -d 192.168.100.0/24 -j DNAT --to-destination 192.168.100.2:4444 2>/dev/null || true
 fi
-
-# Allow virtual memory overcommit so Chromium V8 CodeRange mmaps cleanly inside 512 MB microVMs
-sysctl -w vm.overcommit_memory=1 >/dev/null 2>&1 || true
-
-# Start X11 + Openbox GUI Desktop on DISPLAY=:0 (VT1) cleanly in background if provisioned
-if [ -x /usr/bin/Xorg ] && [ ! -S /tmp/.X11-unix/X0 ]; then
-    mkdir -p /dev/shm /run/dbus /tmp/.X11-unix 2>/dev/null || true
-    chmod 1777 /tmp/.X11-unix 2>/dev/null || true
-    mountpoint -q /dev/shm 2>/dev/null || mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
-    for _m in bochs simpledrm evdev uhci_hcd ehci_pci xhci_pci usbhid hid_generic; do
-        modprobe "$_m" 2>/dev/null || true
-    done
-    if command -v udevd >/dev/null 2>&1 && ! pgrep -x udevd >/dev/null 2>&1; then
-        udevd --daemon 2>/dev/null || true
-        udevadm trigger --type=subsystems --action=add 2>/dev/null || true
-        udevadm trigger --type=devices --action=add 2>/dev/null || true
-        udevadm settle --timeout=2 2>/dev/null || true
-    fi
-    if [ ! -f /run/malvim-x11.pid ] || ! kill -0 "$(cat /run/malvim-x11.pid 2>/dev/null)" 2>/dev/null; then
-        dbus-uuidgen --ensure 2>/dev/null || true
-        pgrep -x dbus-daemon >/dev/null 2>&1 || dbus-daemon --system --fork 2>/dev/null || true
-        nohup sh -c 'HOME=/root DISPLAY=:0 exec xinit /root/.xinitrc -- /usr/bin/Xorg :0 vt1 -nolisten tcp -noreset' >/tmp/xorg_boot.log 2>&1 &
-        echo $! > /run/malvim-x11.pid
-    fi
-fi
-
-PORT=""
-for p in /dev/virtio-ports/malvim.agent /dev/virtio-ports/malvim_agent /dev/vport0p1 /dev/vport1p1 /dev/vport2p1; do
-    if [ -e "$p" ]; then
-        PORT="$p"
-        break
-    fi
-done
-
-[ -z "$PORT" ] && { echo "[malvim_agent] Waiting for virtio port..." > /dev/kmsg 2>/dev/null || true; sleep 1; exit 0; }
-echo "[malvim_agent] Virtio port found: $PORT" > /dev/kmsg 2>/dev/null || true
-
-if command -v python3 >/dev/null 2>&1; then
-    if [ -f /mnt/guest/agent.py ]; then
-        exec python3 /mnt/guest/agent.py --virtio-port "$PORT"
-    elif [ -f /usr/local/bin/agent.py ]; then
-        exec python3 /usr/local/bin/agent.py --virtio-port "$PORT"
-    fi
-fi
-
-exec /usr/local/bin/agent_shell.sh "$PORT"
+[ -x /usr/bin/Xorg ] && [ ! -S /tmp/.X11-unix/X0 ] && nohup sh -c 'HOME=/root DISPLAY=:0 exec xinit /root/.xinitrc -- /usr/bin/Xorg :0 vt1 -nolisten tcp -noreset' >/tmp/xorg_boot.log 2>&1 &
+exec python3 /usr/local/bin/agent.py --virtio-port /dev/virtio-ports/malvim.agent
 EOF
+  fi
 
   # 4. Agent shell daemon fallback
   cat << 'EOF' > "${TMP_DIR}/agent_shell.sh"
@@ -542,6 +466,36 @@ EOF
   debugfs -w -R "rm etc/X11/Xwrapper.config" "${RAW_IMG}" >/dev/null 2>&1 || true
   debugfs -w -R "write ${TMP_DIR}/Xwrapper.config etc/X11/Xwrapper.config" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif etc/X11/Xwrapper.config mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+
+  # Anti-sandbox cloaking artifacts (non-sandbox hostname, machine-id, realistic home clutter)
+  printf "ws-dev-01\n" > "${TMP_DIR}/hostname"
+  printf "c4a79e1b3d204f8a9c61e5b2703f8a14\n" > "${TMP_DIR}/machine-id"
+  printf "cd ~/Documents\nls -la\ngit status\ndocker compose ps\ndf -h\nip addr show\ncat /etc/os-release\npython3 --version\n" > "${TMP_DIR}/dot_bash_history"
+  printf "# Q4 Platform Engineering Sprint Notes\n- Upgrade ingress NGINX upstream keepalive pool to 64 connections\n- Audit CI cache hit ratio on build runners\n" > "${TMP_DIR}/sprint_notes_q4.md"
+  printf "1. Review PR #418 (cache invalidation)\n2. Verify backup restore checksums on staging\n" > "${TMP_DIR}/todo_weekly.txt"
+  printf "services:\n  web:\n    image: nginx:1.25-alpine\n    ports:\n      - \"8080:80\"\n" > "${TMP_DIR}/docker-compose.yml"
+
+  debugfs -w -R "mkdir root/Documents" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "mkdir root/Downloads" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "mkdir root/Desktop" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "rm etc/hostname" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/hostname etc/hostname" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/hostname mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "rm etc/machine-id" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/machine-id etc/machine-id" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif etc/machine-id mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "rm root/.bash_history" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/dot_bash_history root/.bash_history" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/.bash_history mode 0100600" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "rm root/Documents/sprint_notes_q4.md" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/sprint_notes_q4.md root/Documents/sprint_notes_q4.md" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/Documents/sprint_notes_q4.md mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "rm root/Downloads/docker-compose.yml" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/docker-compose.yml root/Downloads/docker-compose.yml" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/Downloads/docker-compose.yml mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "rm root/Desktop/todo_weekly.txt" "${RAW_IMG}" >/dev/null 2>&1 || true
+  debugfs -w -R "write ${TMP_DIR}/todo_weekly.txt root/Desktop/todo_weekly.txt" "${RAW_IMG}" >/dev/null 2>&1
+  debugfs -w -R "sif root/Desktop/todo_weekly.txt mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
 
   # Disable slow cloud-init and chronyd services for sub-2s boot (keep sshd enabled for Direct Access Bridge)
   debugfs -w -R "rm etc/runlevels/default/tiny-cloud-early" "${RAW_IMG}" >/dev/null 2>&1 || true

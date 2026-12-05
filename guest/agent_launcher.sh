@@ -7,6 +7,117 @@
 # ==============================================================================
 
 echo "[malvim_agent] Launcher started (PID $$)..."
+export HOME=/root
+
+# Anti-sandbox workstation identity cloaking (non-sandbox hostname, persistent machine-id, realistic user artifacts)
+CUR_HOST=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "")
+case "$CUR_HOST" in
+    ""|localhost|alpine|*malvim*|*sandbox*)
+        TARGET_HOST="ws-dev-01"
+        if grep -qi "ubuntu" /etc/os-release 2>/dev/null; then
+            TARGET_HOST="ws-eng-04"
+        fi
+        printf "%s\n" "$TARGET_HOST" > /etc/hostname 2>/dev/null || true
+        hostname "$TARGET_HOST" 2>/dev/null || true
+        if [ -f /etc/hosts ] && ! grep -q "$TARGET_HOST" /etc/hosts 2>/dev/null; then
+            printf "127.0.0.1\t%s localhost\n" "$TARGET_HOST" >> /etc/hosts 2>/dev/null || true
+        fi
+        ;;
+esac
+
+if [ ! -s /etc/machine-id ] || grep -qE '^0+$' /etc/machine-id 2>/dev/null; then
+    printf "c4a79e1b3d204f8a9c61e5b2703f8a14\n" > /etc/machine-id 2>/dev/null || true
+fi
+mkdir -p /var/lib/dbus 2>/dev/null || true
+if [ ! -s /var/lib/dbus/machine-id ] && [ -s /etc/machine-id ]; then
+    cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
+fi
+
+_seed_user_home() {
+    _H="$1"
+    [ -n "$_H" ] || return 0
+    mkdir -p "$_H/Documents" "$_H/Downloads" "$_H/Desktop" "$_H/.config/chromium/Default" 2>/dev/null || true
+    if [ ! -s "$_H/Documents/sprint_notes_q4.md" ]; then
+        cat << 'ARTEOF' > "$_H/Documents/sprint_notes_q4.md" 2>/dev/null || true
+# Q4 Platform Engineering Sprint Notes
+- Upgrade ingress NGINX upstream keepalive pool to 64 connections
+- Audit CI cache hit ratio on build runners
+- Rotate staging TLS certificates before Friday release window
+ARTEOF
+    fi
+    if [ ! -s "$_H/Documents/architecture_overview.txt" ]; then
+        cat << 'ARTEOF' > "$_H/Documents/architecture_overview.txt" 2>/dev/null || true
+Service topology: api-gateway -> auth-proxy -> postgres-primary (read-replica-2).
+Monitoring: Prometheus scrape interval 15s, Alertmanager Slack routing enabled.
+ARTEOF
+    fi
+    if [ ! -s "$_H/Downloads/docker-compose.yml" ]; then
+        cat << 'ARTEOF' > "$_H/Downloads/docker-compose.yml" 2>/dev/null || true
+services:
+  web:
+    image: nginx:1.25-alpine
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+ARTEOF
+    fi
+    if [ ! -s "$_H/Downloads/release-v2.4.1-notes.txt" ]; then
+        cat << 'ARTEOF' > "$_H/Downloads/release-v2.4.1-notes.txt" 2>/dev/null || true
+Release v2.4.1
+- Fixed connection pool leak under high TLS concurrency
+- Bumped worker_rlimit_nofile to 65536
+ARTEOF
+    fi
+    if [ ! -s "$_H/Desktop/todo_weekly.txt" ]; then
+        cat << 'ARTEOF' > "$_H/Desktop/todo_weekly.txt" 2>/dev/null || true
+1. Review PR #418 (cache invalidation)
+2. Verify backup restore checksums on staging
+3. Update onboarding docs for new dev setup
+ARTEOF
+    fi
+    if [ ! -s "$_H/.bash_history" ] || grep -qiE "malvim|openware|agent\.py|guest_share|9pnet" "$_H/.bash_history" 2>/dev/null; then
+        cat << 'HISTEOF' > "$_H/.bash_history" 2>/dev/null || true
+cd ~/Documents
+ls -la
+git status
+docker compose ps
+df -h
+ip addr show
+cat /etc/os-release
+python3 --version
+curl -sI https://github.com
+HISTEOF
+    fi
+    if [ ! -s "$_H/.config/chromium/Default/Bookmarks" ]; then
+        cat << 'BMEOF' > "$_H/.config/chromium/Default/Bookmarks" 2>/dev/null || true
+{
+   "checksum": "a8c1f40e7b11234567890abcdef12345",
+   "roots": {
+      "bookmark_bar": {
+         "children": [
+            { "name": "GitHub", "type": "url", "url": "https://github.com/" },
+            { "name": "MDN Web Docs", "type": "url", "url": "https://developer.mozilla.org/" },
+            { "name": "Engineering Wiki", "type": "url", "url": "https://wiki.internal.corp/" }
+         ],
+         "name": "Bookmarks bar",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}
+BMEOF
+    fi
+    if [ ! -s "$_H/.config/chromium/Default/Preferences" ]; then
+        printf '{"browser":{"check_default_browser":false,"has_seen_welcome_page":true},"bookmark_bar":{"show_on_all_tabs":true}}\n' > "$_H/.config/chromium/Default/Preferences" 2>/dev/null || true
+    fi
+}
+_seed_user_home "/root"
+[ -d /home/ubuntu ] && _seed_user_home "/home/ubuntu"
+if [ ! -s /tmp/chromium_profile/Default/Bookmarks ]; then
+    mkdir -p /tmp/chromium_profile/Default 2>/dev/null || true
+    cp -f /root/.config/chromium/Default/Bookmarks /tmp/chromium_profile/Default/Bookmarks 2>/dev/null || true
+    cp -f /root/.config/chromium/Default/Preferences /tmp/chromium_profile/Default/Preferences 2>/dev/null || true
+fi
 
 # Probe necessary kernel modules (BusyBox modprobe loads one module per invocation)
 for _m in 9pnet_virtio 9p virtio_console; do

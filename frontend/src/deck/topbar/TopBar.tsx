@@ -129,17 +129,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isCriticalTime = session.timeRemainingSec <= 10;
 
   const getOsShortLabel = (osProfile?: string) => {
-    switch (osProfile) {
-      case 'windows_10':
-        return { icon: '🪟', label: 'Win10', title: 'Target Guest: Windows 10 Pro x64' };
-      case 'windows_11':
-        return { icon: '🪟', label: 'Win11', title: 'Target Guest: Windows 11 Enterprise x64' };
-      case 'linux_ubuntu':
-        return { icon: '🐧', label: 'Ubuntu', title: 'Target Guest: Ubuntu 24.04 LTS' };
-      case 'linux_alpine':
-      default:
-        return { icon: '🐧', label: 'Alpine', title: 'Target Guest: Alpine Linux 3.19 Minimal' };
+    const clean = (osProfile || '').toLowerCase();
+    if (clean.includes('windows_11') || clean === 'win11') {
+      return { icon: '🪟', label: 'Win11', title: 'Target Guest: Windows 11 Enterprise x64' };
     }
+    if (clean.includes('windows') || clean.includes('win')) {
+      return { icon: '🪟', label: 'Win10', title: 'Target Guest: Windows 10 Pro x64' };
+    }
+    if (clean.includes('ubuntu')) {
+      return { icon: '🐧', label: 'Ubuntu', title: 'Target Guest: Ubuntu 24.04 LTS' };
+    }
+    return { icon: '🐧', label: 'Alpine', title: 'Target Guest: Alpine Linux 3.19 Minimal' };
   };
 
   return (

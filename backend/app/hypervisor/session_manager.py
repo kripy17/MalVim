@@ -20,6 +20,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import signal
 import socket
 import time
@@ -450,17 +451,29 @@ class HypervisorSession:
 
         if self.config.enable_network:
             pcap_file = self.pcap_path.resolve()
+            socat_bin = shutil.which("socat")
+            nc_bin = shutil.which("nc")
+
+            def _guestfwd_rule(guest_port: int, host_port: int) -> str:
+                # Use per-connection -cmd: proxy when available so QEMU SLIRP does not swap streams
+                # across concurrent guest sockets (e.g. Chromium preconnect + HTTP/HTTPS requests).
+                if socat_bin:
+                    return f",guestfwd=tcp:192.168.100.2:{guest_port}-cmd:{socat_bin} - TCP4:127.0.0.1:{host_port}"
+                if nc_bin:
+                    return f",guestfwd=tcp:192.168.100.2:{guest_port}-cmd:{nc_bin} 127.0.0.1 {host_port}"
+                return f",guestfwd=tcp:192.168.100.2:{guest_port}-tcp:127.0.0.1:{host_port}"
+
             guestfwd_rules = (
                 f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
-                f",guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{self.http_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:8080-tcp:127.0.0.1:{self.http_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{self.https_mitm_port}"
-                f",guestfwd=tcp:192.168.100.2:25-tcp:127.0.0.1:{self.smtp_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:587-tcp:127.0.0.1:{self.smtp_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:21-tcp:127.0.0.1:{self.ftp_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:6667-tcp:127.0.0.1:{self.irc_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:445-tcp:127.0.0.1:{self.smb_sink_port}"
-                f",guestfwd=tcp:192.168.100.2:4444-tcp:127.0.0.1:{self.raw_c2_port}"
+                + _guestfwd_rule(80, self.http_sink_port)
+                + _guestfwd_rule(8080, self.http_sink_port)
+                + _guestfwd_rule(443, self.https_mitm_port)
+                + _guestfwd_rule(25, self.smtp_sink_port)
+                + _guestfwd_rule(587, self.smtp_sink_port)
+                + _guestfwd_rule(21, self.ftp_sink_port)
+                + _guestfwd_rule(6667, self.irc_sink_port)
+                + _guestfwd_rule(445, self.smb_sink_port)
+                + _guestfwd_rule(4444, self.raw_c2_port)
             )
             # Direct Guest Access Bridge (SSH & RDP) strictly on host loopback 127.0.0.1
             is_win = "win" in str(self.os_profile).lower()

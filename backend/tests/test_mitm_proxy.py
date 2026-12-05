@@ -229,5 +229,15 @@ class TestHypervisorForwarderHookup:
         cmd = session.build_qemu_args()
         cmd_str = " ".join(cmd)
 
-        assert f"guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{session.https_mitm_port}" in cmd_str
-        assert f"guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{session.http_sink_port}" in cmd_str
+        assert (
+            f"guestfwd=tcp:192.168.100.2:443-tcp:127.0.0.1:{session.https_mitm_port}" in cmd_str
+            or f"127.0.0.1:{session.https_mitm_port}" in cmd_str
+            and "guestfwd=tcp:192.168.100.2:443-" in cmd_str
+        )
+        assert (
+            f"guestfwd=tcp:192.168.100.2:80-tcp:127.0.0.1:{session.http_sink_port}" in cmd_str
+            or (
+                f"127.0.0.1:{session.http_sink_port}" in cmd_str
+                and "guestfwd=tcp:192.168.100.2:80-" in cmd_str
+            )
+        )

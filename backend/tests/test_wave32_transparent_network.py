@@ -93,7 +93,8 @@ def test_fake_services_manager_starts_raw_c2_and_qemu_forwards_4444_with_restric
 
     args_str = " ".join(session.build_qemu_args())
     assert "restrict=on" in args_str
-    assert f"guestfwd=tcp:192.168.100.2:4444-tcp:127.0.0.1:{session.raw_c2_port}" in args_str
+    assert "guestfwd=tcp:192.168.100.2:4444-" in args_str
+    assert f"127.0.0.1:{session.raw_c2_port}" in args_str or f"127.0.0.1 {session.raw_c2_port}" in args_str
 
 
 def test_session_status_returns_sample_name_for_live_uploads(tmp_path: Path) -> None:
