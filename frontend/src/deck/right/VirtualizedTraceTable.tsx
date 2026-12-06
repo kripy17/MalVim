@@ -17,6 +17,7 @@ export interface TraceRow {
   exe?: string;
   category: EventCategory;
   action: string;
+  syscall?: string;
   targetStr: string;
   severity: string;
   rawPayload?: any;
@@ -64,41 +65,46 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
   // Map events to unified TraceRow items
   const allRows: TraceRow[] = useMemo(() => {
     if (!stressScale) {
-      if (events.length > 0) {
-        return events.map((ev, i) => {
-          const tStr =
-            typeof ev.target === 'object'
-              ? ev.target?.path || ev.target?.domain || ev.target?.addr || ev.target?.rule || ev.target?.description || ''
-              : String(ev.target || '');
-
-          return {
-            id: `ev_${ev.seq ?? i}`,
-            relative_sec: ev.relative_sec ?? 0,
-            timestamp: ev.timestamp_ns ? ev.timestamp_ns / 1e9 : undefined,
-            pid: ev.actor?.pid,
-            exe: ev.actor?.exe || ev.actor?.cmdline || 'unknown',
-            category: ev.category,
-            action: ev.action || 'event',
-            targetStr: tStr,
-            severity: ev.severity || 'clean',
-            rawPayload: ev,
-          };
-        });
+      if (events.length === 0) {
+        return [];
       }
 
-      // Default baseline events
-      return Array.from({ length: 250 }, (_, i) => ({
-        id: `ev_baseline_${i}`,
-        relative_sec: Number((i * 0.12).toFixed(3)),
-        timestamp: 1731650000 + i,
-        pid: 1000 + (i % 6),
-        exe: i % 2 === 0 ? 'malware.elf' : 'curl',
-        category: (i % 4 === 0 ? 'syscall' : i % 4 === 1 ? 'file' : i % 4 === 2 ? 'network' : 'registry') as EventCategory,
-        action: i % 3 === 0 ? 'connect' : i % 3 === 1 ? 'open' : 'execve',
-        targetStr: i % 2 === 0 ? '/tmp/.payload_drop' : '198.51.100.42:4444',
-        severity: i % 5 === 0 ? 'malicious' : i % 2 === 0 ? 'suspicious' : 'clean',
-        rawPayload: { syscall_num: 59, fd: 3, return_val: 0, index: i },
-      }));
+      return events.map((ev, i) => {
+        const details = ((ev.target && typeof ev.target === 'object' ? ev.target.details : undefined) ||
+          (ev as any).details ||
+          {}) as Record<string, any>;
+        const syscallName = typeof details.syscall === 'string' ? details.syscall : undefined;
+        let tStr = '';
+        if (details.old_path && details.new_path) {
+          tStr = `${details.old_path} -> ${details.new_path}`;
+        } else if (ev.action === 'execve' && ev.actor?.cmdline) {
+          tStr = ev.actor.cmdline;
+        } else if (typeof ev.target === 'object' && ev.target !== null) {
+          tStr =
+            ev.target.path ||
+            ev.target.domain ||
+            ev.target.addr ||
+            ev.target.rule ||
+            ev.target.description ||
+            '';
+        } else if (ev.target) {
+          tStr = String(ev.target);
+        }
+
+        return {
+          id: `ev_${ev.seq ?? 0}_${i}`,
+          relative_sec: ev.relative_sec ?? 0,
+          timestamp: ev.timestamp_ns ? ev.timestamp_ns / 1e9 : undefined,
+          pid: ev.actor?.pid,
+          exe: ev.actor?.exe || ev.actor?.cmdline || 'unknown',
+          category: ev.category,
+          action: ev.action || 'event',
+          syscall: syscallName,
+          targetStr: tStr,
+          severity: ev.severity || 'clean',
+          rawPayload: ev,
+        };
+      });
     }
 
     // 100,000 Row Virtualized Stress Corpus
@@ -136,7 +142,16 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
     }
 
     if (selectedCategory !== 'all') {
-      result = result.filter((r) => r.category === selectedCategory);
+      if (selectedCategory === 'syscall') {
+        result = result.filter(
+          (r) =>
+            r.category === 'syscall' ||
+            r.rawPayload?.source === 'strace' ||
+            (Array.isArray(r.rawPayload?.tags) && r.rawPayload.tags.includes('syscall:strace'))
+        );
+      } else {
+        result = result.filter((r) => r.category === selectedCategory);
+      }
     }
 
     if (searchQuery.trim()) {
@@ -144,6 +159,7 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
       result = result.filter(
         (r) =>
           r.action.toLowerCase().includes(q) ||
+          (r.syscall && r.syscall.toLowerCase().includes(q)) ||
           r.targetStr.toLowerCase().includes(q) ||
           (r.exe && r.exe.toLowerCase().includes(q)) ||
           (r.pid && String(r.pid).includes(q))
@@ -230,6 +246,8 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
             {['all', 'syscall', 'file', 'network', 'registry'].map((cat) => (
               <button
                 key={cat}
+                data-testid={`trace-cat-${cat}`}
+                data-active={selectedCategory === cat ? 'true' : 'false'}
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold transition-all ${
                   selectedCategory === cat ? 'bg-cyan-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
@@ -289,6 +307,19 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
             className="flex-1 overflow-y-auto overflow-x-hidden relative"
             style={{ willChange: 'transform' }}
           >
+            {totalCount === 0 ? (
+              <div
+                data-testid="trace-empty-state"
+                className="flex flex-col items-center justify-center h-full min-h-[220px] text-center px-6 text-slate-400 font-mono"
+              >
+                <span className="text-xs font-bold text-slate-300 mb-1">
+                  No telemetry events recorded yet
+                </span>
+                <span className="text-[11px] text-slate-500 max-w-md">
+                  Live kernel syscalls, process spawns, and file operations stream here as soon as guest activity occurs.
+                </span>
+              </div>
+            ) : (
             <div style={{ height: `${totalContentHeight}px`, width: '100%', position: 'relative' }}>
               <div
                 style={{
@@ -308,6 +339,7 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                   return (
                     <div
                       key={row.id || actualIdx}
+                      data-testid="trace-row"
                       onClick={() => setSelectedRow(row)}
                       style={{ height: `${ROW_HEIGHT}px` }}
                       className={`grid grid-cols-12 gap-2 px-3 items-center font-mono text-[11px] border-b border-slate-900/60 cursor-pointer transition-colors ${
@@ -349,8 +381,11 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                           {row.category}
                         </span>
                       </div>
-                      <div className="col-span-2 font-bold text-slate-300 truncate" title={row.action}>
-                        {row.action || '-'}
+                      <div className="col-span-2 font-bold text-slate-300 truncate" title={row.syscall ? `${row.action} (${row.syscall})` : row.action}>
+                        <span>{row.action || '-'}</span>
+                        {row.syscall && row.syscall !== row.action && (
+                          <span className="ml-1 text-[9px] font-normal text-cyan-400/80">({row.syscall})</span>
+                        )}
                       </div>
                       <div className="col-span-3 text-slate-400 truncate flex items-center justify-between group" title={row.targetStr}>
                         <span className="truncate">{row.targetStr || '-'}</span>
@@ -386,12 +421,16 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                 })}
               </div>
             </div>
+            )}
           </div>
         </div>
 
         {/* Selected Event JSON Inspector Drawer */}
         {selectedRow && (
-          <div className="w-80 border-l border-[#14304e] bg-[#07111e] flex flex-col shrink-0 animate-in slide-in-from-right duration-200">
+          <div
+            data-testid="trace-inspector-drawer"
+            className="w-80 border-l border-[#14304e] bg-[#07111e] flex flex-col shrink-0 animate-in slide-in-from-right duration-200"
+          >
             <div className="p-3 border-b border-[#14304e] flex items-center justify-between font-mono text-xs">
               <div className="flex items-center gap-1.5 font-bold text-white">
                 <Code className="h-3.5 w-3.5 text-cyan-400" />
@@ -414,6 +453,9 @@ export const VirtualizedTraceTable: React.FC<VirtualizedTraceTableProps> = ({
                   <div>PID: <span className="text-cyan-400 font-bold">{selectedRow.pid}</span></div>
                   <div>Exe: <span className="text-slate-300">{selectedRow.exe}</span></div>
                   <div>Category: <span className="text-amber-400 uppercase">{selectedRow.category}</span></div>
+                  {selectedRow.syscall && (
+                    <div>Syscall: <span className="text-cyan-300 font-bold">{selectedRow.syscall}</span></div>
+                  )}
                   <div>Severity: <span className="text-rose-400 uppercase">{selectedRow.severity}</span></div>
                 </div>
               </div>

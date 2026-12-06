@@ -359,13 +359,17 @@ def get_process_memory_map(pid: int) -> list[dict[str, Any]]:
 _STRACE_PID_PREFIX_RE = re.compile(r"^(?:\[pid\s+(\d+)\]|(\d+))\s+(.*)$")
 _STRACE_RESUMED_RE = re.compile(r"^<\.\.\.\s+(\w+)\s+resumed>(.*)$")
 _STRACE_UNFINISHED_RE = re.compile(r"^(.*)<unfinished \.\.\.>$")
+_STRACE_CLONE_RE = re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s*=\s*(\d+)(?:\s.*)?$')
 _STRACE_EXECVE_RE = re.compile(r'^execve\("([^"]+)",\s*\[(.*?)\],\s*.*?\)\s*=\s*(-?\d+.*)$')
 _STRACE_CONNECT_RE = re.compile(r'^connect\(\d+,\s*\{([^}]*)\},\s*\d+\)\s*=\s*(.+)$')
 _STRACE_OPENAT_RE = re.compile(
-    r'^(?:openat\([^,]+,|open\()\s*"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$'
+    r'^(openat|open)\((?:[^,]+,\s*)?"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$'
 )
-_STRACE_UNLINK_RE = re.compile(r'^(?:unlink|unlinkat)\((?:[^,]+,\s*)?"([^"]+)"(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
-_STRACE_CHMOD_RE = re.compile(r'^(?:chmod|fchmodat)\((?:[^,]+,\s*)?"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
+_STRACE_RENAME_RE = re.compile(
+    r'^(rename|renameat|renameat2)\((?:[^,"]+,\s*)?"((?:\\.|[^"\\])+)",\s*(?:[^,"]+,\s*)?"((?:\\.|[^"\\])+)"(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$'
+)
+_STRACE_UNLINK_RE = re.compile(r'^(unlink|unlinkat)\((?:[^,]+,\s*)?"([^"]+)"(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
+_STRACE_CHMOD_RE = re.compile(r'^(chmod|fchmodat)\((?:[^,]+,\s*)?"([^"]+)",\s*([^,)]+)(?:,\s*[^)]+)?\)\s*=\s*(-?\d+.*)$')
 _STRACE_MPROTECT_RE = re.compile(r'^mprotect\((0x[0-9a-fA-F]+|NULL),\s*(\d+),\s*([^)]+)\)\s*=\s*(-?\d+.*)$')
 _STRACE_MEMFD_RE = re.compile(r'^memfd_create\("([^"]*)",\s*([^)]+)\)\s*=\s*(-?\d+.*)$')
 _STRACE_PTRACE_RE = re.compile(r'^ptrace\(([^,)]+)(?:,\s*(\d+))?.*\)\s*=\s*(-?\d+.*)$')
@@ -378,7 +382,7 @@ _STRACE_IGNORED_OPEN_PREFIXES = (
     "/dev/console",
     "/proc/",
     "/sys/",
-    "/tmp/.malvim_trace.log",
+    "/tmp/.malvim_trace",
 )
 
 
@@ -386,6 +390,8 @@ def parse_strace_line(
     line: str,
     sample_pid: int = 0,
     sample_exe: str = "",
+    pid_parents: dict[int, int] | None = None,
+    pid_exes: dict[int, str] | None = None,
 ) -> dict[str, Any] | None:
     """Normalize a complete strace -f -qq output line into a MalVim GuestEvent dict."""
     raw = line.strip()
@@ -402,15 +408,39 @@ def parse_strace_line(
         body = m_pid.group(3).strip()
 
     now_ns = time.time_ns()
-    ppid = sample_pid if (sample_pid and traced_pid != sample_pid) else os.getpid()
+    if pid_parents is not None and traced_pid in pid_parents:
+        ppid = pid_parents[traced_pid]
+    elif sample_pid and traced_pid != sample_pid:
+        ppid = sample_pid
+    else:
+        ppid = os.getpid()
 
-    # 1. execve(...) — captures fast <50ms child processes with full cmdline
+    actor_exe = (
+        (pid_exes.get(traced_pid) if pid_exes is not None else None)
+        or sample_exe
+        or f"pid_{traced_pid}"
+    )
+
+    # 0. clone / clone3 / fork / vfork — maintain multi-level child -> parent lineage
+    m_clone = _STRACE_CLONE_RE.match(body)
+    if m_clone:
+        child_pid = int(m_clone.group(1))
+        if child_pid > 0:
+            if pid_parents is not None:
+                pid_parents[child_pid] = traced_pid
+            if pid_exes is not None:
+                pid_exes.setdefault(child_pid, actor_exe)
+        return None
+
+    # 1. execve(...) — captures fast <50ms child processes with full cmdline & updates per-PID exe
     m_exec = _STRACE_EXECVE_RE.match(body)
     if m_exec:
         exe_path = m_exec.group(1)
         args_blob = m_exec.group(2)
         if exe_path.endswith("/strace") or os.path.basename(exe_path) == "strace":
             return None
+        if pid_exes is not None:
+            pid_exes[traced_pid] = exe_path
         argv = re.findall(r'"((?:\\.|[^"\\])*)"', args_blob)
         cmdline = " ".join(argv) if argv else exe_path
         is_volatile = any(loc in exe_path or loc in cmdline for loc in ("/tmp/", "/dev/shm/", "/var/tmp/"))
@@ -427,7 +457,11 @@ def parse_strace_line(
                 "exe": exe_path,
                 "cmdline": cmdline,
             },
-            "target": {"type": "process", "path": exe_path},
+            "target": {
+                "type": "process",
+                "path": exe_path,
+                "details": {"syscall": "execve", "argv": argv},
+            },
             "tags": tags,
             "severity": "suspicious" if is_volatile else "info",
             "source": "strace",
@@ -462,7 +496,7 @@ def parse_strace_line(
             "actor": {
                 "pid": traced_pid,
                 "ppid": ppid,
-                "exe": sample_exe or f"pid_{traced_pid}",
+                "exe": actor_exe,
             },
             "target": {
                 "type": "network",
@@ -471,6 +505,7 @@ def parse_strace_line(
                 "port": dst_port,
                 "protocol": "tcp",
                 "details": {
+                    "syscall": "connect",
                     "dst_ip": dst_ip,
                     "dst_port": dst_port,
                     "sa_family": sa_family,
@@ -482,10 +517,10 @@ def parse_strace_line(
             "source": "strace",
         }
 
-    # 3. openat(...) — captures file writes/creates anywhere on disk
+    # 3. open / openat — captures file writes/creates anywhere on disk
     m_open = _STRACE_OPENAT_RE.match(body)
     if m_open:
-        fpath, flags = m_open.group(1), m_open.group(2)
+        syscall_name, fpath, flags = m_open.group(1), m_open.group(2), m_open.group(3)
         if not any(w in flags for w in ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND")):
             return None
         if fpath.startswith(_STRACE_IGNORED_OPEN_PREFIXES):
@@ -502,25 +537,61 @@ def parse_strace_line(
             "category": "file",
             "action": act,
             "timestamp_ns": now_ns,
-            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
-            "target": {"type": "file", "path": fpath, "details": {"flags": flags}},
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {"type": "file", "path": fpath, "details": {"syscall": syscall_name, "flags": flags}},
             "tags": tags,
             "severity": "suspicious" if (is_hidden or is_volatile) else "info",
+            "source": "strace",
+        }
+
+    # 3b. rename / renameat / renameat2 — ransomware extension rename & staging telemetry
+    m_ren = _STRACE_RENAME_RE.match(body)
+    if m_ren:
+        syscall_name, old_path, new_path = m_ren.group(1), m_ren.group(2), m_ren.group(3)
+        if old_path.startswith("/tmp/.malvim_trace") or new_path.startswith("/tmp/.malvim_trace"):
+            return None
+        is_ransom_ext = new_path.lower().endswith(RANSOMWARE_EXTS)
+        is_canary = Path(old_path) in CANARY_FILES or Path(old_path.replace("/home/ubuntu", "/root")) in CANARY_FILES
+        is_hidden = os.path.basename(new_path).startswith(".")
+        is_volatile = any(p.startswith(pref) for p in (old_path, new_path) for pref in ("/tmp/", "/dev/shm/", "/var/tmp/"))
+        tags = ["file:rename", "syscall:strace"]
+        severity = "info"
+        if is_ransom_ext or is_canary:
+            tags.extend(["ransomware", "T1486"])
+            severity = "malicious"
+        elif is_hidden:
+            tags.extend(["T1564.001", "defense-evasion"])
+            severity = "suspicious"
+        elif is_volatile:
+            tags.append("staging:tmp")
+            severity = "suspicious"
+        return {
+            "category": "file",
+            "action": "rename",
+            "timestamp_ns": now_ns,
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {
+                "type": "file",
+                "path": new_path,
+                "details": {"syscall": syscall_name, "old_path": old_path, "new_path": new_path},
+            },
+            "tags": tags,
+            "severity": severity,
             "source": "strace",
         }
 
     # 4. unlink / unlinkat
     m_unl = _STRACE_UNLINK_RE.match(body)
     if m_unl:
-        fpath = m_unl.group(1)
-        if fpath.startswith("/tmp/.malvim_trace.log"):
+        syscall_name, fpath = m_unl.group(1), m_unl.group(2)
+        if fpath.startswith("/tmp/.malvim_trace"):
             return None
         return {
             "category": "file",
             "action": "delete",
             "timestamp_ns": now_ns,
-            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
-            "target": {"type": "file", "path": fpath},
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {"type": "file", "path": fpath, "details": {"syscall": syscall_name}},
             "tags": ["file:delete", "syscall:strace"],
             "severity": "suspicious" if os.path.basename(fpath).startswith(".") else "info",
             "source": "strace",
@@ -529,15 +600,15 @@ def parse_strace_line(
     # 5. chmod / fchmodat
     m_chm = _STRACE_CHMOD_RE.match(body)
     if m_chm:
-        fpath, mode_str = m_chm.group(1), m_chm.group(2).strip()
-        if fpath.startswith("/tmp/.malvim_trace.log"):
+        syscall_name, fpath, mode_str = m_chm.group(1), m_chm.group(2), m_chm.group(3).strip()
+        if fpath.startswith("/tmp/.malvim_trace"):
             return None
         return {
             "category": "file",
             "action": "chmod",
             "timestamp_ns": now_ns,
-            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
-            "target": {"type": "file", "path": fpath, "details": {"mode": mode_str}},
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {"type": "file", "path": fpath, "details": {"syscall": syscall_name, "mode": mode_str}},
             "tags": ["file:chmod", "T1222.002", "syscall:strace"],
             "severity": "suspicious",
             "source": "strace",
@@ -552,11 +623,11 @@ def parse_strace_line(
                 "category": "memory",
                 "action": "rwx_alloc",
                 "timestamp_ns": now_ns,
-                "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
+                "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
                 "target": {
                     "type": "memory",
                     "path": addr,
-                    "details": {"addr": addr, "size": int(size_str), "prot": prot},
+                    "details": {"syscall": "mprotect", "addr": addr, "size": int(size_str), "prot": prot},
                 },
                 "tags": ["memory:rwx", "T1055", "syscall:strace"],
                 "severity": "malicious",
@@ -572,8 +643,12 @@ def parse_strace_line(
             "category": "memory",
             "action": "memfd_create",
             "timestamp_ns": now_ns,
-            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
-            "target": {"type": "memory", "path": name or "anon_memfd"},
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {
+                "type": "memory",
+                "path": name or "anon_memfd",
+                "details": {"syscall": "memfd_create"},
+            },
             "tags": ["fileless", "T1620", "syscall:strace"],
             "severity": "malicious",
             "source": "strace",
@@ -587,8 +662,11 @@ def parse_strace_line(
             "category": "process",
             "action": "ptrace",
             "timestamp_ns": now_ns,
-            "actor": {"pid": traced_pid, "ppid": ppid, "exe": sample_exe or f"pid_{traced_pid}"},
-            "target": {"type": "process", "details": {"request": req, "target_pid": m_pt.group(2) or ""}},
+            "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
+            "target": {
+                "type": "process",
+                "details": {"syscall": "ptrace", "request": req, "target_pid": m_pt.group(2) or ""},
+            },
             "tags": ["T1055.008", "anti-debug", "syscall:strace"],
             "severity": "malicious",
             "source": "strace",
@@ -598,12 +676,16 @@ def parse_strace_line(
 
 
 class StraceStreamParser:
-    """Stateful line assembler rejoining strace <unfinished ...>/<resumed> multi-process lines."""
+    """Stateful line assembler rejoining strace <unfinished ...>/<resumed> multi-process lines and lineage."""
 
     def __init__(self, sample_pid: int = 0, sample_exe: str = "") -> None:
         self.sample_pid = sample_pid
         self.sample_exe = sample_exe
         self._pending: dict[int, str] = {}
+        self.pid_parents: dict[int, int] = {}
+        self.pid_exes: dict[int, str] = {}
+        if sample_pid and sample_exe:
+            self.pid_exes[sample_pid] = sample_exe
 
     def feed(self, line: str) -> dict[str, Any] | None:
         raw = line.strip()
@@ -628,9 +710,21 @@ class StraceStreamParser:
             if not prefix:
                 return None
             reassembled = f"{traced_pid}  {prefix}{m_res.group(2)}"
-            return parse_strace_line(reassembled, sample_pid=self.sample_pid, sample_exe=self.sample_exe)
+            return parse_strace_line(
+                reassembled,
+                sample_pid=self.sample_pid,
+                sample_exe=self.sample_exe,
+                pid_parents=self.pid_parents,
+                pid_exes=self.pid_exes,
+            )
 
-        return parse_strace_line(raw, sample_pid=self.sample_pid, sample_exe=self.sample_exe)
+        return parse_strace_line(
+            raw,
+            sample_pid=self.sample_pid,
+            sample_exe=self.sample_exe,
+            pid_parents=self.pid_parents,
+            pid_exes=self.pid_exes,
+        )
 
 
 class InGuestAgent:
@@ -879,14 +973,142 @@ class InGuestAgent:
                 "source": "in_guest_runtime",
             })
 
+    def _build_traced_command(self, target_path: Path) -> tuple[list[str], str, Path | None, bool]:
+        """Build shell execution command wrapped with strace -f -qq -s 256 when available."""
+        sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+        ext = target_path.suffix.lower()
+        quoted_target = shlex.quote(str(target_path))
+        if ext in (".sh", ".bash"):
+            exec_part = f"{sh_bin} {quoted_target}"
+        elif ext == ".py":
+            exec_part = f"{sys.executable} {quoted_target}"
+        else:
+            exec_part = quoted_target
+
+        trace_log: Path | None = Path(f"/tmp/.malvim_trace_{time.time_ns()}.log")
+        try:
+            trace_log.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+        strace_bin = shutil.which("strace")
+        if strace_bin:
+            traced_exec = (
+                f"{strace_bin} -f -qq -s 256 "
+                "-e trace=execve,clone,clone3,fork,vfork,connect,open,openat,"
+                "rename,renameat,renameat2,unlink,unlinkat,chmod,fchmodat,mprotect,ptrace,memfd_create "
+                f"-o {shlex.quote(str(trace_log))} {exec_part}"
+            )
+            has_strace = True
+        else:
+            traced_exec = exec_part
+            trace_log = None
+            has_strace = False
+
+        banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
+        if Path("/dev/tty0").exists():
+            interactive_shell = f"exec {sh_bin} -i < /dev/tty0 > /dev/tty0 2>&1"
+        elif Path("/dev/console").exists():
+            interactive_shell = f"exec {sh_bin} -i < /dev/console > /dev/console 2>&1"
+        else:
+            interactive_shell = f"exec {sh_bin} -i"
+
+        wrapped_script = f"{traced_exec}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
+        return [sh_bin, "-c", wrapped_script], exec_part, trace_log, has_strace
+
+    def _launch_traced_target(self, target_path: Path, display_name: str) -> subprocess.Popen[bytes]:
+        """Spawn target under unified strace wrapper, start log tailer & terminal streamer, and emit sample_root."""
+        cmd, exec_part, trace_log, has_strace = self._build_traced_command(target_path)
+
+        tty_out = None
+        for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
+            try:
+                tty_out = open(dev, "w")
+                break
+            except Exception:
+                continue
+
+        banner = (
+            "\033[1;36m===================================================================\033[0m\n"
+            f"\033[1;32m>>> [OPENWARE] DETONATING: {display_name} <<<\033[0m\n"
+            "\033[1;33m>>> Kernel strace + live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+            "\033[1;36m===================================================================\033[0m\n\n"
+        )
+        if tty_out:
+            try:
+                tty_out.write("\033[2J\033[H" + banner)
+                tty_out.flush()
+            except Exception:
+                pass
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd="/tmp",
+        )
+        self.tracked_pids.add(proc.pid)
+        self._strace_seen_execs.add((proc.pid, str(target_path)))
+        logger.info("Detonated %s PID: %d (strace=%s)", display_name, proc.pid, has_strace)
+
+        if has_strace and trace_log is not None:
+            stop_ev = threading.Event()
+            strace_thread = threading.Thread(
+                target=self._tail_strace_log,
+                args=(trace_log, proc, proc.pid, str(target_path), stop_ev),
+                daemon=True,
+                name="strace_tailer",
+            )
+            strace_thread.start()
+
+        self.channel.emit({
+            "category": "terminal",
+            "action": "output",
+            "timestamp_ns": time.time_ns(),
+            "actor": {"pid": proc.pid, "exe": str(target_path)},
+            "target": {"type": "stream", "path": str(target_path)},
+            "details": {
+                "stdout": banner,
+                "stderr": "",
+                "exit_code": None,
+                "command": display_name,
+            },
+            "severity": "info",
+            "source": "in_guest_runtime",
+        })
+
+        stream_thread = threading.Thread(
+            target=self._stream_process_output,
+            args=(proc, target_path, tty_out, display_name),
+            daemon=True,
+            name="term_streamer",
+        )
+        stream_thread.start()
+
+        self.channel.emit({
+            "category": "process",
+            "action": "execve",
+            "timestamp_ns": time.time_ns(),
+            "actor": {
+                "pid": proc.pid,
+                "ppid": os.getpid(),
+                "exe": str(target_path),
+                "cmdline": exec_part,
+            },
+            "target": {"type": "process", "path": str(target_path)},
+            "tags": ["sample_root", "execution:entry"],
+            "severity": "malicious",
+            "source": "virtio_serial",
+        })
+        return proc
+
     def detonate_sample(self) -> None:
-        """Stage and detonate target sample if present."""
+        """Stage and detonate target sample under unified strace telemetry wrapper if present."""
         if not self.sample_path.exists():
             return
 
         logger.info("Found target sample at %s. Staging execution...", self.sample_path)
         try:
-            # chmod +x
             os.chmod(self.sample_path, 0o755)
             self.channel.emit({
                 "category": "file",
@@ -898,104 +1120,7 @@ class InGuestAgent:
                 "severity": "suspicious",
                 "source": "virtio_serial",
             })
-
-            # 1. Build interactive execution wrapper (ANY.RUN style)
-            sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
-            ext = self.sample_path.suffix.lower()
-            if ext in (".sh", ".bash"):
-                exec_part = f"{sh_bin} '{self.sample_path}'"
-            elif ext == ".py":
-                exec_part = f"{sys.executable} '{self.sample_path}'"
-            else:
-                exec_part = f"'{self.sample_path}'"
-
-            banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
-            if Path("/dev/tty0").exists():
-                interactive_shell = f"exec {sh_bin} -i < /dev/tty0 > /dev/tty0 2>&1"
-            elif Path("/dev/console").exists():
-                interactive_shell = f"exec {sh_bin} -i < /dev/console > /dev/console 2>&1"
-            else:
-                interactive_shell = f"exec {sh_bin} -i"
-
-            wrapped_script = f"{exec_part}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
-            cmd = [sh_bin, "-c", wrapped_script]
-
-            # 2. Acquire active visual console (tty0 -> console -> tty1)
-            tty_out = None
-            for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
-                try:
-                    tty_out = open(dev, "w")
-                    break
-                except Exception:
-                    continue
-
-            banner = (
-                "\033[1;36m===================================================================\033[0m\n"
-                f"\033[1;32m>>> [OPENWARE] DETONATING: {self.sample_path.name} <<<\033[0m\n"
-                "\033[1;33m>>> Live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
-                "\033[1;36m===================================================================\033[0m\n\n"
-            )
-
-            # Write ANY.RUN banner BEFORE spawning process so canvas displays it immediately
-            if tty_out:
-                try:
-                    tty_out.write("\033[2J\033[H" + banner)
-                    tty_out.flush()
-                except Exception:
-                    pass
-
-            # Spawn sample with piped output for live VirtIO terminal streaming
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd="/tmp",
-            )
-            self.tracked_pids.add(proc.pid)
-            logger.info("Detonated sample PID: %d", proc.pid)
-
-            # Emit initial banner as terminal output
-            self.channel.emit({
-                "category": "terminal",
-                "action": "output",
-                "timestamp_ns": time.time_ns(),
-                "actor": {"pid": proc.pid, "exe": str(self.sample_path)},
-                "target": {"type": "stream", "path": str(self.sample_path)},
-                "details": {
-                    "stdout": banner,
-                    "stderr": "",
-                    "exit_code": None,
-                    "command": self.sample_path.name,
-                },
-                "severity": "info",
-                "source": "in_guest_runtime",
-            })
-
-            # Start background stdout/stderr streaming thread
-            stream_thread = threading.Thread(
-                target=self._stream_process_output,
-                args=(proc, self.sample_path, tty_out, self.sample_path.name),
-                daemon=True,
-                name="term_streamer",
-            )
-            stream_thread.start()
-
-            self.channel.emit({
-                "category": "process",
-                "action": "execve",
-                "timestamp_ns": time.time_ns(),
-                "actor": {
-                    "pid": proc.pid,
-                    "ppid": os.getpid(),
-                    "exe": cmd[0],
-                    "cmdline": " ".join(cmd),
-                },
-                "target": {"type": "process", "path": str(self.sample_path)},
-                "tags": ["sample_root", "execution:entry"],
-                "severity": "malicious",
-                "source": "virtio_serial",
-            })
-
+            self._launch_traced_target(self.sample_path, self.sample_path.name)
         except Exception as err:
             logger.error("Failed to detonate sample: %s", err)
             self.channel.emit({
@@ -1110,127 +1235,8 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-            # 1. Build interactive execution wrapper (ANY.RUN style) with kernel strace tracing
-            sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
-            ext = target_path.suffix.lower()
-            quoted_target = shlex.quote(str(target_path))
-            if ext in (".sh", ".bash"):
-                exec_part = f"{sh_bin} {quoted_target}"
-            elif ext == ".py":
-                exec_part = f"{sys.executable} {quoted_target}"
-            else:
-                exec_part = quoted_target
-
-            trace_log = Path(f"/tmp/.malvim_trace_{time.time_ns()}.log")
-            try:
-                trace_log.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-            strace_bin = shutil.which("strace")
-            if strace_bin:
-                traced_exec = (
-                    f"{strace_bin} -f -qq -s 256 "
-                    "-e trace=execve,connect,open,openat,unlink,unlinkat,chmod,fchmodat,mprotect,ptrace,memfd_create "
-                    f"-o {shlex.quote(str(trace_log))} {exec_part}"
-                )
-            else:
-                traced_exec = exec_part
-
-            banner_finish = "\\n\\033[1;32m[+] [OPENWARE] Execution complete (Exit: $?). Dropping to interactive shell for analysis.\\033[0m\\n"
-            if Path("/dev/tty0").exists():
-                interactive_shell = f"exec {sh_bin} -i < /dev/tty0 > /dev/tty0 2>&1"
-            elif Path("/dev/console").exists():
-                interactive_shell = f"exec {sh_bin} -i < /dev/console > /dev/console 2>&1"
-            else:
-                interactive_shell = f"exec {sh_bin} -i"
-
-            wrapped_script = f"{traced_exec}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
-            cmd = [sh_bin, "-c", wrapped_script]
-
-            # 2. Acquire active visual console (tty0 -> console -> tty1)
-            tty_out = None
-            for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
-                try:
-                    tty_out = open(dev, "w")
-                    break
-                except Exception:
-                    continue
-
-            banner = (
-                "\033[1;36m===================================================================\033[0m\n"
-                f"\033[1;32m>>> [OPENWARE] DETONATING: {name} <<<\033[0m\n"
-                "\033[1;33m>>> Kernel strace + live terminal telemetry active. <<<\033[0m\n"
-                "\033[1;36m===================================================================\033[0m\n\n"
-            )
-            if tty_out:
-                try:
-                    tty_out.write("\033[2J\033[H" + banner)
-                    tty_out.flush()
-                except Exception:
-                    pass
-
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd="/tmp",
-            )
-            self.tracked_pids.add(proc.pid)
-            self._strace_seen_execs.add((proc.pid, str(target_path)))
-            logger.info("Detonated pushed sample PID: %d (strace=%s)", proc.pid, bool(strace_bin))
-
-            if strace_bin:
-                stop_ev = threading.Event()
-                strace_thread = threading.Thread(
-                    target=self._tail_strace_log,
-                    args=(trace_log, proc, proc.pid, str(target_path), stop_ev),
-                    daemon=True,
-                    name="strace_tailer",
-                )
-                strace_thread.start()
-
-            # Emit initial banner as terminal output
-            self.channel.emit({
-                "category": "terminal",
-                "action": "output",
-                "timestamp_ns": time.time_ns(),
-                "actor": {"pid": proc.pid, "exe": str(target_path)},
-                "target": {"type": "stream", "path": str(target_path)},
-                "details": {
-                    "stdout": banner,
-                    "stderr": "",
-                    "exit_code": None,
-                    "command": name,
-                },
-                "severity": "info",
-                "source": "in_guest_runtime",
-            })
-
-            # Start background stdout/stderr streaming thread
-            stream_thread = threading.Thread(
-                target=self._stream_process_output,
-                args=(proc, target_path, tty_out, name),
-                daemon=True,
-                name="term_streamer",
-            )
-            stream_thread.start()
-
-            self.channel.emit({
-                "category": "process",
-                "action": "execve",
-                "timestamp_ns": time.time_ns(),
-                "actor": {
-                    "pid": proc.pid,
-                    "ppid": os.getpid(),
-                    "exe": str(target_path),
-                    "cmdline": exec_part,
-                },
-                "target": {"type": "process", "path": str(target_path)},
-                "tags": ["sample_root", "execution:entry"],
-                "severity": "malicious",
-                "source": "virtio_serial",
-            })
+            # Execute payload via shared strace telemetry wrapper
+            self._launch_traced_target(target_path, name)
         except Exception as err:
             logger.error("Failed to detonate payload: %s", err)
 

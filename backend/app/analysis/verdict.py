@@ -11,7 +11,12 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ..telemetry.models import GuestEvent, NetworkSinkEntry
+from ..telemetry.models import (
+    GuestEvent,
+    NetworkSinkEntry,
+    is_internal_infra_actor,
+    is_internal_infra_target_path,
+)
 from .blind_spots import BlindSpotDetector
 from .static_pipeline import StaticAnalysisResult
 
@@ -256,36 +261,17 @@ def calculate_verdict(
     )
 
     for ev in events:
-        actor_exe = (getattr(ev.actor, "exe", "") or "").lower()
-        actor_cmd = (getattr(ev.actor, "cmdline", "") or "").lower()
-        target_path = ((getattr(ev.target, "path", "") or "") if ev.target else "").lower()
+        actor_exe_raw = getattr(ev.actor, "exe", "") or ""
+        actor_cmd_raw = getattr(ev.actor, "cmdline", "") or ""
+        target_path_raw = (getattr(ev.target, "path", "") or "") if ev.target else ""
         ev_tags_lower = {str(t).lower() for t in (ev.tags or [])}
         is_security_alert = (
             ev.action in ("honeytoken_exfiltration", "ransomware_canary_tripped", "sleep_bomb_detected")
             or bool(ev_tags_lower & {"honeytoken:tripped", "ransomware", "data_encrypted", "sample_root", "payload:dropped", "dropped_payload", "child_detonate"})
         )
         is_infra_noise = not is_security_alert and (
-            actor_exe in ("guest.agent", "guest_agent")
-            or any(m in actor_exe or m in actor_cmd for m in (
-                "/usr/local/bin/agent.py",
-                "agent_launcher.sh",
-                "agent_shell.sh",
-                "/usr/lib/xorg/xorg",
-                "/usr/libexec/xorg",
-                "/usr/bin/xorg",
-                "/usr/bin/xinit",
-                "/usr/bin/openbox",
-                "/usr/bin/xterm",
-            ))
-            or target_path.startswith((
-                "/tmp/.x0-lock",
-                "/tmp/.x1-lock",
-                "/tmp/.x11-unix",
-                "/tmp/xorg_boot.log",
-                "/tmp/browser.log",
-                "/tmp/xdg_cache",
-                "/tmp/.malvim_trace_",
-            ))
+            is_internal_infra_actor(actor_exe_raw, actor_cmd_raw)
+            or is_internal_infra_target_path(target_path_raw, actor_exe=actor_exe_raw)
         )
         if is_infra_noise:
             continue

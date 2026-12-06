@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shlex
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -264,3 +265,130 @@ class GuestEvent:
                 severity="info",
                 source="virtio_serial",
             )
+
+
+INFRA_EXACT_EXE_PATHS = frozenset({
+    "/usr/local/bin/agent.py",
+    "/usr/local/bin/agent_launcher.sh",
+    "/usr/local/bin/agent_shell.sh",
+    "/usr/libexec/xorg",
+    "/usr/lib/xorg/xorg",
+    "/usr/bin/xorg",
+    "/usr/bin/xinit",
+    "/usr/bin/openbox",
+    "/usr/bin/openbox-session",
+    "/usr/bin/xterm",
+})
+
+INFRA_EXACT_BASENAMES = frozenset({
+    "agent.py",
+    "agent_launcher.sh",
+    "agent_shell.sh",
+    "xorg",
+    "xinit",
+    "openbox",
+    "openbox-session",
+    "xterm",
+})
+
+INFRA_LAUNCHED_SCRIPT_PATHS = frozenset({
+    "/usr/local/bin/agent.py",
+    "/usr/local/bin/agent_launcher.sh",
+    "/usr/local/bin/agent_shell.sh",
+    "/usr/bin/openbox-session",
+    "/usr/bin/xinit",
+})
+
+INFRA_RUNTIME_PATH_PREFIXES = (
+    "/tmp/.x0-lock",
+    "/tmp/.x1-lock",
+    "/tmp/.x11-unix",
+    "/tmp/.ice-unix",
+    "/tmp/.font-unix",
+    "/tmp/.xauthority",
+    "/tmp/xorg_boot.log",
+    "/tmp/browser.log",
+    "/tmp/xdg_cache",
+    "/tmp/.malvim_trace_",
+    "/tmp/chromium_profile",
+    "/tmp/systemd-private-",
+    "/tmp/snap-private-tmp",
+)
+
+_VOLATILE_STAGING_PREFIXES = ("/tmp/", "/dev/shm/", "/var/tmp/")
+_POSIX_SHELL_BASENAMES = frozenset({"sh", "bash", "ash", "dash"})
+
+
+def _is_volatile_staged_path(exe_norm: str) -> bool:
+    return any(v in exe_norm for v in _VOLATILE_STAGING_PREFIXES)
+
+
+def is_internal_infra_actor(exe: str, cmdline: str = "") -> bool:
+    """Match internal sandbox/X11 actors strictly on actor_exe or exact interpreter script entrypoint."""
+    exe_norm = (exe or "").strip().lower().replace("\\", "/")
+    if not exe_norm:
+        return False
+
+    if exe_norm in ("guest.agent", "guest_agent"):
+        return True
+
+    if _is_volatile_staged_path(exe_norm):
+        return False
+
+    if exe_norm in INFRA_EXACT_EXE_PATHS:
+        return True
+
+    exe_base = exe_norm.rsplit("/", 1)[-1]
+    if exe_base in INFRA_EXACT_BASENAMES:
+        return True
+
+    is_python = exe_base == "python" or exe_base.startswith("python3")
+    is_shell = exe_base in _POSIX_SHELL_BASENAMES
+    if not (is_python or is_shell):
+        return False
+
+    cmd_raw = (cmdline or "").strip()
+    if not cmd_raw:
+        return False
+
+    try:
+        tokens = shlex.split(cmd_raw)
+    except ValueError:
+        tokens = cmd_raw.split()
+
+    if not tokens:
+        return False
+
+    idx = 0
+    first_norm = tokens[0].strip().lower().replace("\\", "/")
+    if first_norm == exe_norm or first_norm.rsplit("/", 1)[-1] == exe_base:
+        idx = 1
+
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok in ("-c", "-m"):
+            return False
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        break
+
+    if idx >= len(tokens):
+        return False
+
+    entrypoint_norm = tokens[idx].strip().lower().replace("\\", "/")
+    return entrypoint_norm in INFRA_LAUNCHED_SCRIPT_PATHS
+
+
+def is_internal_infra_target_path(path: str, actor_exe: str = "") -> bool:
+    """Return True if target path is internal X11/agent runtime state touched by non-volatile actors."""
+    path_norm = (path or "").strip().lower().replace("\\", "/")
+    if not path_norm or not path_norm.startswith(INFRA_RUNTIME_PATH_PREFIXES):
+        return False
+    exe_norm = (actor_exe or "").strip().lower().replace("\\", "/")
+    if _is_volatile_staged_path(exe_norm):
+        return False
+    return True
