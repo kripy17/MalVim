@@ -131,6 +131,7 @@ def calculate_verdict(
     phishing_result: Any | None = None,
     session_duration_sec: float | None = None,
     is_fast_forwarded: bool = False,
+    sample_name: str | None = None,
 ) -> VerdictSummary:
     """Evaluate static and dynamic behaviors to compute score and verdict."""
     score = 0
@@ -244,7 +245,53 @@ def calculate_verdict(
                 })
 
     # 2. Process dynamic runtime events
+    has_detonated_payload = any(
+        any(t in ev.tags for t in ("sample_root", "payload:dropped", "dropped_payload", "child_detonate", "execution:entry"))
+        for ev in events
+    )
+    is_clean_interactive_baseline = (
+        (sample_name or "").strip().lower() == "clean_interactive_vm"
+        and not has_detonated_payload
+        and not static_result
+    )
+
     for ev in events:
+        actor_exe = (getattr(ev.actor, "exe", "") or "").lower()
+        actor_cmd = (getattr(ev.actor, "cmdline", "") or "").lower()
+        target_path = ((getattr(ev.target, "path", "") or "") if ev.target else "").lower()
+        ev_tags_lower = {str(t).lower() for t in (ev.tags or [])}
+        is_security_alert = (
+            ev.action in ("honeytoken_exfiltration", "ransomware_canary_tripped", "sleep_bomb_detected")
+            or bool(ev_tags_lower & {"honeytoken:tripped", "ransomware", "data_encrypted", "sample_root", "payload:dropped", "dropped_payload", "child_detonate"})
+        )
+        is_infra_noise = not is_security_alert and (
+            actor_exe in ("guest.agent", "guest_agent")
+            or any(m in actor_exe or m in actor_cmd for m in (
+                "/usr/local/bin/agent.py",
+                "agent_launcher.sh",
+                "agent_shell.sh",
+                "/usr/lib/xorg/xorg",
+                "/usr/libexec/xorg",
+                "/usr/bin/xorg",
+                "/usr/bin/xinit",
+                "/usr/bin/openbox",
+                "/usr/bin/xterm",
+            ))
+            or target_path.startswith((
+                "/tmp/.x0-lock",
+                "/tmp/.x1-lock",
+                "/tmp/.x11-unix",
+                "/tmp/xorg_boot.log",
+                "/tmp/browser.log",
+                "/tmp/xdg_cache",
+                "/tmp/.malvim_trace_",
+            ))
+        )
+        if is_infra_noise:
+            continue
+        if is_clean_interactive_baseline and not is_security_alert and ev.severity.lower() != "malicious":
+            continue
+
         sev = ev.severity.lower()
         if sev == "malicious":
             score += 20

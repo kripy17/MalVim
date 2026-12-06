@@ -200,6 +200,36 @@ export const SHELL_LAUNCHER_NAMES = new Set([
   'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe'
 ]);
 
+const INTERNAL_SANDBOX_PROC_TOKENS = [
+  '/usr/local/bin/agent.py',
+  'guest.agent',
+  'agent_launcher.sh',
+  'agent_shell.sh',
+  'xorg',
+  'xinit',
+  'openbox',
+  'xterm',
+  'obconf',
+  'dbus-launch',
+  'unclutter',
+  'xsetroot',
+];
+
+export function isInternalSandboxInfraNode(node: ProcessNode): boolean {
+  const nameLower = (node.name || '').toLowerCase();
+  const commLower = (node.comm || '').toLowerCase();
+  const exeLower = (node.exe || '').toLowerCase();
+  const cmdLower = (node.cmdline || '').toLowerCase();
+  const combined = `${nameLower} ${commLower} ${exeLower} ${cmdLower}`;
+  if (INTERNAL_SANDBOX_PROC_TOKENS.some((tok) => combined.includes(tok))) {
+    return true;
+  }
+  if (SYSTEM_DAEMON_NAMES.has(nameLower) || SYSTEM_DAEMON_NAMES.has(commLower)) {
+    return true;
+  }
+  return false;
+}
+
 function collectAllNodes(nodes: ProcessNode[]): ProcessNode[] {
   const list: ProcessNode[] = [];
   const walk = (items: ProcessNode[]) => {
@@ -221,6 +251,7 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
   let bestScore = -Infinity;
 
   const cleanSample = (sampleName || '').toLowerCase().trim();
+  const isCleanInteractiveVm = cleanSample === 'clean_interactive_vm';
 
   for (const node of allNodes) {
     if (node.pid <= 1) continue; // Never classify PID 0 or PID 1 as the sample root
@@ -230,19 +261,26 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
     const commLower = (node.comm || '').toLowerCase();
     const exeLower = (node.exe || '').toLowerCase();
     const cmdLower = (node.cmdline || '').toLowerCase();
+    const isInfra = isInternalSandboxInfraNode(node);
 
-    // Known system daemon penalty
-    if (SYSTEM_DAEMON_NAMES.has(nameLower) || SYSTEM_DAEMON_NAMES.has(commLower)) {
-      score -= 1000;
+    // Known system daemon or internal MalVim sandbox infrastructure penalty
+    if (isInfra) {
+      score -= 2000;
     }
 
     // Explicit sample root tags from telemetry
-    if (node.tags && (node.tags.includes('sample_root') || node.tags.includes('execution:entry'))) {
+    if (
+      node.tags &&
+      (node.tags.includes('sample_root') ||
+        node.tags.includes('execution:entry') ||
+        node.tags.includes('payload:dropped') ||
+        node.tags.includes('dropped_payload'))
+    ) {
       score += 1000;
     }
 
     // Match against session sample name
-    if (cleanSample && cleanSample !== 'sample.bin' && cleanSample !== 'sample') {
+    if (cleanSample && cleanSample !== 'sample.bin' && cleanSample !== 'sample' && !isCleanInteractiveVm) {
       if (nameLower === cleanSample || commLower === cleanSample) {
         score += 800;
       } else if (exeLower.endsWith('/' + cleanSample) || exeLower.endsWith('\\' + cleanSample)) {
@@ -256,13 +294,14 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
     if (node.risk === 'malicious') score += 150;
     else if (node.risk === 'suspicious') score += 50;
 
-    // Command-line indicators of detonation
+    // Command-line indicators of detonation (excluding internal infra processes)
     if (
-      cmdLower.startsWith('./') ||
-      cmdLower.includes('/tmp/') ||
-      cmdLower.includes('/dev/shm/') ||
-      cmdLower.includes('users\\') ||
-      cmdLower.includes('appdata\\')
+      !isInfra &&
+      (cmdLower.startsWith('./') ||
+        cmdLower.includes('/tmp/') ||
+        cmdLower.includes('/dev/shm/') ||
+        cmdLower.includes('users\\') ||
+        cmdLower.includes('appdata\\'))
     ) {
       score += 100;
     }
@@ -273,6 +312,8 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
       node.tags.some(
         (t) =>
           t === 'payload:dropped' ||
+          t === 'dropped_payload' ||
+          t === 'honeytoken' ||
           t === 'ransomware' ||
           t === 'injection' ||
           t === 'time-based-evasion'
@@ -287,12 +328,17 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
     }
   }
 
-  // If no node scored positive, fall back to first non-daemon non-PID-1 node
+  // On clean_interactive_vm sessions with no dropped/detonated payload or flagged threat, there is no sample root.
+  if (isCleanInteractiveVm && (!bestNode || bestScore <= 0)) {
+    return null;
+  }
+
+  // If no node scored positive, never promote internal agent/X11/daemon processes as SAMPLE ROOT.
   if (!bestNode || bestScore <= -500) {
     const nonDaemon = allNodes.find(
-      (n) => n.pid > 1 && !SYSTEM_DAEMON_NAMES.has(n.name.toLowerCase())
+      (n) => n.pid > 1 && !isInternalSandboxInfraNode(n)
     );
-    return nonDaemon || allNodes[0] || null;
+    return nonDaemon || null;
   }
 
   return bestNode;
@@ -813,9 +859,11 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                       <span className="px-1.5 py-0.2 rounded bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-[9px] tracking-wider uppercase border border-rose-400 shrink-0 mr-1 shadow-[0_0_8px_rgba(244,63,94,0.6)]">
                         🚀 SAMPLE ROOT
                       </span>
-                      <span className="px-1.5 py-0.2 rounded bg-red-500/25 text-red-300 border border-red-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                        {node.risk === 'malicious' ? 'MALICIOUS 100' : 'SUSPICIOUS 60'}
-                      </span>
+                      {(node.risk === 'malicious' || node.risk === 'suspicious') && (
+                        <span className="px-1.5 py-0.2 rounded bg-red-500/25 text-red-300 border border-red-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
+                          {node.risk === 'malicious' ? 'MALICIOUS 100' : 'SUSPICIOUS 60'}
+                        </span>
+                      )}
                     </>
                   )}
                   {isRecentlySpawned && (

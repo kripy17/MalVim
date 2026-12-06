@@ -728,6 +728,7 @@ def generate_forensic_report(
     iocs: dict[str, Any] | None = None,
     keyframes: list[dict[str, Any]] | None = None,
     phishing_result: dict[str, Any] | None = None,
+    sample_name: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Generate both JSON and standalone HTML reports and write to disk."""
     # 1. Process tree
@@ -738,11 +739,13 @@ def generate_forensic_report(
     timeline = build_unified_timeline(events, network_sinks=network_sinks)
 
     # 3. Verdict
+    resolved_sample_name = sample_name or (static_result.name if static_result else None)
     verdict = calculate_verdict(
         events,
         network_sinks=network_sinks,
         static_result=static_result,
         phishing_result=phishing_result,
+        sample_name=resolved_sample_name,
     )
 
     # 4. Target sample metadata

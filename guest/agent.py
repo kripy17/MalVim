@@ -69,6 +69,52 @@ RECOVERY_INHIBIT_PATTERNS = (
     "recoveryenabled no",
 )
 
+INFRA_VOLATILE_EXACT_NAMES = {
+    ".X0-lock",
+    ".X1-lock",
+    "xorg_boot.log",
+    "browser.log",
+    ".Xauthority",
+}
+
+INFRA_VOLATILE_PREFIXES = (
+    "/tmp/.malvim_trace_",
+    "/tmp/.X11-unix",
+    "/tmp/.ICE-unix",
+    "/tmp/.font-unix",
+    "/tmp/xdg_cache",
+    "/tmp/chromium_profile",
+    "/tmp/systemd-private-",
+    "/tmp/snap-private-tmp",
+)
+
+INFRA_AGENT_BIN_TOKENS = (
+    "/usr/local/bin/agent.py",
+    "agent_launcher.sh",
+    "agent_shell.sh",
+    "/usr/bin/xorg",
+    "/usr/libexec/xorg",
+    "/usr/lib/xorg/xorg",
+    "/usr/bin/xinit",
+    "/usr/bin/openbox",
+    "/usr/bin/xterm",
+)
+
+
+def _is_infra_volatile_path(path: Path | str) -> bool:
+    """Return True if path belongs to internal X11/OpenWare/agent runtime files rather than sample drops."""
+    p_str = str(path)
+    p_name = Path(p_str).name
+    if p_name in INFRA_VOLATILE_EXACT_NAMES:
+        return True
+    return p_str.startswith(INFRA_VOLATILE_PREFIXES)
+
+
+def _is_infra_agent_process(exe: str, cmdline: str) -> bool:
+    """Return True if process is internal sandbox instrumentation rather than detonated payload."""
+    combined = f"{exe} {cmdline}".lower()
+    return any(tok in combined for tok in INFRA_AGENT_BIN_TOKENS)
+
 
 def calc_entropy(data: bytes) -> float:
     """Calculate Shannon entropy (0.0 to 8.0). Values >= 7.5 indicate encryption."""
@@ -678,6 +724,8 @@ class InGuestAgent:
                 # Fast non-recursive scan of volatile staging directory
                 for entry in root.iterdir():
                     if entry.is_file():
+                        if _is_infra_volatile_path(entry):
+                            continue
                         try:
                             mtime = entry.stat().st_mtime
                             current_files[entry] = mtime
@@ -742,6 +790,9 @@ class InGuestAgent:
 
         # Detect unlinked files
         for old_file in list(self.known_files.keys()):
+            if _is_infra_volatile_path(old_file):
+                self.known_files.pop(old_file, None)
+                continue
             if old_file not in current_files and not old_file.exists():
                 del self.known_files[old_file]
                 is_canary = old_file in CANARY_FILES or any(k in old_file.name.lower() for k in ("payroll_2026", "financials"))
@@ -1809,12 +1860,22 @@ class InGuestAgent:
                                 })
 
                             if info["exe"] and not info["exe"].startswith("/usr/bin/python"):
+                                if pid == os.getpid() or _is_infra_agent_process(info["exe"], info["cmdline"]):
+                                    continue
+                                is_interactive_probe = (
+                                    info["ppid"] == os.getpid()
+                                    and not self.tracked_pids
+                                    and not self.sample_path.exists()
+                                )
                                 is_mal = (
-                                    pid in self.tracked_pids
-                                    or "/tmp" in info["exe"]
-                                    or "/dev/shm" in info["exe"]
-                                    or "/var/tmp" in info["exe"]
-                                    or "/tmp" in info["cmdline"]
+                                    not is_interactive_probe
+                                    and (
+                                        pid in self.tracked_pids
+                                        or "/tmp" in info["exe"]
+                                        or "/dev/shm" in info["exe"]
+                                        or "/var/tmp" in info["exe"]
+                                        or "/tmp" in info["cmdline"]
+                                    )
                                 )
                                 self.channel.emit({
                                     "category": "process",
@@ -1905,19 +1966,21 @@ def main():
     )
 
     def sig_handler(signum, frame):
-        logger.info("Received termination signal %d", signum)
-        agent.stop()
+        # Clean termination on SIGTERM/SIGINT: avoid acquiring _emit_lock or I/O inside signal handler
+        # (prevents self-deadlock if SIGTERM interrupts an in-progress VirtIOChannel.emit()).
+        agent.running = False
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, sig_handler)
     signal.signal(signal.SIGINT, sig_handler)
 
-    if args.no_scan:
-        agent.send_handshake()
+    try:
+        if args.no_scan:
+            agent.send_handshake()
+            return
+        agent.start(once=args.once)
+    finally:
         channel.close()
-        sys.exit(0)
-
-    agent.start(once=args.once)
 
 
 if __name__ == "__main__":

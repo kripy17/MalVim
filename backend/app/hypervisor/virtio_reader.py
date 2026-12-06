@@ -18,9 +18,76 @@ from ..telemetry.models import EventTarget, GuestEvent
 
 logger = logging.getLogger("malvim.hypervisor.virtio_reader")
 
+_INFRA_AGENT_MARKERS = (
+    "guest.agent",
+    "/usr/local/bin/agent.py",
+    "agent_launcher.sh",
+    "agent_shell.sh",
+    "/usr/libexec/xorg",
+    "/usr/lib/xorg/xorg",
+    "/usr/bin/xorg",
+    "/usr/bin/xinit",
+    "/usr/bin/openbox",
+    "/usr/bin/xterm",
+)
+
+_INFRA_RUNTIME_PATH_PREFIXES = (
+    "/tmp/.x0-lock",
+    "/tmp/.x1-lock",
+    "/tmp/.x11-unix",
+    "/tmp/.ice-unix",
+    "/tmp/.font-unix",
+    "/tmp/.xauthority",
+    "/tmp/xorg_boot.log",
+    "/tmp/browser.log",
+    "/tmp/xdg_cache",
+    "/tmp/.malvim_trace_",
+    "/tmp/chromium_profile",
+    "/tmp/systemd-private-",
+    "/tmp/snap-private-tmp",
+)
+
+_SECURITY_CRITICAL_ACTIONS = {
+    "honeytoken_exfiltration",
+    "ransomware_canary_tripped",
+    "sleep_bomb_detected",
+    "detonate",
+    "injected",
+}
+
+_SECURITY_CRITICAL_TAGS = {
+    "sample_root",
+    "payload:dropped",
+    "dropped_payload",
+    "honeytoken:tripped",
+    "ransomware",
+    "script:deobfuscated",
+}
+
+
+def _is_internal_sandbox_infra_event(event: GuestEvent) -> bool:
+    """Return True if an event reflects benign sandbox/desktop infrastructure rather than payload activity."""
+    if event.action in _SECURITY_CRITICAL_ACTIONS or event.severity.lower() == "malicious":
+        return False
+    if any(t in _SECURITY_CRITICAL_TAGS for t in event.tags):
+        return False
+
+    exe = (event.actor.exe or "").lower()
+    cmd = (event.actor.cmdline or "").lower()
+    path = ((event.target.path or "") if event.target else "").lower()
+
+    if any(path.startswith(pref) for pref in _INFRA_RUNTIME_PATH_PREFIXES):
+        return True
+    if any(marker in exe or marker in cmd for marker in _INFRA_AGENT_MARKERS):
+        return True
+    return False
+
 
 def enrich_event_heuristics(event: GuestEvent) -> GuestEvent:
     """Apply rule-based MITRE ATT&CK tagging and risk scoring."""
+    if _is_internal_sandbox_infra_event(event):
+        return event
+
     exe = event.actor.exe.lower()
     cmd = event.actor.cmdline.lower()
     path = (event.target.path or "").lower() if event.target else ""

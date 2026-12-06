@@ -206,8 +206,76 @@ fi
 # Allow virtual memory overcommit so Chromium V8 CodeRange mmaps cleanly inside 512 MB microVMs
 sysctl -w vm.overcommit_memory=1 >/dev/null 2>&1 || true
 
+# Seed X11 + Openbox desktop configuration if missing (supports both Alpine & Ubuntu)
+mkdir -p /etc/X11 /root/.config/openbox 2>/dev/null || true
+if [ ! -s /etc/X11/Xwrapper.config ] || ! grep -q "needs_root_rights=yes" /etc/X11/Xwrapper.config 2>/dev/null; then
+    printf "allowed_users=anybody\nneeds_root_rights=yes\n" > /etc/X11/Xwrapper.config 2>/dev/null || true
+fi
+if [ ! -s /root/.Xresources ]; then
+    cat << 'XRESEOF' > /root/.Xresources 2>/dev/null || true
+XTerm*background: #07101c
+XTerm*foreground: #e2e8f0
+XTerm*cursorColor: #22d3ee
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 10
+XTerm*scrollBar: false
+XRESEOF
+fi
+if [ ! -s /root/.config/openbox/rc.xml ] || ! grep -q 'application class="Surf"' /root/.config/openbox/rc.xml 2>/dev/null; then
+    cat << 'OBEOF' > /root/.config/openbox/rc.xml 2>/dev/null || true
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <theme>
+    <name>Onyx</name>
+    <titleLayout>NLIMC</titleLayout>
+  </theme>
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+  </desktops>
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+  </focus>
+  <applications>
+    <application class="*">
+      <decor>yes</decor>
+    </application>
+    <application class="Surf">
+      <maximized>yes</maximized>
+    </application>
+    <application name="surf">
+      <maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>
+OBEOF
+fi
+if [ ! -s /root/.xinitrc ]; then
+    cat << 'XINITEOF' > /root/.xinitrc 2>/dev/null || true
+#!/bin/sh
+export HOME=/root
+export DISPLAY=:0
+[ -f /root/.Xresources ] && xrdb -merge /root/.Xresources 2>/dev/null || true
+if command -v xrandr >/dev/null 2>&1; then
+    xrandr -s 1280x800 2>/dev/null || xrandr -s 1024x768 2>/dev/null || true
+fi
+xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
+openbox-session &
+OB_PID=$!
+sleep 0.5
+TERM_TITLE="OpenWare Alpine Sandbox Console"
+if grep -qi "ubuntu" /etc/os-release 2>/dev/null; then
+    TERM_TITLE="OpenWare Ubuntu Sandbox Console"
+fi
+xterm -title "$TERM_TITLE" -geometry 92x24+28+28 -e /bin/sh -l &
+wait $OB_PID
+XINITEOF
+    chmod 0755 /root/.xinitrc 2>/dev/null || true
+fi
+
 # Start X11 + Openbox GUI Desktop on DISPLAY=:0 (VT1) cleanly in background if provisioned
-if [ -x /usr/bin/Xorg ] && [ ! -S /tmp/.X11-unix/X0 ]; then
+if { [ -x /usr/bin/Xorg ] || [ -x /usr/lib/xorg/Xorg ]; } && [ ! -S /tmp/.X11-unix/X0 ]; then
     mkdir -p /dev/shm /run/dbus /tmp/.X11-unix 2>/dev/null || true
     chmod 1777 /tmp/.X11-unix 2>/dev/null || true
     mountpoint -q /dev/shm 2>/dev/null || mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
@@ -221,9 +289,17 @@ if [ -x /usr/bin/Xorg ] && [ ! -S /tmp/.X11-unix/X0 ]; then
         udevadm settle --timeout=2 2>/dev/null || true
     fi
     if [ ! -f /run/malvim-x11.pid ] || ! kill -0 "$(cat /run/malvim-x11.pid 2>/dev/null)" 2>/dev/null; then
+        X_VT="vt1"
+        if grep -qi "ubuntu" /etc/os-release 2>/dev/null || command -v systemctl >/dev/null 2>&1; then
+            # On systemd/Ubuntu, run Xorg on VT7 so cloud-init's getty@tty1 never collides with VT1
+            X_VT="vt7"
+            command -v chvt >/dev/null 2>&1 && chvt 7 >/dev/null 2>&1 || true
+        fi
         dbus-uuidgen --ensure 2>/dev/null || true
         pgrep -x dbus-daemon >/dev/null 2>&1 || dbus-daemon --system --fork 2>/dev/null || true
-        nohup sh -c 'HOME=/root DISPLAY=:0 exec xinit /root/.xinitrc -- /usr/bin/Xorg :0 vt1 -nolisten tcp -noreset' >/tmp/xorg_boot.log 2>&1 &
+        XORG_BIN="/usr/bin/Xorg"
+        [ -x "$XORG_BIN" ] || XORG_BIN="/usr/lib/xorg/Xorg"
+        nohup sh -c "HOME=/root DISPLAY=:0 exec xinit /root/.xinitrc -- $XORG_BIN :0 $X_VT -nolisten tcp -noreset" >/tmp/xorg_boot.log 2>&1 &
         echo $! > /run/malvim-x11.pid
     fi
 fi

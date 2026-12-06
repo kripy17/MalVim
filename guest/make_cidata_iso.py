@@ -113,6 +113,65 @@ write_files:
     permissions: '0644'
     content: |
       {"browser":{"check_default_browser":false,"has_seen_welcome_page":true},"bookmark_bar":{"show_on_all_tabs":true}}
+  - path: /etc/X11/Xwrapper.config
+    permissions: '0644'
+    content: |
+      allowed_users=anybody
+      needs_root_rights=yes
+  - path: /root/.Xresources
+    permissions: '0644'
+    content: |
+      XTerm*background: #07101c
+      XTerm*foreground: #e2e8f0
+      XTerm*cursorColor: #22d3ee
+      XTerm*faceName: DejaVu Sans Mono
+      XTerm*faceSize: 10
+      XTerm*scrollBar: false
+  - path: /root/.config/openbox/rc.xml
+    permissions: '0644'
+    content: |
+      <?xml version="1.0" encoding="UTF-8"?>
+      <openbox_config xmlns="http://openbox.org/3.4/rc">
+        <theme>
+          <name>Onyx</name>
+          <titleLayout>NLIMC</titleLayout>
+        </theme>
+        <desktops>
+          <number>1</number>
+          <firstdesk>1</firstdesk>
+        </desktops>
+        <focus>
+          <focusNew>yes</focusNew>
+          <followMouse>no</followMouse>
+        </focus>
+        <applications>
+          <application class="*">
+            <decor>yes</decor>
+          </application>
+          <application class="Surf">
+            <maximized>yes</maximized>
+          </application>
+          <application name="surf">
+            <maximized>yes</maximized>
+          </application>
+        </applications>
+      </openbox_config>
+  - path: /root/.xinitrc
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      export HOME=/root
+      export DISPLAY=:0
+      [ -f /root/.Xresources ] && xrdb -merge /root/.Xresources 2>/dev/null || true
+      if command -v xrandr >/dev/null 2>&1; then
+          xrandr -s 1280x800 2>/dev/null || xrandr -s 1024x768 2>/dev/null || true
+      fi
+      xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
+      openbox-session &
+      OB_PID=$!
+      sleep 0.5
+      xterm -title "OpenWare Ubuntu Sandbox Console" -geometry 92x24+28+28 -e /bin/sh -l &
+      wait $OB_PID
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |
       [Service]
@@ -125,6 +184,7 @@ write_files:
       After=network.target
       [Service]
       Type=simple
+      KillMode=process
       ExecStart=/bin/bash /usr/local/bin/agent_launcher.sh
       Restart=always
       RestartSec=1
@@ -155,7 +215,7 @@ write_files:
       if mountpoint -q /mnt/guest 2>/dev/null; then
           [ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true
           [ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates 2>/dev/null || true
-          if [ -s /mnt/guest/agent_launcher.sh ] && ! grep -q "_seed_user_home" /usr/local/bin/agent_launcher.sh 2>/dev/null; then
+          if [ -s /mnt/guest/agent_launcher.sh ] && ! cmp -s /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh 2>/dev/null; then
               cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
                   chmod 0755 /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
                   mv -f /usr/local/bin/agent_launcher.sh.next /usr/local/bin/agent_launcher.sh 2>/dev/null || true
@@ -195,7 +255,7 @@ runcmd:
   - systemctl enable --now ssh.socket || systemctl enable --now ssh || true
   - systemctl restart ssh || systemctl restart sshd || true
   - systemctl enable --now malvim-agent.service
-  - systemctl restart malvim-agent.service || true
+  - systemctl is-active --quiet malvim-agent.service || systemctl start malvim-agent.service || true
 """
 
 DEFAULT_META_DATA = """instance-id: ws-eng-04-2404

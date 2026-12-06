@@ -576,7 +576,7 @@ fi
 
 # 2. Render URL visually inside guest X11 browser on DISPLAY=:0 when desktop is available
 BROWSER_BIN=""
-for cand in chromium-browser chromium netsurf; do
+for cand in chromium-browser chromium surf netsurf-gtk netsurf epiphany-browser; do
     if command -v "$cand" >/dev/null 2>&1; then
         BROWSER_BIN="$cand"
         break
@@ -620,8 +620,15 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
                     --user-data-dir=/tmp/chromium_profile \\
                     "$TARGET_URL" >/tmp/browser.log 2>&1 &
                 ;;
+            surf*)
+                HOME=/root DISPLAY=:0 \\
+                    WEBKIT_DISABLE_COMPOSITING_MODE=1 \\
+                    WEBKIT_DISABLE_DMABUF_RENDERER=1 \\
+                    LIBGL_ALWAYS_SOFTWARE=1 \\
+                    nohup "$BROWSER_BIN" "$TARGET_URL" >/tmp/browser.log 2>&1 &
+                ;;
             *)
-                DISPLAY=:0 "$BROWSER_BIN" "$TARGET_URL" >/tmp/browser.log 2>&1 &
+                HOME=/root DISPLAY=:0 "$BROWSER_BIN" "$TARGET_URL" >/tmp/browser.log 2>&1 &
                 ;;
         esac
         echo "[+] Launched GUI browser ($BROWSER_BIN) on DISPLAY=:0 -> $TARGET_URL"

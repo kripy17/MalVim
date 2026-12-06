@@ -8,6 +8,40 @@
 
 import { AnalysisEvent, ProcessNode } from '../../types/telemetry';
 
+const INTERNAL_SANDBOX_INFRA_EXES = [
+  '/usr/local/bin/agent.py',
+  'guest.agent',
+  'agent_launcher.sh',
+  'agent_shell.sh',
+  '/usr/bin/xorg',
+  '/usr/lib/xorg/xorg',
+  'xinit',
+  'openbox',
+  'xterm',
+  'obconf',
+];
+
+const INTERNAL_RUNTIME_TMP_PREFIXES = [
+  '/tmp/.x0-lock',
+  '/tmp/xorg_boot.log',
+  '/tmp/.x11-unix',
+  '/tmp/.malvim_trace_',
+  '/tmp/chromium_profile',
+  '/tmp/web_detonation',
+];
+
+function isInternalSandboxInfraEvent(exe: string, cmdline: string): boolean {
+  const combined = `${exe} ${cmdline}`.toLowerCase();
+  if (!combined.trim()) return false;
+  return INTERNAL_SANDBOX_INFRA_EXES.some((tok) => combined.includes(tok));
+}
+
+function isInternalRuntimeTmpPath(path?: string | null): boolean {
+  if (!path) return false;
+  const lower = path.toLowerCase();
+  return INTERNAL_RUNTIME_TMP_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
 export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
   if (!events || events.length === 0) {
     return [];
@@ -61,20 +95,36 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
     }
 
     // 3. Risk Hygiene:
-    // Background daemons default to clean (0 ev). Only flag if suspicious activity
+    // Background daemons and MalVim internal infra runtime paths default to clean unless explicitly security-flagged.
+    const isInfraProc = isInternalSandboxInfraEvent(exe, cmdline);
+    const isInfraTmpTarget = isInternalRuntimeTmpPath(ev.target?.path);
+    const hasExplicitSampleTag = ev.tags?.some(
+      (t) =>
+        t === 'sample_root' ||
+        t === 'execution:entry' ||
+        t === 'payload:dropped' ||
+        t === 'dropped_payload' ||
+        t === 'honeytoken' ||
+        t === 'ransomware'
+    );
+    const isNonInfraTmpExec =
+      !isInfraProc &&
+      (exe.includes('/tmp') ||
+        cmdline.includes('/tmp') ||
+        ((ev.target?.path || '').includes('/tmp') && !isInfraTmpTarget));
+
     const isDetonationOrSuspicious =
-      exe.includes('/tmp') ||
-      cmdline.includes('/tmp') ||
-      (ev.target?.path && ev.target.path.includes('/tmp')) ||
-      ev.tags?.some((t) => t === 'sample_root' || t === 'execution:entry' || t === 'payload:dropped') ||
-      ev.severity === 'malicious' ||
-      ev.severity === 'suspicious' ||
-      ev.action === 'chmod' ||
-      ev.action === 'fchmod';
+      Boolean(hasExplicitSampleTag) ||
+      isNonInfraTmpExec ||
+      (!isInfraProc && (ev.severity === 'malicious' || ev.severity === 'suspicious')) ||
+      (!isInfraProc && !isInfraTmpTarget && (ev.action === 'chmod' || ev.action === 'fchmod'));
+
+    const effectiveSeverity =
+      isInfraProc && !hasExplicitSampleTag ? 'clean' : ev.severity;
 
     let node = nodeMap.get(pid);
     if (!node) {
-      const initialRisk = isDetonationOrSuspicious ? ev.severity : 'clean';
+      const initialRisk = isDetonationOrSuspicious ? effectiveSeverity : 'clean';
 
       node = {
         pid,
@@ -107,8 +157,8 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
       if (isDetonationOrSuspicious) {
         node.eventCount += 1;
         const sevOrder: Record<string, number> = { clean: 0, info: 1, suspicious: 2, malicious: 3 };
-        if ((sevOrder[ev.severity] || 0) > (sevOrder[node.risk] || 0)) {
-          node.risk = ev.severity;
+        if ((sevOrder[effectiveSeverity] || 0) > (sevOrder[node.risk] || 0)) {
+          node.risk = effectiveSeverity;
         }
       }
     }
@@ -130,12 +180,21 @@ export function buildLiveProcessTree(events: AnalysisEvent[]): ProcessNode[] {
 
   // Helper to check if a node or any of its descendants belongs to detonation branch
   const hasDetonationActivity = (node: ProcessNode): boolean => {
+    const isInfra = isInternalSandboxInfraEvent(node.exe || '', node.cmdline || '');
+    const hasSampleTag = node.tags.some(
+      (t) =>
+        t === 'sample_root' ||
+        t === 'execution:entry' ||
+        t === 'payload:dropped' ||
+        t === 'dropped_payload' ||
+        t === 'honeytoken' ||
+        t === 'ransomware'
+    );
     if (
-      node.exe.includes('/tmp') ||
-      node.cmdline.includes('/tmp') ||
+      hasSampleTag ||
+      (!isInfra && (node.exe.includes('/tmp') || node.cmdline.includes('/tmp'))) ||
       node.risk === 'malicious' ||
-      node.risk === 'suspicious' ||
-      node.tags.some((t) => t === 'sample_root' || t === 'execution:entry' || t === 'payload:dropped')
+      node.risk === 'suspicious'
     ) {
       return true;
     }

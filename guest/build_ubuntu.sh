@@ -25,6 +25,7 @@ DRY_RUN=false
 CHECK_ONLY=false
 FORCE=false
 OFFLINE=false
+PROVISION_GUI=false
 
 for arg in "$@"; do
   case "${arg}" in
@@ -40,14 +41,18 @@ for arg in "$@"; do
     --offline)
       OFFLINE=true
       ;;
+    --provision-gui)
+      PROVISION_GUI=true
+      ;;
     -h|--help)
-      echo "Usage: $0 [--dry-run] [--check-only] [--force] [--offline]"
+      echo "Usage: $0 [--dry-run] [--check-only] [--force] [--offline] [--provision-gui]"
       echo ""
       echo "Options:"
-      echo "  --dry-run     Print planned actions without modifying disk"
-      echo "  --check-only  Verify host tools (qemu-img, curl/wget, genisoimage) and exit"
-      echo "  --force       Re-download and rebuild base_ubuntu.qcow2 even if it exists"
-      echo "  --offline     Generate sparse fallback image without downloading cloud ISO"
+      echo "  --dry-run       Print planned actions without modifying disk"
+      echo "  --check-only    Verify host tools (qemu-img, curl/wget, genisoimage) and exit"
+      echo "  --force         Re-download and rebuild base_ubuntu.qcow2 even if it exists"
+      echo "  --offline       Generate sparse fallback image without downloading cloud ISO"
+      echo "  --provision-gui Provision X11 + Openbox + non-snap .deb WebKit browser (surf) into base_ubuntu.qcow2"
       exit 0
       ;;
     *)
@@ -168,6 +173,7 @@ write_files:
       After=network.target
       [Service]
       Type=simple
+      KillMode=process
       ExecStart=/bin/bash /usr/local/bin/agent_launcher.sh
       Restart=always
       RestartSec=1
@@ -217,11 +223,16 @@ runcmd:
   - systemctl restart getty@tty1.service || true
   - chmod +x /usr/local/bin/agent_launcher.sh || true
   - systemctl enable --now malvim-agent.service
-  - systemctl restart malvim-agent.service || true
+  - systemctl is-active --quiet malvim-agent.service || systemctl start malvim-agent.service || true
 EOF
 
-if command -v python3 &>/dev/null && [ -f "${SCRIPT_DIR}/make_cidata_iso.py" ]; then
-  python3 "${SCRIPT_DIR}/make_cidata_iso.py" "${CIDATA_PATH}" >/dev/null 2>&1 || true
+VENV_PYTHON="${SCRIPT_DIR}/../.venv/bin/python"
+PY_BIN="python3"
+if [[ -x "${VENV_PYTHON}" ]]; then
+  PY_BIN="${VENV_PYTHON}"
+fi
+if command -v "${PY_BIN}" &>/dev/null && [ -f "${SCRIPT_DIR}/make_cidata_iso.py" ]; then
+  "${PY_BIN}" "${SCRIPT_DIR}/make_cidata_iso.py" "${CIDATA_PATH}" || true
 elif command -v genisoimage &>/dev/null; then
   genisoimage -output "${CIDATA_PATH}" -volid cidata -joliet -rock "${SEED_TMP}/user-data" "${SEED_TMP}/meta-data" >/dev/null 2>&1 || true
 elif command -v mkisofs &>/dev/null; then
@@ -232,10 +243,243 @@ fi
 rm -rf "${SEED_TMP}"
 echo "[✓] Cloud-Init automated cidata seed generated at: ${CIDATA_PATH}"
 
+# Helper: provision X11 + Openbox + non-snap .deb WebKitGTK browser (surf) + runtime configs into base_ubuntu.qcow2
+provision_ubuntu_gui() {
+  if [[ ! -f "${IMAGE_PATH}" ]]; then
+    echo "[-] Error: ${IMAGE_PATH} missing; cannot provision GUI."
+    return 1
+  fi
+  if ! command -v qemu-system-x86_64 &>/dev/null || ! command -v ssh &>/dev/null || ! command -v python3 &>/dev/null; then
+    echo "[!] Warning: qemu-system-x86_64, ssh, or python3 missing; skipping GUI package provisioning."
+    return 0
+  fi
+
+  local BEFORE_BYTES
+  BEFORE_BYTES=$(stat -c%s "${IMAGE_PATH}" 2>/dev/null || echo 0)
+  echo "[+] Provisioning Ubuntu X11 + Openbox + Surf (non-snap .deb WebKitGTK) GUI desktop..."
+  echo "[i] Current base_ubuntu.qcow2 size: ${BEFORE_BYTES} bytes"
+
+  chmod 0644 "${IMAGE_PATH}" || true
+  local PROV_DIR
+  PROV_DIR=$(mktemp -d /tmp/malvim_ubuntu_gui_XXXXXX)
+  local WORK_IMG="${PROV_DIR}/work.qcow2"
+  local COMP_IMG="${PROV_DIR}/comp.qcow2"
+
+  # Full uncompressed working copy (cleanly captures all package & config writes)
+  qemu-img convert -f qcow2 -O qcow2 "${IMAGE_PATH}" "${WORK_IMG}"
+
+  python3 - "${WORK_IMG}" "${CIDATA_PATH}" "${SCRIPT_DIR}" << 'PYEOF'
+import base64
+import os
+import pty
+import select
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+work_img = sys.argv[1]
+cidata_iso = sys.argv[2]
+script_dir = Path(sys.argv[3])
+
+# Pick an unused local TCP port for SSH provisioning
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+ssh_port = sock.getsockname()[1]
+sock.close()
+
+cmd = [
+    "qemu-system-x86_64",
+    "-m", "1024",
+    "-smp", "2",
+    "-vga", "std",
+    "-drive", f"file={work_img},if=virtio,format=qcow2",
+    "-cdrom", cidata_iso,
+    "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{ssh_port}-:22",
+    "-device", "virtio-net-pci,netdev=net0",
+    "-nographic",
+]
+if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK):
+    cmd.extend(["-enable-kvm", "-cpu", "host"])
+
+proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    for _ in range(90):
+        s = socket.socket()
+        s.settimeout(1.0)
+        try:
+            s.connect(("127.0.0.1", ssh_port))
+            banner = s.recv(64)
+            s.close()
+            if b"SSH-" in banner:
+                break
+        except Exception:
+            s.close()
+        time.sleep(1)
+    else:
+        raise RuntimeError("Timed out waiting for Ubuntu provisioning VM SSH")
+
+    agent_b64 = base64.b64encode((script_dir / "agent.py").read_bytes()).decode("ascii")
+    launcher_b64 = base64.b64encode((script_dir / "agent_launcher.sh").read_bytes()).decode("ascii")
+
+    guest_script = f"""set -e
+export DEBIAN_FRONTEND=noninteractive
+cloud-init status --wait >/dev/null 2>&1 || true
+apt-get update -qq
+apt-get install -y --no-install-recommends \\
+  xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa \\
+  xserver-xorg-input-libinput xinit openbox xterm dbus-x11 fonts-dejavu-core \\
+  x11-xserver-utils surf ca-certificates strace inotify-tools curl iptables
+
+mkdir -p /etc/X11 /root/.config/openbox /usr/local/bin
+printf "%s" "{agent_b64}" | base64 -d > /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py
+printf "%s" "{launcher_b64}" | base64 -d > /usr/local/bin/agent_launcher.sh && chmod 0755 /usr/local/bin/agent_launcher.sh
+printf "allowed_users=anybody\\nneeds_root_rights=yes\\n" > /etc/X11/Xwrapper.config
+
+cat << 'XRES' > /root/.Xresources
+XTerm*background: #07101c
+XTerm*foreground: #e2e8f0
+XTerm*cursorColor: #22d3ee
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 10
+XTerm*scrollBar: false
+XRES
+
+cat << 'OBXML' > /root/.config/openbox/rc.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <theme>
+    <name>Onyx</name>
+    <titleLayout>NLIMC</titleLayout>
+  </theme>
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+  </desktops>
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+  </focus>
+  <applications>
+    <application class="*">
+      <decor>yes</decor>
+    </application>
+    <application class="Surf">
+      <maximized>yes</maximized>
+    </application>
+    <application name="surf">
+      <maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>
+OBXML
+
+cat << 'XINI' > /root/.xinitrc
+#!/bin/sh
+export HOME=/root
+export DISPLAY=:0
+[ -f /root/.Xresources ] && xrdb -merge /root/.Xresources 2>/dev/null || true
+if command -v xrandr >/dev/null 2>&1; then
+    xrandr -s 1280x800 2>/dev/null || xrandr -s 1024x768 2>/dev/null || true
+fi
+xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
+openbox-session &
+OB_PID=$!
+sleep 0.5
+xterm -title "OpenWare Ubuntu Sandbox Console" -geometry 92x24+28+28 -e /bin/sh -l &
+wait $OB_PID
+XINI
+chmod 0755 /root/.xinitrc
+
+command -v surf
+command -v openbox
+command -v xterm
+command -v strace
+test -x /usr/bin/Xorg || test -x /usr/lib/xorg/Xorg
+
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* /var/tmp/*
+journalctl --vacuum-time=1s >/dev/null 2>&1 || true
+cloud-init clean --logs >/dev/null 2>&1 || true
+sync
+nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 &
+"""
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp(
+            "ssh",
+            [
+                "ssh",
+                "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null",
+                "-p", str(ssh_port),
+                "root@127.0.0.1",
+                "bash -s",
+            ],
+        )
+
+    sent_pw = False
+    sent_script = False
+    out = b""
+    deadline = time.time() + 300
+    payload = guest_script.encode("utf-8") + b"\nexit\n"
+    while time.time() < deadline:
+        r, _, _ = select.select([fd], [], [], 1.0)
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                out += chunk
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.flush()
+                if not sent_pw and b"password:" in out.lower():
+                    os.write(fd, b"malvim\n")
+                    sent_pw = True
+                elif sent_pw and not sent_script:
+                    time.sleep(0.3)
+                    os.write(fd, payload)
+                    sent_script = True
+            except OSError:
+                break
+    _, status = os.waitpid(pid, 0)
+    if os.WIFEXITED(status) and os.WEXITSTATUS(status) not in (0, 255):
+        raise RuntimeError(f"Guest GUI provisioning exited with status {os.WEXITSTATUS(status)}")
+
+    for _ in range(45):
+        if proc.poll() is not None:
+            break
+        time.sleep(1)
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+PYEOF
+
+  echo "[+] Compressing provisioned base_ubuntu.qcow2..."
+  qemu-img convert -c -f qcow2 -O qcow2 "${WORK_IMG}" "${COMP_IMG}"
+  mv -f "${COMP_IMG}" "${IMAGE_PATH}"
+  rm -rf "${PROV_DIR}"
+  chmod 0444 "${IMAGE_PATH}" || true
+
+  local AFTER_BYTES
+  AFTER_BYTES=$(stat -c%s "${IMAGE_PATH}" 2>/dev/null || echo 0)
+  echo "[✓] Ubuntu X11 + Openbox + Surf GUI provisioned (${BEFORE_BYTES} -> ${AFTER_BYTES} bytes)."
+}
+
 # 3. Check existing image
 if [[ -f "${IMAGE_PATH}" && "${FORCE}" != true ]]; then
+  if [[ "${PROVISION_GUI}" == true ]]; then
+    provision_ubuntu_gui
+    exit 0
+  fi
   echo "[i] Existing base image found at: ${IMAGE_PATH}"
-  echo "    Use --force to rebuild. Exiting cleanly."
+  echo "    Use --force to rebuild (or --provision-gui to add X11 GUI desktop). Exiting cleanly."
   exit 0
 fi
 
@@ -276,7 +520,8 @@ if [[ "${DOWNLOAD_SUCCESS}" == true && -f "${TMP_DOWNLOAD}" ]]; then
   
   echo "[+] Resizing base image to ${DISK_SIZE}..."
   qemu-img resize "${IMAGE_PATH}" "${DISK_SIZE}"
-  
+
+  provision_ubuntu_gui
   chmod 0444 "${IMAGE_PATH}" || true
   echo "[✓] Successfully built Ubuntu 24.04 base image: ${IMAGE_PATH}"
 else

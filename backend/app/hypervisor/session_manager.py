@@ -1748,6 +1748,7 @@ class HypervisorSession:
             phishing_result=self.phishing_result,
             session_duration_sec=float(self.status.duration_sec),
             is_fast_forwarded=self._is_fast_forwarded,
+            sample_name=self.sample_name,
         )
         self.status.blind_spots = verdict.blind_spots
         return verdict

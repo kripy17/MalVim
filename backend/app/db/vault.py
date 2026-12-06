@@ -512,6 +512,7 @@ class ThreatVault:
             verdict = calculate_verdict(
                 events=getattr(session, "events_history", []),
                 network_sinks=getattr(session, "network_sinks", []),
+                sample_name=getattr(session, "sample_name", None),
             )
         score = verdict.score
         severity = verdict.verdict.value if hasattr(verdict.verdict, "value") else str(verdict.verdict)
