@@ -809,8 +809,11 @@ class HypervisorSession:
         # In-Flight Memory Dump Handling
         if event.action in ("memory_dump", "dump_memory") and event.target and event.target.details:
             d = event.target.details
-            start_k = str(d.get("start_addr") or "")
-            self.process_memory_dumps[f"{event.actor.pid}:{start_k}"] = d
+            raw_start = str(d.get("requested_start_addr") or d.get("start_addr") or "")
+            norm_start = self._norm_mem_addr(raw_start)
+            self.process_memory_dumps[f"{event.actor.pid}:{norm_start}"] = d
+            canon_start = self._norm_mem_addr(str(d.get("start_addr") or raw_start))
+            self.process_memory_dumps[f"{event.actor.pid}:{canon_start}"] = d
 
         # In-Flight Dropped Artifact & Memory Carve Scanner
         if (event.category == "file" and event.action in ("write", "create", "chmod")) or (event.category == "memory" and event.action == "carve"):
@@ -827,6 +830,18 @@ class HypervisorSession:
                         raw = base64.b64decode(content_b64)
                         art = scan_dropped_artifact(Path(path).name, path, raw)
                         self.dropped_artifacts[path] = art
+                        try:
+                            if self.session_dir.exists():
+                                art_dir = self.session_dir / "artifacts"
+                                art_dir.mkdir(parents=True, exist_ok=True)
+                                safe_name = Path(path).name or "dropped.bin"
+                                dest_art = art_dir / safe_name
+                                if dest_art.exists():
+                                    dest_art = art_dir / f"{art.sha256[:8]}_{safe_name}"
+                                dest_art.write_bytes(raw)
+                                os.chmod(dest_art, 0o644)
+                        except Exception:
+                            pass
 
                         # Register secondary payload if executable or suspicious
                         ext = Path(path).suffix.lower()
@@ -1132,6 +1147,17 @@ class HypervisorSession:
 
         return []
 
+    @staticmethod
+    def _norm_mem_addr(addr: str | None) -> str:
+        """Canonicalize hexadecimal virtual memory addresses across 32/64-bit casing and leading zeros."""
+        s = str(addr or "").strip().lower()
+        if not s:
+            return "0x0"
+        try:
+            return f"0x{int(s, 16):x}"
+        except ValueError:
+            return s
+
     async def dump_process_memory(
         self,
         pid: int,
@@ -1145,11 +1171,11 @@ class HypervisorSession:
         segments = await self.get_process_memory_map(pid)
         target_seg = None
         if start_addr:
-            target_norm = str(start_addr).lower().strip()
+            target_norm = self._norm_mem_addr(start_addr)
             for s in segments:
-                s_start = str(s.get("start", "")).lower()
-                s_end = str(s.get("end", "")).lower()
-                if s_start == target_norm or s_start.lstrip("0x") == target_norm.lstrip("0x"):
+                s_start = str(s.get("start", ""))
+                s_end = str(s.get("end", ""))
+                if self._norm_mem_addr(s_start) == target_norm:
                     target_seg = s
                     break
                 try:
@@ -1163,18 +1189,24 @@ class HypervisorSession:
                     pass
 
         if not target_seg:
-            # Prefer RWX injected segment first, then unbacked, then code/heap, then first segment
+            # Prefer RWX injected segment first, then unbacked readable code, then readable code/heap, then first readable segment
             rwx_segs = [s for s in segments if s.get("is_rwx")]
-            unbacked_segs = [s for s in segments if s.get("is_unbacked")]
+            unbacked_segs = [s for s in segments if s.get("is_unbacked") and "r" in str(s.get("perms", "r"))]
+            readable_segs = [
+                s for s in segments
+                if "r" in str(s.get("perms", "")) and str(s.get("pathname", "")) not in ("[vvar]", "[vsyscall]")
+            ]
             if rwx_segs:
                 target_seg = rwx_segs[0]
             elif unbacked_segs:
                 target_seg = unbacked_segs[0]
+            elif readable_segs:
+                target_seg = readable_segs[0]
             elif segments:
                 target_seg = segments[0]
 
         if target_seg:
-            seg_start_str = target_seg.get("start", "0x00400000")
+            seg_start_str = start_addr if (start_addr and self._norm_mem_addr(start_addr) != "0x0") else target_seg.get("start", "0x00400000")
             seg_name = target_seg.get("pathname") or target_seg.get("type", "anonymous")
             is_rwx = bool(target_seg.get("is_rwx", False))
         else:
@@ -1187,33 +1219,43 @@ class HypervisorSession:
         except ValueError:
             base_addr = 0x00400000
 
-        # 2. Try reading from /proc/<pid>/mem if available
         raw_bytes: bytes = b""
-        mem_path = Path(f"/proc/{pid}/mem")
-        if mem_path.exists():
-            try:
-                with open(mem_path, "rb", buffering=0) as mf:
-                    mf.seek(base_addr)
-                    raw_bytes = mf.read(size_bytes)
-            except Exception as e:
-                logger.debug("Could not read /proc/%d/mem directly: %s", pid, e)
+        dump_source = "synthetic_fallback"
 
-        # 3. If guest agent is active over VirtIO, request on-demand memory dump
-        if not raw_bytes and self._virtio_reader:
-            dump_key = f"{pid}:{seg_start_str}"
+        # 2. If guest agent is active over VirtIO, ALWAYS request real in-guest /proc/<pid>/mem first
+        # (avoids colliding with same-numbered PIDs on the host kernel)
+        if self._virtio_reader:
+            norm_start = self._norm_mem_addr(seg_start_str)
+            dump_key = f"{pid}:{norm_start}"
             await self._virtio_reader.send_command({
                 "action": "dump_memory",
                 "pid": pid,
                 "start_addr": seg_start_str,
                 "size_bytes": size_bytes,
             })
-            for _ in range(10):
+            for _ in range(50):
                 await asyncio.sleep(0.05)
                 if dump_key in self.process_memory_dumps:
                     cached_d = self.process_memory_dumps[dump_key]
-                    if "content_b64" in cached_d:
-                        raw_bytes = base64.b64decode(cached_d["content_b64"])
+                    if cached_d.get("content_b64"):
+                        decoded = base64.b64decode(cached_d["content_b64"])
+                        if decoded:
+                            raw_bytes = decoded
+                            dump_source = str(cached_d.get("source") or "guest_proc_mem")
                     break
+
+        # 3. Local container fallback ONLY when VirtIO guest agent is not attached
+        if not raw_bytes and not self._virtio_reader:
+            mem_path = Path(f"/proc/{pid}/mem")
+            if mem_path.exists():
+                try:
+                    with open(mem_path, "rb", buffering=0) as mf:
+                        mf.seek(base_addr)
+                        raw_bytes = mf.read(size_bytes)
+                    if raw_bytes:
+                        dump_source = "host_proc_mem"
+                except Exception as e:
+                    logger.debug("Could not read /proc/%d/mem directly: %s", pid, e)
 
         # 4. Deterministic synthetic memory buffer for isolated / test / sandbox emulation
         if not raw_bytes:
@@ -1265,6 +1307,14 @@ class HypervisorSession:
                 "ascii": ascii_str,
             })
 
+        if raw_bytes and dump_source in ("guest_proc_mem", "host_proc_mem") and self.session_dir.exists():
+            try:
+                dumps_dir = self.session_dir / "dumps"
+                dumps_dir.mkdir(parents=True, exist_ok=True)
+                (dumps_dir / f"pid_{pid}_0x{base_addr:x}.bin").write_bytes(raw_bytes)
+            except Exception:
+                pass
+
         return {
             "session_id": self.session_id,
             "pid": pid,
@@ -1274,6 +1324,8 @@ class HypervisorSession:
             "raw_b64": base64.b64encode(raw_bytes).decode("ascii"),
             "is_rwx": is_rwx,
             "segment_name": seg_name,
+            "source": dump_source,
+            "is_synthetic": dump_source == "synthetic_fallback",
         }
 
     def get_secondary_payloads(self) -> list[dict[str, Any]]:
@@ -1846,6 +1898,8 @@ class HypervisorSession:
             iocs=self.get_iocs().to_dict(),
             keyframes=self.keyframes,
             phishing_result=self.phishing_result.to_dict() if self.phishing_result else None,
+            honey_vault=self.honey_vault.get_summary() if getattr(self, "honey_vault", None) else None,
+            os_profile=getattr(self.config.os_profile, "value", str(self.config.os_profile)),
         )
 
     async def stream_events(self) -> AsyncGenerator[GuestEvent, None]:

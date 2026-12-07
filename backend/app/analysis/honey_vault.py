@@ -247,12 +247,27 @@ def inspect_event_for_honey_vault(event: GuestEvent) -> HoneyVaultBreach | None:
     if "/" in pname or "\\" in pname:
         pname = pname.replace("\\", "/").split("/")[-1]
 
-    return inspect_path_for_honey_vault(
-        path=target_path,
-        pid=pid,
-        process_name=pname,
-        action=event.action or "read",
-    )
+    if target_path:
+        breach = inspect_path_for_honey_vault(
+            path=target_path,
+            pid=pid,
+            process_name=pname,
+            action=event.action or "read",
+        )
+        if breach:
+            return breach
+
+    # Also check command line arguments for shell/stealer commands (e.g. `cat ~/.aws/credentials`)
+    cmdline = event.actor.cmdline if event.actor else ""
+    if cmdline and cmdline != target_path:
+        return inspect_path_for_honey_vault(
+            path=cmdline,
+            pid=pid,
+            process_name=pname,
+            action=event.action or "read",
+        )
+
+    return None
 
 
 class HoneyVaultManager:

@@ -1895,6 +1895,8 @@ def _rebuild_report_from_vault(
         dropped_artifacts=bundle.get("dropped_artifacts") or [],
         iocs=bundle.get("iocs") or {},
         keyframes=bundle.get("keyframes") or [],
+        honey_vault=bundle.get("honey_vault") if isinstance(bundle.get("honey_vault"), dict) else None,
+        os_profile=entry.os_profile or bundle.get("os_profile"),
     )
 
     if entry.created_at_iso:
@@ -2966,7 +2968,7 @@ async def export_session_artifacts_zip(session_id: str) -> Response:
 
             for art in all_arts:
                 art_name = Path(getattr(art, "path", "payload.bin")).name
-                content = getattr(art, "content", b"")
+                content = getattr(art, "raw_content", b"") or getattr(art, "content", b"")
                 if not content and getattr(art, "disk_path", None) and Path(art.disk_path).exists():
                     try:
                         content = Path(art.disk_path).read_bytes()
@@ -3404,6 +3406,18 @@ async def trigger_memory_dump(
     }
 
 
+def _resolve_memory_session_dir(session_id: str, manager: SessionManager, session: HypervisorSession | None) -> Path:
+    if session:
+        return session.session_dir
+    s_dir = settings.SESSIONS_DIR / session_id
+    if s_dir.exists():
+        return s_dir
+    m_dir = manager.sessions_dir / session_id
+    if m_dir.exists():
+        return m_dir
+    return s_dir
+
+
 @router.get("/{session_id}/memory/dumps")
 async def get_session_memory_dumps(session_id: str) -> list[dict[str, Any]]:
     """List all captured memory dumps for a session."""
@@ -3411,7 +3425,7 @@ async def get_session_memory_dumps(session_id: str) -> list[dict[str, Any]]:
 
     manager = get_manager()
     session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    session_dir = _resolve_memory_session_dir(session_id, manager, session)
 
     return list_memory_dumps(session_dir)
 
@@ -3432,7 +3446,7 @@ async def scan_session_memory_dump(
 
     manager = get_manager()
     session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    session_dir = _resolve_memory_session_dir(session_id, manager, session)
     mem_dir = session_dir / "memory"
 
     target_file: Path | None = None
@@ -3470,7 +3484,7 @@ async def diff_session_memory_dumps(
 
     manager = get_manager()
     session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    session_dir = _resolve_memory_session_dir(session_id, manager, session)
     mem_dir = session_dir / "memory"
 
     p1 = Path(payload.dump_t1) if Path(payload.dump_t1).is_absolute() else mem_dir / payload.dump_t1
@@ -3499,19 +3513,40 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
     manager = get_manager()
     session = manager.get_session(session_id)
     events: list[dict[str, Any]] = []
+    network_sinks: list[dict[str, Any]] = []
+    dropped_artifacts: list[dict[str, Any]] = []
+    sample_name = ""
 
-    session_dir = session.session_dir if session else (settings.SESSIONS_DIR / session_id)
+    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
 
     if session:
         events = [ev.to_dict() for ev in session.get_events()]
+        network_sinks = [s.to_dict() for s in getattr(session, "network_sinks", [])]
+        dropped_artifacts = [
+            art.to_dict() if hasattr(art, "to_dict") else art
+            for art in getattr(session, "dropped_artifacts", {}).values()
+        ]
+        sample_name = getattr(session, "sample_name", "") or ""
     else:
         try:
             from ..db.vault import ThreatVault
-            entry = ThreatVault.get_instance().get_entry(session_id)
-            if entry and entry.events:
-                events = entry.events
+            entry = ThreatVault.get_instance().get_entry(session_id, include_bundle=True)
+            if entry:
+                bundle = entry.full_bundle or {}
+                events = bundle.get("events") or []
+                network_sinks = bundle.get("network_sinks") or []
+                dropped_artifacts = bundle.get("dropped_artifacts") or []
+                sample_name = entry.sample_name or bundle.get("sample_name") or ""
         except Exception:
             pass
+        if not events and (session_dir / "report.json").exists():
+            try:
+                rj = json.loads((session_dir / "report.json").read_text(encoding="utf-8"))
+                network_sinks = network_sinks or rj.get("network_sinks") or []
+                dropped_artifacts = dropped_artifacts or rj.get("dropped_artifacts") or []
+                sample_name = sample_name or (rj.get("sample") or {}).get("name", "")
+            except Exception:
+                pass
 
     vol_result = None
     existing_dumps = list_memory_dumps(session_dir)
@@ -3527,6 +3562,9 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
         session_id=session_id,
         events=events,
         volatility_result=vol_result,
+        network_sinks=network_sinks,
+        dropped_artifacts=dropped_artifacts,
+        sample_name=sample_name,
     )
     return report.to_dict()
 
@@ -3986,16 +4024,29 @@ async def get_honey_vault_status(session_id: str) -> dict[str, Any]:
     session = manager.get_session(session_id)
     if not session:
         try:
+            from ..analysis.honey_vault import HoneyVaultManager
             from ..db.vault import ThreatVault
-            entry = ThreatVault.get_instance().get_entry(session_id)
+            from ..telemetry.models import GuestEvent
+
+            entry = ThreatVault.get_instance().get_entry(session_id, include_bundle=True)
             if entry:
-                return {
-                    "session_id": session_id,
-                    "active_canaries": [],
-                    "breaches": [],
-                    "breach_count": 0,
-                    "status": "archived",
-                }
+                bundle = entry.full_bundle or {}
+                archived_hv = bundle.get("honey_vault")
+                if isinstance(archived_hv, dict) and archived_hv.get("breached"):
+                    return {
+                        **archived_hv,
+                        "session_id": session_id,
+                        "status": "archived",
+                    }
+                hv_mgr = HoneyVaultManager(session_id=session_id)
+                for ev_raw in (bundle.get("events") or []):
+                    try:
+                        hv_mgr.process_event(GuestEvent.from_dict(ev_raw) if isinstance(ev_raw, dict) else ev_raw)
+                    except Exception:
+                        pass
+                summary = hv_mgr.get_summary()
+                summary["status"] = "archived"
+                return summary
         except Exception:
             pass
         raise HTTPException(status_code=404, detail="Session not found")

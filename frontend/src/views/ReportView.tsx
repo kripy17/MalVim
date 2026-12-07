@@ -28,6 +28,7 @@ export const ReportView: React.FC = () => {
   const [botnetData, setBotnetData] = useState<any>(null);
   const [reportJsonData, setReportJsonData] = useState<any>(null);
   const [memoryScanData, setMemoryScanData] = useState<any>(null);
+  const [honeyVaultData, setHoneyVaultData] = useState<any>(null);
   const [notes, setNotes] = useState<Array<{
     id: string;
     session_id: string;
@@ -166,11 +167,11 @@ export const ReportView: React.FC = () => {
 
   const osDisplayLabel = useMemo(() => {
     if (isStandby) return 'Hypervisor Standby';
-    const raw = (session.osProfile || '').toLowerCase();
+    const raw = (session.osProfile || reportJsonData?.os_profile || '').toLowerCase();
     if (raw.includes('ubuntu')) return '🐧 Ubuntu 24.04 LTS';
     if (raw.includes('alpine') || raw.includes('linux')) return '🏔️ Alpine Linux 3.19';
     return '🪟 Windows 10 Pro 64-bit';
-  }, [isStandby, session.osProfile]);
+  }, [isStandby, session.osProfile, reportJsonData]);
 
   const observedMitre = useMemo(() => verdict.mitreTechniques || [], [verdict.mitreTechniques]);
 
@@ -243,6 +244,9 @@ export const ReportView: React.FC = () => {
   useEffect(() => {
     if (!activeSessionId || activeSessionId === 'standby') return;
     let isMounted = true;
+    setHoneyVaultData(null);
+    setReportJsonData(null);
+    setMemoryScanData(null);
 
     // 1. Fetch full report.json
     fetch(`/api/v1/sessions/${activeSessionId}/report.json`)
@@ -278,15 +282,27 @@ export const ReportView: React.FC = () => {
       })
       .catch(() => {});
 
-    // 5. Fetch Volatility 3 memory scan
-    fetch(`/api/v1/sessions/${activeSessionId}/memory/scan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    // 5. Run Volatility 3 memory scan only when actual memory dumps exist for this session
+    fetch(`/api/v1/sessions/${activeSessionId}/memory/dumps`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((dumps) => {
+        if (!isMounted || !Array.isArray(dumps) || dumps.length === 0) return null;
+        return fetch(`/api/v1/sessions/${activeSessionId}/memory/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: dumps[dumps.length - 1]?.filename || '' }),
+        }).then((r) => (r.ok ? r.json() : null));
+      })
       .then((data) => {
         if (isMounted && data) setMemoryScanData(data);
+      })
+      .catch(() => {});
+
+    // 6. Fetch Honey-Vault breach summary
+    fetch(`/api/v1/sessions/${activeSessionId}/honey_vault`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted && data) setHoneyVaultData(data);
       })
       .catch(() => {});
 
@@ -294,6 +310,47 @@ export const ReportView: React.FC = () => {
       isMounted = false;
     };
   }, [activeSessionId]);
+
+  const honeyVaultSummary = useMemo(() => {
+    if (honeyVaultData?.breached && Array.isArray(honeyVaultData.breaches) && honeyVaultData.breaches.length > 0) {
+      return honeyVaultData;
+    }
+    if (reportJsonData?.honey_vault?.breached && Array.isArray(reportJsonData.honey_vault.breaches) && reportJsonData.honey_vault.breaches.length > 0) {
+      return reportJsonData.honey_vault;
+    }
+    return null;
+  }, [honeyVaultData, reportJsonData]);
+
+  const ransomwareAlerts = useMemo(() => {
+    if (Array.isArray(reportJsonData?.ransomware_alerts) && reportJsonData.ransomware_alerts.length > 0) {
+      return reportJsonData.ransomware_alerts;
+    }
+    const alerts: any[] = [];
+    const seen = new Set<string>();
+    events.forEach((e: any) => {
+      const tags: string[] = Array.isArray(e.tags) ? e.tags : [];
+      if (e.action === 'ransomware_canary_tripped' || tags.includes('data_encrypted') || tags.includes('ransomware')) {
+        const tPath = e.target?.path || '';
+        const reason = e.target?.details?.reason || e.target?.details?.rule || 'Ransomware canary or encrypted file activity detected';
+        const key = `${e.action}:${tPath}:${reason}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          alerts.push({
+            action: e.action,
+            path: tPath,
+            pid: e.actor?.pid || 0,
+            exe: e.actor?.exe || '',
+            cmdline: e.actor?.cmdline || '',
+            entropy: e.target?.details?.entropy || 0,
+            reason,
+            relative_sec: e.relative_sec || 0,
+            tags,
+          });
+        }
+      }
+    });
+    return alerts;
+  }, [reportJsonData, events]);
 
   // Derived Dropped Files
   const droppedFiles = useMemo(() => {
@@ -808,6 +865,74 @@ export const ReportView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* High-Confidence Canary Trap Alerts: Honey-Vault & Ransomware Canary */}
+        {(honeyVaultSummary || ransomwareAlerts.length > 0) && (
+          <div className="mb-4 grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {honeyVaultSummary && (
+              <div
+                id="report-honey-vault-alert"
+                className="p-4 rounded-xl bg-gradient-to-r from-rose-950/90 via-red-950/80 to-rose-950/90 border border-rose-500/70 shadow-lg flex flex-col gap-2 font-mono"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-black text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>🍯</span>
+                    <span>HONEY-VAULT BREACH DETECTED ({honeyVaultSummary.breach_count || honeyVaultSummary.breaches.length})</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-rose-500 text-black text-[10px] font-black uppercase">
+                    ZERO FALSE POSITIVE
+                  </span>
+                </div>
+                {honeyVaultSummary.breaches.slice(0, 3).map((b: any, idx: number) => (
+                  <div key={idx} className="p-2 rounded bg-black/50 border border-rose-500/40 text-[11px] space-y-0.5">
+                    <div className="text-white font-bold">
+                      {b.decoy_name || b.decoy_type}{' '}
+                      <span className="text-rose-300">({b.mitre_technique || 'T1552.001'})</span>
+                    </div>
+                    <div className="text-slate-300 flex flex-wrap items-center gap-3">
+                      <span>PID: <strong className="text-white">{b.pid}</strong></span>
+                      <span>Process: <strong className="text-rose-400">{b.process_name}</strong></span>
+                      <span className="truncate max-w-[320px]" title={b.target_file}>
+                        Target: <strong className="text-cyan-300">{b.target_file}</strong>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {ransomwareAlerts.length > 0 && (
+              <div
+                id="report-ransomware-alert"
+                className="p-4 rounded-xl bg-gradient-to-r from-amber-950/90 via-red-950/75 to-amber-950/90 border border-amber-500/70 shadow-lg flex flex-col gap-2 font-mono"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-black text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>🔒</span>
+                    <span>RANSOMWARE CANARY ALERT ({ransomwareAlerts.length})</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-amber-500 text-black text-[10px] font-black uppercase">
+                    T1486 / T1490
+                  </span>
+                </div>
+                {ransomwareAlerts.slice(0, 3).map((ra: any, idx: number) => (
+                  <div key={idx} className="p-2 rounded bg-black/50 border border-amber-500/40 text-[11px] space-y-0.5">
+                    <div className="text-white font-bold truncate" title={ra.path || ra.cmdline}>
+                      {ra.path || ra.cmdline || ra.action}
+                    </div>
+                    <div className="text-slate-300 flex flex-wrap items-center gap-3">
+                      <span>PID: <strong className="text-white">{ra.pid}</strong></span>
+                      <span>Reason: <strong className="text-amber-300">{ra.reason}</strong></span>
+                      {Number(ra.entropy) > 0 && (
+                        <span>Entropy: <strong className="text-rose-300">{Number(ra.entropy).toFixed(2)}</strong></span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Cryptographic Hash Grid */}
         <div className="report-hash-grid">

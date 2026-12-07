@@ -110,6 +110,23 @@ BMEOF
     if [ ! -s "$_H/.config/chromium/Default/Preferences" ]; then
         printf '{"browser":{"check_default_browser":false,"has_seen_welcome_page":true},"bookmark_bar":{"show_on_all_tabs":true}}\n' > "$_H/.config/chromium/Default/Preferences" 2>/dev/null || true
     fi
+    # Seed Honey-Vault & Ransomware Canary decoys if absent (keeps Ubuntu/Alpine parity without overwriting tampered files)
+    mkdir -p "$_H/.aws" 2>/dev/null || true
+    if [ ! -s "$_H/.aws/credentials" ]; then
+        cat << 'ARTEOF' > "$_H/.aws/credentials" 2>/dev/null || true
+[default]
+aws_access_key_id = AKIAIOSFODNN7CANARY
+aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
+region = us-east-1
+ARTEOF
+        chmod 0600 "$_H/.aws/credentials" 2>/dev/null || true
+    fi
+    if [ ! -s "$_H/Documents/financials.xlsx" ] && [ -z "$(find "$_H/Documents" -maxdepth 1 -name 'financials.xlsx.*' 2>/dev/null)" ]; then
+        printf 'PK\x03\x04Canary Corporate Financials 2026 - Confidential\nQ1 Revenue: $4,250,000\nPayroll Batch ID: FIN-2026-Q1\n' > "$_H/Documents/financials.xlsx" 2>/dev/null || true
+    fi
+    if [ ! -s "$_H/Desktop/payroll_2026.docx" ] && [ -z "$(find "$_H/Desktop" -maxdepth 1 -name 'payroll_2026.docx.*' 2>/dev/null)" ]; then
+        printf 'PK\x03\x04Confidential Executive Payroll 2026\nEmployee Count: 142\n' > "$_H/Desktop/payroll_2026.docx" 2>/dev/null || true
+    fi
 }
 _seed_user_home "/root"
 [ -d /home/ubuntu ] && _seed_user_home "/home/ubuntu"

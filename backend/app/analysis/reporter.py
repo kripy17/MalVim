@@ -729,6 +729,8 @@ def generate_forensic_report(
     keyframes: list[dict[str, Any]] | None = None,
     phishing_result: dict[str, Any] | None = None,
     sample_name: str | None = None,
+    honey_vault: dict[str, Any] | None = None,
+    os_profile: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Generate both JSON and standalone HTML reports and write to disk."""
     # 1. Process tree
@@ -818,10 +820,42 @@ def generate_forensic_report(
     elif verdict and verdict.capa:
         capa_dict = verdict.capa
 
+    # 8. Reconstruct or include Honey-Vault breaches & Ransomware Canary alerts
+    resolved_honey_vault = dict(honey_vault) if isinstance(honey_vault, dict) else {}
+    if not resolved_honey_vault.get("breached"):
+        from .honey_vault import HoneyVaultManager
+        hv_mgr = HoneyVaultManager(session_id=session_id)
+        for ev in events:
+            hv_mgr.process_event(ev)
+        if hv_mgr.is_breached or not resolved_honey_vault:
+            resolved_honey_vault = hv_mgr.get_summary()
+
+    ransomware_alerts: list[dict[str, Any]] = []
+    seen_ransom_paths: set[str] = set()
+    for ev in events:
+        if ev.action == "ransomware_canary_tripped" or "data_encrypted" in ev.tags or "ransomware" in ev.tags:
+            t_path = (ev.target.path if ev.target else "") or ""
+            details = (ev.target.details if ev.target else {}) or {}
+            key = f"{ev.action}:{t_path}:{details.get('rule', '')}"
+            if key not in seen_ransom_paths:
+                seen_ransom_paths.add(key)
+                ransomware_alerts.append({
+                    "action": ev.action,
+                    "path": t_path,
+                    "pid": ev.actor.pid if ev.actor else 0,
+                    "exe": ev.actor.exe if ev.actor else "",
+                    "cmdline": ev.actor.cmdline if ev.actor else "",
+                    "entropy": details.get("entropy", 0.0),
+                    "reason": details.get("reason") or details.get("rule") or ("Ransomware canary/extension encryption detected" if t_path else "Recovery inhibition command detected"),
+                    "relative_sec": ev.relative_sec,
+                    "tags": list(ev.tags),
+                })
+
     report_data: dict[str, Any] = {
         "session_id": session_id,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "duration_sec": duration_sec,
+        "os_profile": os_profile or "linux_alpine",
         "sample": sample_meta,
         "static_analysis": static_dict,
         "verdict": verdict.to_dict(),
@@ -831,6 +865,8 @@ def generate_forensic_report(
         "dropped_artifacts": dropped_artifacts or [],
         "registry_modifications": registry_events,
         "carved_payloads": carved_payloads,
+        "honey_vault": resolved_honey_vault,
+        "ransomware_alerts": ransomware_alerts,
         "iocs": iocs or {},
         "keyframes": keyframes or [],
         "phishing": phishing_result or {},

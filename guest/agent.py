@@ -385,6 +385,31 @@ _STRACE_IGNORED_OPEN_PREFIXES = (
     "/tmp/.malvim_trace",
 )
 
+_HONEY_DECOY_PATH_PATTERNS = (
+    ".aws/credentials",
+    ".ssh/id_rsa",
+    ".ssh/id_ed25519",
+    ".ssh/id_ecdsa",
+    ".kube/config",
+    "passwords.kdbx",
+    "vault.kdbx",
+    "keepass.kdbx",
+    "wallet.dat",
+    "credentials.txt",
+)
+
+
+def _is_honey_vault_decoy_path(fpath: str) -> bool:
+    """Return True if path matches a seeded Honey-Vault credential decoy."""
+    norm = fpath.replace("\\", "/").lower()
+    if "/chromium_profile/" in norm or "/.config/chromium/" in norm:
+        return False
+    if any(pat in norm for pat in _HONEY_DECOY_PATH_PATTERNS):
+        return True
+    if norm.endswith("/login data") and "/.config/google-chrome/" in norm:
+        return True
+    return False
+
 
 def parse_strace_line(
     line: str,
@@ -517,22 +542,27 @@ def parse_strace_line(
             "source": "strace",
         }
 
-    # 3. open / openat — captures file writes/creates anywhere on disk
+    # 3. open / openat — captures file writes/creates anywhere on disk + Honey-Vault decoy reads
     m_open = _STRACE_OPENAT_RE.match(body)
     if m_open:
         syscall_name, fpath, flags = m_open.group(1), m_open.group(2), m_open.group(3)
-        if not any(w in flags for w in ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND")):
-            return None
         if fpath.startswith(_STRACE_IGNORED_OPEN_PREFIXES):
             return None
-        act = "create" if "O_CREAT" in flags else "write"
+        is_write = any(w in flags for w in ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"))
+        is_decoy = _is_honey_vault_decoy_path(fpath)
+        if not is_write and not is_decoy:
+            return None
+        act = ("create" if "O_CREAT" in flags else "write") if is_write else "read"
         is_hidden = os.path.basename(fpath).startswith(".")
         is_volatile = any(fpath.startswith(p) for p in ("/tmp/", "/dev/shm/", "/var/tmp/"))
         tags = [f"file:{act}", "syscall:strace"]
-        if is_hidden:
+        if is_decoy:
+            tags.extend(["honey_vault:decoy_read", "T1552.001"])
+        if is_hidden and not is_decoy:
             tags.extend(["T1564.001", "defense-evasion"])
         if is_volatile:
             tags.append("staging:tmp")
+        severity = "malicious" if is_decoy else ("suspicious" if (is_hidden or is_volatile) else "info")
         return {
             "category": "file",
             "action": act,
@@ -540,7 +570,7 @@ def parse_strace_line(
             "actor": {"pid": traced_pid, "ppid": ppid, "exe": actor_exe},
             "target": {"type": "file", "path": fpath, "details": {"syscall": syscall_name, "flags": flags}},
             "tags": tags,
-            "severity": "suspicious" if (is_hidden or is_volatile) else "info",
+            "severity": severity,
             "source": "strace",
         }
 
@@ -808,78 +838,160 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-    def scan_volatile_files(self) -> None:
-        """Scan volatile staging directories for new files or modifications."""
-        current_files: dict[Path, float] = {}
+    def _iter_watch_files(self) -> list[Path]:
+        """Collect watched files up to depth 3 inside volatile/canary dirs without following infra trees."""
+        found: list[Path] = []
         for root in WATCH_DIRS:
-            if not root.exists():
-                continue
             try:
-                # Fast non-recursive scan of volatile staging directory
-                for entry in root.iterdir():
-                    if entry.is_file():
+                if not root.exists():
+                    continue
+                stack: list[tuple[Path, int]] = [(root, 0)]
+                while stack:
+                    cur, depth = stack.pop()
+                    try:
+                        entries = list(cur.iterdir())
+                    except Exception:
+                        continue
+                    for entry in entries:
                         if _is_infra_volatile_path(entry):
                             continue
                         try:
-                            mtime = entry.stat().st_mtime
-                            current_files[entry] = mtime
-                            is_new = entry not in self.known_files
-                            was_modified = entry in self.known_files and self.known_files[entry] != mtime
-
-                            if is_new or was_modified:
-                                self.known_files[entry] = mtime
-                                is_canary = entry in CANARY_FILES or any(k in entry.name.lower() for k in ("payroll_2026", "financials"))
-                                has_ransom_ext = entry.suffix.lower() in RANSOMWARE_EXTS
-
-                                # Entropy inspection for canaries or suspected encrypted files
-                                entropy = 0.0
-                                try:
-                                    if entry.stat().st_size > 0 and (is_canary or has_ransom_ext):
-                                        sample_chunk = entry.read_bytes()[:65536]
-                                        entropy = calc_entropy(sample_chunk)
-                                except Exception:
-                                    pass
-
-                                is_ransomware = has_ransom_ext or (is_canary and (entropy >= 7.5 or was_modified))
-
-                                if is_ransomware:
-                                    self.channel.emit({
-                                        "category": "alert",
-                                        "action": "ransomware_canary_tripped",
-                                        "timestamp_ns": time.time_ns(),
-                                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
-                                        "target": {
-                                            "type": "file",
-                                            "path": str(entry),
-                                            "details": {
-                                                "size": entry.stat().st_size,
-                                                "entropy": entropy,
-                                                "is_canary": is_canary,
-                                                "has_ransom_ext": has_ransom_ext,
-                                            },
-                                        },
-                                        "tags": ["ransomware", "T1486", "data_encrypted", "T1490", "inhibit_system_recovery"],
-                                        "severity": "malicious",
-                                        "source": "virtio_serial",
-                                    })
-                                else:
-                                    self.channel.emit({
-                                        "category": "file",
-                                        "action": "write",
-                                        "timestamp_ns": time.time_ns(),
-                                        "actor": {"pid": os.getpid(), "exe": "guest.agent"},
-                                        "target": {
-                                            "type": "file",
-                                            "path": str(entry),
-                                            "details": {"size": entry.stat().st_size},
-                                        },
-                                        "tags": ["file:created"],
-                                        "severity": "suspicious" if str(entry).startswith(("/tmp/.", "/dev/shm/.")) else "info",
-                                        "source": "virtio_serial",
-                                    })
-                        except (FileNotFoundError, PermissionError):
-                            pass
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_file():
+                                found.append(entry)
+                            elif entry.is_dir() and depth < 2:
+                                stack.append((entry, depth + 1))
+                        except Exception:
+                            continue
             except Exception:
+                continue
+        return found
+
+    def seed_decoys(self) -> None:
+        """Ensure Honey-Vault and Ransomware Canary decoys exist in guest user homes before execution."""
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            return
+        homes = [Path("/root")]
+        ubuntu_home = Path("/home/ubuntu")
+        if ubuntu_home.exists():
+            homes.append(ubuntu_home)
+        for home in homes:
+            try:
+                aws_cred = home / ".aws" / "credentials"
+                if not aws_cred.exists():
+                    aws_cred.parent.mkdir(parents=True, exist_ok=True)
+                    aws_cred.write_text(
+                        "[default]\n"
+                        "aws_access_key_id = AKIAIOSFODNN7CANARY\n"
+                        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY\n"
+                        "region = us-east-1\n",
+                        encoding="utf-8",
+                    )
+                    os.chmod(aws_cred, 0o600)
+                docs = home / "Documents"
+                docs.mkdir(parents=True, exist_ok=True)
+                fin = docs / "financials.xlsx"
+                if not fin.exists() and not list(docs.glob("financials.xlsx.*")):
+                    fin.write_bytes(
+                        b"PK\x03\x04Canary Corporate Financials 2026 - Confidential\n"
+                        b"Q1 Revenue: $4,250,000\nPayroll Batch ID: FIN-2026-Q1\n"
+                    )
+                desk = home / "Desktop"
+                desk.mkdir(parents=True, exist_ok=True)
+                payroll = desk / "payroll_2026.docx"
+                if not payroll.exists() and not list(desk.glob("payroll_2026.docx.*")):
+                    payroll.write_bytes(
+                        b"PK\x03\x04Confidential Executive Payroll 2026\nEmployee Count: 142\n"
+                    )
+            except Exception as err:
+                logger.debug("Decoy seed skipped for %s: %s", home, err)
+
+    def _snapshot_known_files(self) -> None:
+        """Record initial mtime baseline so pre-existing cloaking/canary files do not fire on boot."""
+        for entry in self._iter_watch_files():
+            try:
+                self.known_files[entry] = entry.stat().st_mtime
+            except Exception:
+                pass
+
+    def scan_volatile_files(self) -> None:
+        """Scan volatile staging & canary directories for new files, drops, or modifications."""
+        import base64
+
+        current_files: dict[Path, float] = {}
+        for entry in self._iter_watch_files():
+            try:
+                mtime = entry.stat().st_mtime
+                current_files[entry] = mtime
+                is_new = entry not in self.known_files
+                was_modified = entry in self.known_files and self.known_files[entry] != mtime
+
+                if is_new or was_modified:
+                    self.known_files[entry] = mtime
+                    is_canary = entry in CANARY_FILES or any(k in entry.name.lower() for k in ("payroll_2026", "financials"))
+                    has_ransom_ext = entry.suffix.lower() in RANSOMWARE_EXTS
+
+                    # Entropy inspection for canaries or suspected encrypted files
+                    entropy = 0.0
+                    fsize = entry.stat().st_size
+                    try:
+                        if fsize > 0 and (is_canary or has_ransom_ext):
+                            sample_chunk = entry.read_bytes()[:65536]
+                            entropy = calc_entropy(sample_chunk)
+                    except Exception:
+                        pass
+
+                    is_ransomware = has_ransom_ext or (is_canary and (entropy >= 7.5 or was_modified))
+
+                    if is_ransomware:
+                        self.channel.emit({
+                            "category": "alert",
+                            "action": "ransomware_canary_tripped",
+                            "timestamp_ns": time.time_ns(),
+                            "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                            "target": {
+                                "type": "file",
+                                "path": str(entry),
+                                "details": {
+                                    "size": fsize,
+                                    "entropy": entropy,
+                                    "is_canary": is_canary,
+                                    "has_ransom_ext": has_ransom_ext,
+                                },
+                            },
+                            "tags": ["ransomware", "T1486", "data_encrypted", "T1490", "inhibit_system_recovery"],
+                            "severity": "malicious",
+                            "source": "virtio_serial",
+                        })
+                    else:
+                        details: dict[str, Any] = {"size": fsize}
+                        entry_str = str(entry)
+                        if (
+                            entry != self.sample_path
+                            and fsize > 0
+                            and fsize <= 262144
+                            and entry_str.startswith(("/tmp/", "/dev/shm/", "/var/tmp/"))
+                        ):
+                            try:
+                                details["content_b64"] = base64.b64encode(entry.read_bytes()).decode("ascii")
+                            except Exception:
+                                pass
+                        self.channel.emit({
+                            "category": "file",
+                            "action": "write",
+                            "timestamp_ns": time.time_ns(),
+                            "actor": {"pid": os.getpid(), "exe": "guest.agent"},
+                            "target": {
+                                "type": "file",
+                                "path": entry_str,
+                                "details": details,
+                            },
+                            "tags": ["file:created"],
+                            "severity": "suspicious" if entry_str.startswith(("/tmp/.", "/dev/shm/.", "/var/tmp/.")) else "info",
+                            "source": "virtio_serial",
+                        })
+            except (FileNotFoundError, PermissionError):
                 pass
 
         # Detect unlinked files
@@ -1403,19 +1515,36 @@ class InGuestAgent:
         proc_info = get_proc_info(pid)
         mem_path = Path(f"/proc/{pid}/mem")
         raw_bytes = b""
+        read_error = ""
 
+        segments = get_process_memory_map(pid)
         try:
             base_addr = int(start_addr, 16) if start_addr else 0x00400000
         except ValueError:
             base_addr = 0x00400000
 
+        # Clamp read length to the containing mapped region so /proc/<pid>/mem read never crosses an unmapped page
+        read_len = max(16, min(size_bytes, 65536))
+        for seg in segments:
+            try:
+                s_int = int(seg["start"], 16)
+                e_int = int(seg["end"], 16)
+                if s_int <= base_addr < e_int:
+                    read_len = max(16, min(read_len, e_int - base_addr))
+                    break
+            except Exception:
+                continue
+
         if mem_path.exists():
             try:
                 with open(mem_path, "rb", buffering=0) as f:
                     f.seek(base_addr)
-                    raw_bytes = f.read(size_bytes)
+                    raw_bytes = f.read(read_len)
             except Exception as e:
-                logger.warning("Could not read /proc/%d/mem: %s", pid, e)
+                read_error = str(e)
+                logger.warning("Could not read /proc/%d/mem at 0x%x: %s", pid, base_addr, e)
+        else:
+            read_error = f"/proc/{pid}/mem not found"
 
         import base64
         self.channel.emit({
@@ -1428,9 +1557,12 @@ class InGuestAgent:
                 "type": "memory",
                 "details": {
                     "pid": pid,
-                    "start_addr": f"0x{base_addr:08X}",
+                    "start_addr": f"0x{base_addr:x}",
+                    "requested_start_addr": start_addr or f"0x{base_addr:08X}",
                     "size_bytes": len(raw_bytes),
                     "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+                    "source": "guest_proc_mem" if raw_bytes else "unavailable",
+                    "error": read_error,
                 },
             },
             "tags": ["memory:dump"],
@@ -1924,6 +2056,9 @@ class InGuestAgent:
 
     def start(self, once: bool = False) -> None:
         self.running = True
+        self.seed_decoys()
+        if not once:
+            self._snapshot_known_files()
         self.send_handshake()
 
         if self.auto_detonate:

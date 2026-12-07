@@ -588,6 +588,11 @@ class ThreatVault:
                 art.to_dict() if hasattr(art, "to_dict") else art
                 for art in getattr(session, "dropped_artifacts", {}).values()
             ],
+            "honey_vault": (
+                session.honey_vault.get_summary()
+                if getattr(session, "honey_vault", None) and hasattr(session.honey_vault, "get_summary")
+                else {}
+            ),
             "static_analysis": (
                 session.static_result.to_dict()
                 if getattr(session, "static_result", None) and hasattr(session.static_result, "to_dict")

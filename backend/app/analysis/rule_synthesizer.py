@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("malvim.analysis.rule_synthesizer")
@@ -177,12 +178,40 @@ class RuleSynthesizer:
     ) -> SynthesizedRule:
         """Synthesize a Sigma YAML v2 rule from a malicious process execution."""
         rule_id = str(uuid.uuid4())
-        clean_img = image_name.split("\\")[-1].split("/")[-1]
+        clean_img = image_name.split("\\")[-1].split("/")[-1] or "sample"
         safe_title = title or f"Suspicious Execution of {clean_img} with Evasive Arguments"
 
-        # Extract specific distinctive argument tokens (ignoring generic flags)
-        arg_tokens = [tok for tok in command_line.split() if len(tok) > 4 and tok.lower() not in (clean_img.lower(),)]
-        arg_filter = arg_tokens[0] if arg_tokens else "-enc"
+        is_linux = image_name.startswith("/") or any(
+            clean_img.lower().endswith(ext) or clean_img.lower() == tok
+            for tok in ("sh", "bash", "dash", "ash", "python3", "python", "curl", "wget", "nc", "ncat")
+            for ext in (".sh", ".py", ".elf")
+        )
+        # Simpler explicit check so bare image names like "powershell.exe" stay product: windows
+        if "\\" in image_name or clean_img.lower().endswith(".exe"):
+            is_linux = False
+        elif image_name.startswith("/") or clean_img.lower().endswith((".sh", ".py", ".elf")) or clean_img.lower() in (
+            "sh", "bash", "dash", "ash", "python3", "python", "curl", "wget", "nc", "ncat", "chmod"
+        ):
+            is_linux = True
+
+        # Prefer high-signal distinctive tokens (paths, C2 URLs, extensions) over generic flags
+        high_signal_tokens = [
+            tok.strip("'\"")
+            for tok in command_line.split()
+            if len(tok.strip("'\"")) > 4
+            and tok.lower() not in (clean_img.lower(),)
+            and any(k in tok.lower() for k in ("/tmp/", "/dev/shm/", "/var/tmp/", ".locked", ".aws/", "financials", "http://", "https://", "gate.php", "-enc", "delete"))
+        ]
+        arg_tokens = [tok.strip("'\"") for tok in command_line.split() if len(tok.strip("'\"")) > 4 and tok.lower() not in (clean_img.lower(),)]
+        arg_filter = (high_signal_tokens[0] if high_signal_tokens else (arg_tokens[0] if arg_tokens else "-enc")).replace("'", "''")
+
+        product = "linux" if is_linux else "windows"
+        img_prefix = "/" if is_linux else "\\"
+        attack_tactic = "impact" if mitre_technique.startswith(("T1486", "T1490")) else (
+            "credential-access" if mitre_technique.startswith("T155") else (
+                "command-and-control" if mitre_technique.startswith("T1071") else "execution"
+            )
+        )
 
         sigma_yaml = f"""title: {safe_title}
 id: {rule_id}
@@ -194,14 +223,14 @@ references:
   - https://attack.mitre.org/techniques/{mitre_technique.replace('.', '/')}/
 tags:
   - attack.{mitre_technique.lower()}
-  - attack.execution
+  - attack.{attack_tactic}
 logsource:
   category: process_creation
-  product: windows
+  product: {product}
 detection:
   selection:
     Image|endswith:
-      - '\\{clean_img}'
+      - '{img_prefix}{clean_img}'
     CommandLine|contains:
       - '{arg_filter}'
   condition: selection
@@ -315,30 +344,69 @@ level: high
         session_id: str,
         events: list[dict[str, Any]],
         volatility_result: Any | None = None,
+        network_sinks: list[dict[str, Any]] | None = None,
+        dropped_artifacts: list[dict[str, Any]] | None = None,
+        sample_name: str = "",
     ) -> RuleSynthesisReport:
         """Synthesize a full suite of Sigma, YARA, and Suricata rules from session telemetry."""
-        rules: list[SynthesizedRule] = []
+        import urllib.parse
 
-        # 1. Synthesize Sigma rules from suspicious process events
-        seen_cmds = set()
+        rules: list[SynthesizedRule] = []
+        sinks = network_sinks or []
+        artifacts = dropped_artifacts or []
+
+        # 1. Synthesize Sigma rules from suspicious process / credential / ransomware events
+        seen_cmds: set[str] = set()
+        suspicious_proc_tokens = (
+            "powershell", "vssadmin", "certutil", "cmd.exe /c", "rundll32", "-enc",
+            "/tmp/", "/dev/shm/", "/var/tmp/", ".locked", ".aws/credentials",
+            "financials.xlsx", "payroll_2026", "gate.php", "chmod +x", "dropper",
+        )
         for evt in events:
             cat = str(evt.get("category", "")).lower()
+            action = str(evt.get("action", "")).lower()
+            tags = [str(t).lower() for t in (evt.get("tags") or [])]
+            actor = evt.get("actor") or {}
+            target = evt.get("target") or {}
+
             if cat in ("process", "proc"):
-                target = evt.get("target") or {}
                 if isinstance(target, dict):
-                    cmd = target.get("command_line", "") or ""
-                    path = target.get("path", "") or "malware.exe"
+                    cmd = str(target.get("command_line") or actor.get("cmdline") or "").strip()
+                    path = str(target.get("path") or actor.get("exe") or "sample.bin").strip()
                 else:
-                    cmd = str(target)
-                    path = "proc.exe"
+                    cmd = str(actor.get("cmdline") or target or "").strip()
+                    path = str(actor.get("exe") or "sample.bin").strip()
 
-                if any(sus in cmd.lower() for sus in ("powershell", "vssadmin", "certutil", "cmd.exe /c", "rundll32", "-enc")):
-                    if cmd not in seen_cmds:
+                if cmd and (
+                    any(sus in cmd.lower() for sus in suspicious_proc_tokens)
+                    or any(sus in path.lower() for sus in ("/tmp/", "/dev/shm/", "/var/tmp/"))
+                ):
+                    if cmd not in seen_cmds and len(rules) < 4:
                         seen_cmds.add(cmd)
-                        rule = self.synthesize_sigma(cmd, path, mitre_technique="T1059.001")
-                        rules.append(rule)
+                        tech = (
+                            "T1490" if "vssadmin" in cmd.lower()
+                            else "T1486" if ".locked" in cmd.lower() or "financials" in cmd.lower()
+                            else "T1552.001" if ".aws" in cmd.lower()
+                            else "T1059.004" if (path.startswith("/") or ".sh" in cmd.lower())
+                            else "T1059.001"
+                        )
+                        rules.append(self.synthesize_sigma(cmd, path, mitre_technique=tech))
 
-        # Default Sigma if none generated
+            elif action in ("ransomware_canary_tripped", "honeytoken_exfiltration") or "honey_vault:breached" in tags:
+                t_path = str(target.get("path") or "") if isinstance(target, dict) else ""
+                cmd = str(actor.get("cmdline") or t_path or action).strip()
+                path = str(actor.get("exe") or "/bin/sh").strip()
+                if cmd and cmd not in seen_cmds and len(rules) < 4:
+                    seen_cmds.add(cmd)
+                    tech = "T1486" if "ransomware" in action else "T1552.001"
+                    title = (
+                        f"Ransomware Canary File Tampering ({Path(t_path).name or 'Canary'})"
+                        if "ransomware" in action
+                        else f"Honey-Vault Credential Access ({Path(t_path).name or 'Secret'})"
+                    )
+                    rules.append(self.synthesize_sigma(cmd, path, mitre_technique=tech, title=title))
+
+        # Default Sigma ONLY if zero suspicious session telemetry existed
         if not any(r.rule_type == "sigma" for r in rules):
             default_sigma = self.synthesize_sigma(
                 "powershell.exe -ExecutionPolicy Bypass -NoProfile -enc aQBlAHgA",
@@ -348,10 +416,9 @@ level: high
             )
             rules.append(default_sigma)
 
-        # 2. Synthesize YARA rules from malfind / carved memory
+        # 2. Synthesize YARA rules from malfind OR real session indicators/artifacts
         if volatility_result and getattr(volatility_result, "malfind_regions", None):
             for region in volatility_result.malfind_regions:
-                # Format hex snippet
                 hex_snip = "90 90 90 90 48 31 c0 48 89 c3 55"
                 yara_rule = self.synthesize_yara(
                     rule_name=f"malfind_{region.process_name}_{region.pid}",
@@ -361,29 +428,170 @@ level: high
                 )
                 rules.append(yara_rule)
         else:
-            default_yara = self.synthesize_yara(
-                rule_name="openware_carved_unbacked_shellcode",
-                shellcode_hex="90 90 90 90 48 31 c0 48 89 c3 55 48 89 e5",
-                carved_strings=["powershell.exe -ExecutionPolicy Bypass", "http://198.51.100.23:4444/beacon"],
-                mitre_technique="T1055.001",
-            )
-            rules.append(default_yara)
+            session_strings: list[str] = []
+            seen_s: set[str] = set()
 
-        # 3. Synthesize Suricata rules from network sinks / sockets
-        c2_found = False
+            def _add_yara_str(val: str) -> None:
+                v = str(val or "").strip()
+                if 5 < len(v) <= 140 and v not in seen_s and len(session_strings) < 6:
+                    seen_s.add(v)
+                    session_strings.append(v)
+
+            for art in artifacts:
+                if isinstance(art, dict):
+                    _add_yara_str(art.get("path", ""))
+                    if art.get("sha256"):
+                        _add_yara_str(art["sha256"][:32])
+            for sink in sinks:
+                if isinstance(sink, dict):
+                    req = str(sink.get("request") or "")
+                    if req and not req.startswith("127.0.0.1"):
+                        _add_yara_str(req)
+            for evt in events:
+                actor = evt.get("actor") or {}
+                target = evt.get("target") or {}
+                t_path = str(target.get("path") or "") if isinstance(target, dict) else ""
+                cmd = str((target.get("command_line") if isinstance(target, dict) else "") or actor.get("cmdline") or "")
+                sev = str(evt.get("severity", "")).lower()
+                if sev in ("malicious", "suspicious") or any(k in (t_path + " " + cmd).lower() for k in ("/tmp/", ".locked", ".aws/", "financials", "gate.php")):
+                    if t_path and not t_path.startswith(("/bin/", "/usr/bin/", "/lib/")):
+                        _add_yara_str(t_path)
+                    if cmd and any(k in cmd.lower() for k in ("/tmp/", ".locked", ".aws/", "gate.php", "curl ", "wget ")):
+                        _add_yara_str(cmd)
+
+            if session_strings:
+                base_rule = sanitize_yara_rule_name(
+                    f"openware_{sample_name or session_id}",
+                    default_prefix="openware_session_behavior",
+                )
+                rules.append(
+                    self.synthesize_yara(
+                        rule_name=base_rule,
+                        shellcode_hex="",
+                        carved_strings=session_strings,
+                        mitre_technique="T1059.004" if any(s.startswith("/") for s in session_strings) else "T1055.001",
+                    )
+                )
+            else:
+                default_yara = self.synthesize_yara(
+                    rule_name="openware_carved_unbacked_shellcode",
+                    shellcode_hex="90 90 90 90 48 31 c0 48 89 c3 55 48 89 e5",
+                    carved_strings=["powershell.exe -ExecutionPolicy Bypass", "http://198.51.100.23:4444/beacon"],
+                    mitre_technique="T1055.001",
+                )
+                rules.append(default_yara)
+
+        # 3. Synthesize Suricata rules from live volatility sockets, network_sinks, and network events
+        seen_c2: set[tuple[str, int, str]] = set()
         if volatility_result and getattr(volatility_result, "network_sockets", None):
             for sock in volatility_result.network_sockets:
                 if sock.foreign_addr not in ("127.0.0.1", "0.0.0.0"):
-                    suricata_rule = self.synthesize_suricata(
-                        c2_ip=sock.foreign_addr,
-                        port=sock.foreign_port,
-                        protocol=sock.protocol,
-                        payload_pattern="beacon",
-                    )
-                    rules.append(suricata_rule)
-                    c2_found = True
+                    key = (sock.foreign_addr, int(sock.foreign_port or 0), str(sock.protocol or "tcp").lower())
+                    if key not in seen_c2:
+                        seen_c2.add(key)
+                        rules.append(
+                            self.synthesize_suricata(
+                                c2_ip=sock.foreign_addr,
+                                port=int(sock.foreign_port or 4444),
+                                protocol=sock.protocol or "tcp",
+                                payload_pattern="beacon",
+                            )
+                        )
 
-        if not c2_found:
+        for sink in sinks:
+            if not isinstance(sink, dict) or len(seen_c2) >= 4:
+                continue
+            req = str(sink.get("request") or "").strip()
+            stype = str(sink.get("type") or "tcp").lower()
+            headers = sink.get("headers") if isinstance(sink.get("headers"), dict) else {}
+            host_hdr = str(headers.get("host") or headers.get("Host") or sink.get("sni") or "").strip()
+            sink_path = str(sink.get("path") or "").strip()
+
+            host = ""
+            port = 0
+            pattern = "beacon"
+
+            if req.startswith("DNS query "):
+                domain = req[len("DNS query "):].strip().split()[0]
+                if domain and "." in domain:
+                    host = "any"
+                    port = 53
+                    pattern = domain
+            elif req.startswith("TCP CONNECT "):
+                hp = req[len("TCP CONNECT "):].strip().split()[0]
+                if ":" in hp:
+                    h_part, p_part = hp.rsplit(":", 1)
+                    host = h_part.strip()
+                    try:
+                        port = int(p_part)
+                    except ValueError:
+                        port = 4444
+            elif "://" in req:
+                parsed = urllib.parse.urlparse(req)
+                host = (parsed.hostname or "").strip()
+                port = parsed.port or (443 if stype == "https" else 53 if stype == "dns" else 80)
+                pattern = (parsed.path + (f"?{parsed.query}" if parsed.query else "")).strip("/") or req
+            elif host_hdr:
+                parsed = urllib.parse.urlparse(f"http://{host_hdr}")
+                host = (parsed.hostname or "").strip()
+                port = parsed.port or (443 if stype == "https" else 80)
+                pattern = sink_path or req
+            elif ":" in sink_path and not sink_path.startswith("/"):
+                h_part, p_part = sink_path.rsplit(":", 1)
+                if not h_part.startswith("192.168.100."):
+                    host = h_part.strip()
+                    try:
+                        port = int(p_part)
+                    except ValueError:
+                        port = 4444
+                    pattern = req
+
+            if not host or host in ("127.0.0.1", "0.0.0.0", "localhost", "::1") or host.startswith("192.168.100."):
+                continue
+            if port <= 0:
+                port = 443 if stype == "https" else 53 if stype == "dns" else 80 if stype == "http" else 4444
+            proto = "udp" if (stype == "dns" or port == 53) else ("http" if stype in ("http", "https") else "tcp")
+            clean_pattern = pattern.replace('"', '\\"').replace("\r", "").replace("\n", "")[:64] or "beacon"
+            key = (host, port, proto)
+            if key not in seen_c2:
+                seen_c2.add(key)
+                rules.append(
+                    self.synthesize_suricata(
+                        c2_ip=host,
+                        port=port,
+                        protocol=proto,
+                        payload_pattern=clean_pattern,
+                        mitre_technique="T1071.004" if proto == "udp" else "T1071.001",
+                    )
+                )
+
+        for evt in events:
+            if len(seen_c2) >= 4:
+                break
+            if str(evt.get("category", "")).lower() != "network":
+                continue
+            target = evt.get("target") or {}
+            if not isinstance(target, dict):
+                continue
+            details = target.get("details") or {}
+            host = str(target.get("addr") or details.get("dst_ip") or "").strip()
+            port = int(target.get("port") or details.get("dst_port") or 0)
+            if not host or host in ("127.0.0.1", "0.0.0.0", "::1") or port in (0, 53):
+                continue
+            key = (host, port, "tcp")
+            if key not in seen_c2:
+                seen_c2.add(key)
+                rules.append(
+                    self.synthesize_suricata(
+                        c2_ip=host,
+                        port=port,
+                        protocol="tcp",
+                        payload_pattern=f"{host}:{port}",
+                        mitre_technique="T1095",
+                    )
+                )
+
+        if not seen_c2:
             default_suricata = self.synthesize_suricata(
                 c2_ip="198.51.100.23",
                 port=4444,
