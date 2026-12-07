@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Database, Search, Trash2, Download, Package, GitCompare, RefreshCw, X, AlertTriangle, Check, Layers } from 'lucide-react';
 import { useTelemetryContext } from '../context/TelemetryContext';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
+import { downloadAuthenticatedUrl } from '../utils/authClient';
 
 export interface VaultSessionEntry {
   session_id: string;
@@ -243,7 +244,7 @@ export const VaultView: React.FC = () => {
     } catch {
       // fallback
     }
-    window.open('/api/v1/vault?limit=200', '_blank');
+    void downloadAuthenticatedUrl('/api/v1/vault?limit=200', `vault_export_${Date.now()}.json`);
   };
 
   const handleImportBundle = async (e: React.ChangeEvent<HTMLInputElement>) => {

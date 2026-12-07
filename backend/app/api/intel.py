@@ -11,15 +11,20 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from ..core.auth import require_analyst
 from ..db.vault import ThreatVault
 from .sessions import get_manager
 
 logger = logging.getLogger("malvim.api.intel")
 
-router = APIRouter(prefix="/intel", tags=["intel"])
+router = APIRouter(
+    prefix="/intel",
+    tags=["intel"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 def _is_public_ip(ip_str: str) -> bool:

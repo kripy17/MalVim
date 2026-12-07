@@ -5,6 +5,7 @@ import { useTelemetryContext } from '../context/TelemetryContext';
 import { ExportReportModal, DownloadSampleModal, RuleSynthesisModal, SocTicketModal, MitreMatrixModal } from '../components/modals';
 import { IntelPivotDropdown } from '../components/common/IntelPivotDropdown';
 import { generateSocTicketMarkdown, SocTicketData } from '../utils/defang';
+import { downloadAuthenticatedUrl } from '../utils/authClient';
 
 export const ReportView: React.FC = () => {
   const navigate = useNavigate();
@@ -619,11 +620,17 @@ export const ReportView: React.FC = () => {
   };
 
   const handleDownloadJson = () => {
-    window.open(`/api/v1/sessions/${activeSessionId}/report.json`, '_blank');
+    void downloadAuthenticatedUrl(
+      `/api/v1/sessions/${activeSessionId}/report.json`,
+      `report_${activeSessionId}.json`
+    ).catch((err) => handleCopy(err?.message || 'JSON download failed', 'JSON'));
   };
 
   const handleDownloadPcap = () => {
-    window.open(`/api/v1/sessions/${activeSessionId}/pcap`, '_blank');
+    void downloadAuthenticatedUrl(
+      `/api/v1/sessions/${activeSessionId}/pcap`,
+      `capture_${activeSessionId}.pcap`
+    ).catch((err) => handleCopy(err?.message || 'PCAP download failed', 'PCAP'));
   };
 
   const handleDownloadSample = () => {
@@ -730,8 +737,12 @@ export const ReportView: React.FC = () => {
             <button
               className="hbtn"
               onClick={() => {
-                window.open(`/api/v1/sessions/${activeSessionId}/export/stix`, '_blank');
-                handleCopy('STIX 2.1 Bundle Exported', 'STIX 2.1');
+                void downloadAuthenticatedUrl(
+                  `/api/v1/sessions/${activeSessionId}/export/stix`,
+                  `${activeSessionId}_stix2.json`
+                )
+                  .then(() => handleCopy('STIX 2.1 Bundle Exported', 'STIX 2.1'))
+                  .catch(() => handleCopy('STIX 2.1 Export Failed', 'STIX 2.1'));
               }}
               title="Export OASIS STIX 2.1 JSON bundle"
             >

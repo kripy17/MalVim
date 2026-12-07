@@ -12,11 +12,12 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..analysis.static_pipeline import analyze_sample
+from ..core.auth import User, require_analyst
 from ..core.config import settings
 from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
@@ -37,7 +38,11 @@ from ..db.vault_search import find_similar_sessions
 
 logger = logging.getLogger("malvim.api.sessions")
 
-router = APIRouter(prefix="/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/sessions",
+    tags=["sessions"],
+    dependencies=[Depends(require_analyst)],
+)
 
 # Singleton session manager instance across API lifetime
 _manager: SessionManager | None = None
@@ -53,6 +58,28 @@ def get_manager() -> SessionManager:
 def set_manager(manager: SessionManager) -> None:
     global _manager
     _manager = manager
+
+
+def _audit_session_action(
+    user: User | None,
+    action: str,
+    endpoint: str,
+    status_code: int = 200,
+    target_sha256: str | None = None,
+) -> None:
+    """Persist high-risk session operations into tamper-evident AuditLogger."""
+    try:
+        from ..db.audit import AuditLogger
+        AuditLogger.get_instance().log(
+            user_id=user.user_id if user else "analyst",
+            role=user.role if user else "analyst",
+            action=action,
+            endpoint=endpoint,
+            status_code=status_code,
+            target_sha256=target_sha256,
+        )
+    except Exception as log_err:
+        logger.debug("Failed logging %s audit event: %s", action, log_err)
 
 
 def _normalize_os_profile(raw_profile: Any, default: str = "linux_alpine") -> str:
@@ -183,6 +210,7 @@ async def detonate_sample(
     os_profile: str = Form("linux_alpine"),
     archive_password: str | None = Form(None),
     selected_entry: str | None = Form(None),
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
     manager = get_manager()
@@ -337,14 +365,12 @@ async def detonate_sample(
         await session.spawn()
 
         try:
-            from ..db.audit import AuditLogger
             sample_sha = static_result.hashes.get("sha256", "") if static_result and static_result.hashes else ""
-            AuditLogger.get_instance().log(
-                user_id="analyst",
-                role="analyst",
-                action="detonate_file",
-                endpoint="/api/v1/sessions/detonate",
-                status_code=201,
+            _audit_session_action(
+                user,
+                "detonate_file",
+                "/api/v1/sessions/detonate",
+                201,
                 target_sha256=sample_sha,
             )
         except Exception as log_err:
@@ -393,6 +419,7 @@ async def detonate_url_endpoint(
     client_mode: str = Form("headless_curl"),
     ram_mb: int | None = Form(None),
     smp_cores: int = Form(2),
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Detonate a suspicious URL or phishing portal inside disposable VM sandbox."""
     clean_url = url.strip()
@@ -503,14 +530,12 @@ async def detonate_url_endpoint(
         await session.spawn()
 
         try:
-            from ..db.audit import AuditLogger
             sample_sha = static_result.hashes.get("sha256", "") if static_result and static_result.hashes else ""
-            AuditLogger.get_instance().log(
-                user_id="analyst",
-                role="analyst",
-                action="detonate_file",
-                endpoint="/api/v1/sessions/detonate",
-                status_code=201,
+            _audit_session_action(
+                user,
+                "detonate_file",
+                "/api/v1/sessions/detonate",
+                201,
                 target_sha256=sample_sha,
             )
         except Exception as log_err:
@@ -658,11 +683,16 @@ async def extend_session(
 
 
 @router.post("/{session_id}/terminate")
-async def terminate_session(session_id: str, request: Request = None) -> dict[str, Any]:
+async def terminate_session(
+    session_id: str,
+    request: Request = None,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Terminate hypervisor execution, release allocated ports, and destroy temporary COW overlay."""
     manager = get_manager()
     try:
         status_info = await manager.terminate_session(session_id)
+        _audit_session_action(user, "terminate_session", f"/api/v1/sessions/{session_id}/terminate", 200)
         return {"status": "terminated", "session": status_info}
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
@@ -779,6 +809,7 @@ async def restart_session_endpoint(session_id: str) -> dict[str, Any]:
 async def exec_guest_command_endpoint(
     session_id: str,
     body: GuestExecRequest,
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Execute a shell/PowerShell command inside the live guest over VirtIO."""
     session = _require_live_session(session_id)
@@ -787,6 +818,7 @@ async def exec_guest_command_endpoint(
             body.command,
             timeout=body.timeout_sec,
         )
+        _audit_session_action(user, "exec_guest_command", f"/api/v1/sessions/{session_id}/exec", 200)
         return {
             "session_id": session_id,
             "command": result.get("command", body.command),
@@ -1140,7 +1172,11 @@ async def get_session_process_tree(session_id: str) -> list[dict[str, Any]]:
 
 
 @router.post("/{session_id}/processes/{pid}/kill")
-async def kill_session_process(session_id: str, pid: int) -> dict[str, Any]:
+async def kill_session_process(
+    session_id: str,
+    pid: int,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Send in-flight SIGKILL to guest process over VirtIO channel."""
     manager = get_manager()
     session = manager.get_session(session_id)
@@ -1151,6 +1187,7 @@ async def kill_session_process(session_id: str, pid: int) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
 
     success = await session.kill_process(pid)
+    _audit_session_action(user, "kill_process", f"/api/v1/sessions/{session_id}/processes/{pid}/kill", 200)
     return {
         "status": "ok" if success else "queued",
         "session_id": session_id,
@@ -1559,6 +1596,7 @@ async def drop_session_payload(
     file: UploadFile = File(...),
     dest_path: str | None = Form(None),
     auto_execute: bool = Form(False),
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Drop in-flight payload into guest VM filesystem, optionally execute, and promote clean-VM sample metadata."""
     manager = get_manager()
@@ -1644,6 +1682,13 @@ async def drop_session_payload(
                 "content": base64.b64encode(content).decode("ascii"),
             })
 
+    _audit_session_action(
+        user,
+        "drop_payload",
+        f"/api/v1/sessions/{session_id}/drop",
+        200,
+        target_sha256=(drop_result.get("sha256") if isinstance(drop_result, dict) else None),
+    )
     return drop_result
 
 
@@ -2896,11 +2941,15 @@ async def export_session_openioc(session_id: str) -> Response:
 
 
 @router.get("/{session_id}/export/bundle")
-async def export_session_case_bundle(session_id: str) -> Response:
+async def export_session_case_bundle(
+    session_id: str,
+    user: User = Depends(require_analyst),
+) -> Response:
     """Download a cryptographically signed, verifiable .openware case bundle archive."""
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
     bundle_path = build_case_bundle(session_dir, session_id)
+    _audit_session_action(user, "export_bundle", f"/api/v1/sessions/{session_id}/export/bundle", 200)
     return FileResponse(
         bundle_path,
         media_type="application/gzip",
@@ -2909,7 +2958,10 @@ async def export_session_case_bundle(session_id: str) -> Response:
 
 
 @router.get("/{session_id}/export/artifacts.zip")
-async def export_session_artifacts_zip(session_id: str) -> Response:
+async def export_session_artifacts_zip(
+    session_id: str,
+    user: User = Depends(require_analyst),
+) -> Response:
     """Download an archive of all carved secondary payloads, dropped files, and memory dumps, defanged with non-executable permissions."""
     import hashlib
     import io
@@ -3022,6 +3074,7 @@ async def export_session_artifacts_zip(session_id: str) -> Response:
         }
         zf.writestr("artifacts_manifest.json", json.dumps(manifest_data, indent=2))
 
+    _audit_session_action(user, "export_artifacts_zip", f"/api/v1/sessions/{session_id}/export/artifacts.zip", 200)
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",

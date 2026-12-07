@@ -193,16 +193,26 @@ class PurpleTeamRunner:
         event_corpus: list[str] = []
         for e in events:
             line_parts: list[str] = []
-            for k in ("category", "action", "syscall", "rule_title"):
+            for k in ("category", "action", "syscall", "rule_title", "mitre_technique", "exe", "cmdline"):
                 if val := e.get(k):
                     line_parts.append(str(val))
+            actor = e.get("actor") or {}
+            if isinstance(actor, dict):
+                for ak in ("exe", "cmdline", "command_line", "name"):
+                    if aval := actor.get(ak):
+                        line_parts.append(str(aval))
             target = e.get("target") or {}
             if isinstance(target, dict):
-                for tk in ("command_line", "path", "ip", "domain", "key"):
+                for tk in ("command_line", "cmdline", "path", "ip", "remote_ip", "addr", "domain", "hostname", "key", "port", "dst_port", "request", "sni"):
                     if tval := target.get(tk):
                         line_parts.append(str(tval))
             else:
                 line_parts.append(str(target))
+            details = e.get("details") or {}
+            if isinstance(details, dict):
+                for dk in ("command_line", "cmdline", "path", "url", "host", "ip", "port", "description"):
+                    if dval := details.get(dk):
+                        line_parts.append(str(dval))
             event_corpus.append(" ".join(line_parts).lower())
 
         detected_count = 0

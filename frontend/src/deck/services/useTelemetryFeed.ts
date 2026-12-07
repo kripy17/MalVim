@@ -8,6 +8,7 @@ import {
   EventCategory,
 } from '../../types/telemetry';
 import { buildLiveProcessTree } from './processTreeBuilder';
+import { getAuthenticatedSseUrl } from '../../utils/authClient';
 
 export interface KeyframeItem {
   index?: number;
@@ -255,7 +256,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
       return;
     }
 
-    const sseUrl = `/api/v1/sessions/${currentSessionId}/events`;
+    const sseUrl = getAuthenticatedSseUrl(`/api/v1/sessions/${currentSessionId}/events`);
     const sse = new EventSource(sseUrl);
     sseRef.current = sse;
 

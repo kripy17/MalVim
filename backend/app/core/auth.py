@@ -70,11 +70,22 @@ async def get_current_user(request: Request) -> User:
     """FastAPI dependency resolving authenticated user from API Key or Bearer Token.
 
     Order of evaluation:
-    1. X-API-Key header against ADMIN_API_KEY and ANALYST_API_KEY.
-    2. Authorization: Bearer <token> header verifying signed JWT.
-    3. Fallback test bypass if AUTH_ENABLED is False or MALVIM_TEST_AUTH_BYPASS is set.
+    1. Reject API keys passed in URL query strings (`?api_key=` / `?x-api-key=`).
+    2. X-API-Key header against ADMIN_API_KEY, ANALYST_API_KEY, and managed keys.
+    3. Authorization: Bearer <token> header verifying signed JWT.
+    4. `?token=<jwt>` ONLY on safe read-only streaming/media GET routes (`/events`, `/screenshot`, `/report.html`).
+    5. Signed `openware_access_token` HttpOnly cookie (set by `/api/v1/system/token`).
+    6. Fallback test bypass if AUTH_ENABLED is False or MALVIM_TEST_AUTH_BYPASS is set.
     """
-    # 1. Check API Key
+    # 1. Never accept API keys in query strings (prevents URL leakage in logs/referrer)
+    if request.query_params.get("api_key") is not None or request.query_params.get("x-api-key") is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API keys must not be passed in URL query parameters; use X-API-Key header",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+
+    # 2. Check X-API-Key header
     api_key = request.headers.get("X-API-Key")
     if api_key:
         if api_key == settings.ADMIN_API_KEY:
@@ -101,7 +112,7 @@ async def get_current_user(request: Request) -> User:
             headers={"WWW-Authenticate": "ApiKey"},
         )
 
-    # 2. Check Bearer Token
+    # 3. Check Authorization Bearer Token
     auth_header = request.headers.get("Authorization")
     if auth_header:
         if auth_header.startswith("Bearer "):
@@ -125,11 +136,51 @@ async def get_current_user(request: Request) -> User:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    # 3. Fallback test bypass when authentication is disabled or running under test fixtures
+    # 4. Safe read-only query ?token=<jwt> ONLY for EventSource SSE / image / standalone HTML preview
+    query_token = request.query_params.get("token")
+    if query_token is not None:
+        safe_stream_paths = ("/events", "/screenshot", "/report.html")
+        if request.method != "GET" or not request.url.path.endswith(safe_stream_paths):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Query token is restricted to read-only streaming/media endpoints",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        try:
+            payload = decode_access_token(query_token.strip())
+            user_id = str(payload.get("sub") or payload.get("user_id") or "jwt_user")
+            role = str(payload.get("role", "analyst"))
+            return User(user_id=user_id, role=role, token_type="bearer")
+        except (jwt.PyJWTError, ValueError) as err:
+            logger.warning("Query JWT verification failed: %s", err)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired stream token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    # 5. Check HttpOnly browser cookie JWT (for EventSource, img/src, direct downloads after login)
+    cookie_token = request.cookies.get("openware_access_token")
+    if cookie_token:
+        try:
+            payload = decode_access_token(cookie_token.strip())
+            user_id = str(payload.get("sub") or payload.get("user_id") or "jwt_user")
+            role = str(payload.get("role", "analyst"))
+            return User(user_id=user_id, role=role, token_type="bearer")
+        except (jwt.PyJWTError, ValueError) as err:
+            logger.warning("Cookie JWT verification failed: %s", err)
+            if settings.AUTH_ENABLED and os.environ.get("MALVIM_TEST_AUTH_BYPASS") != "1":
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or expired session cookie",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+    # 6. Fallback test bypass when authentication is disabled or running under test fixtures
     if not settings.AUTH_ENABLED or os.environ.get("MALVIM_TEST_AUTH_BYPASS") == "1":
         return User(user_id="test_admin", role="admin", token_type="bypass")
 
-    # 4. No credentials provided and auth is strictly enforced
+    # 7. No credentials provided and auth is strictly enforced
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication credentials required",

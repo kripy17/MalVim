@@ -292,15 +292,16 @@ async def get_purple_team_available_sessions() -> list[dict[str, Any]]:
 
     try:
         vault = ThreatVault.get_instance()
-        for v in vault.list_sessions(limit=15):
+        vault_entries, _ = vault.list_entries(limit=15)
+        for v in vault_entries:
             if v.session_id not in [x["session_id"] for x in available]:
                 available.append({
                     "session_id": v.session_id,
                     "sample_name": v.sample_name or "vault_sample.bin",
                     "source": "vault",
                 })
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed loading vault sessions for purple team: %s", exc)
 
     return available
 
@@ -325,12 +326,26 @@ async def run_purple_team_benchmark(payload: PurpleTeamBenchmarkRequest) -> dict
         events = [ev.to_dict() for ev in session.get_events()]
     else:
         try:
+            from pathlib import Path
+            import json
+            from ..core.config import settings
             from ..db.vault import ThreatVault
             vault = ThreatVault.get_instance()
-            entry = vault.get_entry(payload.session_id)
-            if entry and entry.events:
-                events = entry.events
-            elif payload.session_id in ("reference_apt29", "demo", "current_session"):
+            entry = vault.get_entry(payload.session_id, include_bundle=True)
+            if entry and isinstance(entry.full_bundle, dict) and entry.full_bundle.get("events"):
+                events = list(entry.full_bundle["events"])
+                for sink in entry.full_bundle.get("network_sinks") or []:
+                    if isinstance(sink, dict):
+                        events.append({"category": "network", "action": "sink", "target": sink})
+            else:
+                rep_file = Path(settings.SESSIONS_DIR) / payload.session_id / "report.json"
+                if rep_file.exists():
+                    rep = json.loads(rep_file.read_text(encoding="utf-8"))
+                    events = list(rep.get("events") or [])
+                    for sink in rep.get("network_sinks") or []:
+                        if isinstance(sink, dict):
+                            events.append({"category": "network", "action": "sink", "target": sink})
+            if not events and payload.session_id in ("reference_apt29", "demo", "current_session"):
                 events = [
                     {"category": "process", "target": {"command_line": "powershell.exe -ExecutionPolicy Bypass -NoProfile -enc aQBlAHgA"}},
                     {"category": "process", "target": {"command_line": "systeminfo && hostname"}},
@@ -341,8 +356,8 @@ async def run_purple_team_benchmark(payload: PurpleTeamBenchmarkRequest) -> dict
                     {"category": "process", "target": {"command_line": "vssadmin.exe delete shadows /all /quiet"}},
                     {"category": "process", "target": {"command_line": "rundll32.exe inject.dll,StartDll PAGE_EXECUTE_READWRITE"}},
                 ]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed loading session %s for purple team: %s", payload.session_id, exc)
 
     runner = PurpleTeamRunner()
     report = runner.run_benchmark(

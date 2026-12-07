@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { AnalysisEvent, NetworkSinkEntry, SessionInfo, ProcessNode } from '../../types/telemetry';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 interface DroppedArtifactInfo {
   path?: string;
@@ -746,8 +747,9 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <button
                   id="btn-download-pcap"
                   onClick={() => {
-                    window.open(`/api/v1/sessions/${session.id}/pcap`, '_blank');
-                    showToast('PCAP capture exported');
+                    void downloadAuthenticatedUrl(`/api/v1/sessions/${session.id}/pcap`, `capture_${session.id}.pcap`)
+                      .then(() => showToast('PCAP capture exported'))
+                      .catch(() => showToast('PCAP export failed'));
                   }}
                   className="hover:text-cyan-300 cursor-pointer"
                 >
@@ -757,8 +759,9 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <button
                   id="btn-download-sslkeys"
                   onClick={() => {
-                    window.open(`/api/v1/sessions/${session.id}/sslkeys`, '_blank');
-                    showToast('SSL Keylog file exported (pre-master secret)');
+                    void downloadAuthenticatedUrl(`/api/v1/sessions/${session.id}/sslkeys`, `sslkeys_${session.id}.log`)
+                      .then(() => showToast('SSL Keylog file exported (pre-master secret)'))
+                      .catch(() => showToast('SSL Keylog export failed'));
                   }}
                   className="hover:text-cyan-300 cursor-pointer flex items-center gap-1"
                   title="Download Wireshark SSLKEYLOGFILE master secrets"

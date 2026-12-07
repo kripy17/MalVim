@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Check, Zap, Shield, Key, Package, FileCode, Database, Download, RefreshCw, X, ExternalLink } from 'lucide-react';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 export interface ExportReportModalProps {
   isOpen: boolean;
@@ -117,14 +118,8 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const triggerDownload = (url: string, filename?: string) => {
-    const link = document.createElement('a');
-    link.href = url;
-    if (filename) link.download = filename;
-    link.target = '_blank';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const triggerDownload = (url: string, filename?: string): Promise<void> => {
+    return downloadAuthenticatedUrl(url, filename);
   };
 
   const handleExport = (key: string, label: string, action: () => void | Promise<void>) => {

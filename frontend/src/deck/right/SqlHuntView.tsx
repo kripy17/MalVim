@@ -12,6 +12,7 @@ import {
   ChevronDown,
   RefreshCw,
 } from 'lucide-react';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 interface SqlPreset {
   id: string;
@@ -231,24 +232,24 @@ export const SqlHuntView: React.FC<SqlHuntViewProps> = ({ sessionId, selectedPid
           {/* Parquet Download Links */}
           {sessionId && (
             <div className="flex items-center gap-1">
-              <a
-                href={`/api/v1/sessions/${sessionId}/parquet/events`}
-                download
+              <button
+                type="button"
+                onClick={() => void downloadAuthenticatedUrl(`/api/v1/sessions/${sessionId}/parquet/events`, `${sessionId}_events.parquet`)}
                 title="Download events.parquet"
-                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-1 text-[11px] transition-colors"
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
               >
                 <Download className="w-3 h-3 text-cyan-400" />
                 <span>events.parquet</span>
-              </a>
-              <a
-                href={`/api/v1/sessions/${sessionId}/parquet/network_sinks`}
-                download
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadAuthenticatedUrl(`/api/v1/sessions/${sessionId}/parquet/network_sinks`, `${sessionId}_network_sinks.parquet`)}
                 title="Download network.parquet"
-                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-1 text-[11px] transition-colors"
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
               >
                 <Download className="w-3 h-3 text-cyan-400" />
                 <span>network.parquet</span>
-              </a>
+              </button>
             </div>
           )}
 

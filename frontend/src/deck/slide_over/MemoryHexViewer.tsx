@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Download, Binary, Zap, Copy, X } from 'lucide-react';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 export interface MemoryHexViewerProps {
   sessionId?: string;
@@ -40,7 +41,7 @@ export const MemoryHexViewer: React.FC<MemoryHexViewerProps> = ({
   const handleCarveExecutable = () => {
     if (!sessionId || sessionId === 'standby') return;
     const url = `/api/v1/sessions/${sessionId}/processes/${pid || 0}/carve_pe?address=${encodeURIComponent(startAddr)}`;
-    window.open(url, '_blank');
+    void downloadAuthenticatedUrl(url, `carved_${sessionId}_pid${pid || 0}.exe`);
     if (showToast) {
       showToast(`🛠️ Rebuilding & downloading runnable PE executable for PID ${pid} @ ${startAddr}...`);
     }

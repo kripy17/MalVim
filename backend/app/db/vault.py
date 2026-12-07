@@ -339,17 +339,66 @@ class ThreatVault:
                     if val and isinstance(val, str):
                         iocs_to_insert.add(("hash", val.lower(), f"sample_{h_type}"))
 
+        def _is_ignored_host(val: str) -> bool:
+            v = val.strip().lower()
+            return not v or v in ("127.0.0.1", "0.0.0.0", "::1", "localhost") or v.endswith(".arpa")
+
+        def _extract_ip_and_domain(raw_text: str, hint_type: str, ctx: str) -> None:
+            import ipaddress
+            import re
+
+            text = str(raw_text or "").strip()
+            if not text:
+                return
+            if text.lower().startswith("dns query "):
+                dom = text[10:].strip().split()[0].split(":")[0].rstrip(".").lower()
+                if not _is_ignored_host(dom):
+                    try:
+                        ipaddress.ip_address(dom)
+                        iocs_to_insert.add(("ip", dom, ctx))
+                    except ValueError:
+                        if "." in dom:
+                            iocs_to_insert.add(("domain", dom, ctx))
+                return
+
+            # Pull any explicit IPv4 literals (ignoring ports)
+            ipv4_hits = re.findall(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", text)
+            for ip_hit in ipv4_hits:
+                try:
+                    ipaddress.ip_address(ip_hit)
+                    if not _is_ignored_host(ip_hit):
+                        iocs_to_insert.add(("ip", ip_hit, ctx))
+                except ValueError:
+                    pass
+
+            if hint_type in ("domain", "url"):
+                cleaned = re.sub(r"^https?://", "", text, flags=re.IGNORECASE).split("/")[0].split(":")[0].strip().lower()
+                if cleaned and "." in cleaned and not _is_ignored_host(cleaned):
+                    try:
+                        ipaddress.ip_address(cleaned)
+                    except ValueError:
+                        iocs_to_insert.add(("domain", cleaned, ctx))
+                if text.lower().startswith(("http://", "https://")):
+                    iocs_to_insert.add(("url", text, ctx))
+
         ioc_sum = entry.ioc_summary or {}
         if isinstance(ioc_sum, dict):
             for ip in (ioc_sum.get("ips") or ioc_sum.get("ipv4") or []):
                 if ip and isinstance(ip, str):
-                    iocs_to_insert.add(("ip", ip.strip(), "ioc_summary"))
+                    _extract_ip_and_domain(ip, "ip", "ioc_summary")
             for domain in (ioc_sum.get("domains") or []):
                 if domain and isinstance(domain, str):
-                    iocs_to_insert.add(("domain", domain.strip().lower(), "ioc_summary"))
+                    _extract_ip_and_domain(domain, "domain", "ioc_summary")
             for url in (ioc_sum.get("urls") or []):
                 if url and isinstance(url, str):
-                    iocs_to_insert.add(("url", url.strip(), "ioc_summary"))
+                    _extract_ip_and_domain(url, "url", "ioc_summary")
+            for net_item in (ioc_sum.get("network") or []):
+                if isinstance(net_item, dict):
+                    ntype = str(net_item.get("type") or "").lower()
+                    nval = str(net_item.get("value") or "").strip()
+                    nproto = str(net_item.get("protocol") or "net").lower()
+                    if nval:
+                        _extract_ip_and_domain(nval, "ip" if ntype == "ipv4" else ntype, f"ioc_{nproto}")
             for hash_val in (ioc_sum.get("hashes") or []):
                 if hash_val and isinstance(hash_val, str):
                     iocs_to_insert.add(("hash", hash_val.strip().lower(), "ioc_summary"))
@@ -367,12 +416,23 @@ class ThreatVault:
         if isinstance(sinks, list):
             for s in sinks:
                 if isinstance(s, dict):
-                    rip = s.get("remote_ip")
-                    if rip and isinstance(rip, str) and rip not in ("127.0.0.1", "0.0.0.0", "::1"):
-                        iocs_to_insert.add(("ip", rip.strip(), f"sink_{s.get('protocol', 'tcp')}"))
-                    domain = s.get("domain") or s.get("hostname")
+                    sproto = str(s.get("type") or s.get("protocol") or "tcp").lower()
+                    rip = s.get("remote_ip") or s.get("dst_ip")
+                    if rip and isinstance(rip, str):
+                        _extract_ip_and_domain(rip, "ip", f"sink_{sproto}")
+                    headers = s.get("headers") if isinstance(s.get("headers"), dict) else {}
+                    host_hdr = headers.get("host") or headers.get("Host") or ""
+                    domain = s.get("domain") or s.get("hostname") or s.get("sni") or host_hdr
                     if domain and isinstance(domain, str):
-                        iocs_to_insert.add(("domain", domain.strip().lower(), f"sink_{s.get('protocol', 'tcp')}"))
+                        _extract_ip_and_domain(domain, "domain", f"sink_{sproto}")
+                    req_str = str(s.get("request") or "").strip()
+                    if req_str:
+                        _extract_ip_and_domain(req_str, "domain" if sproto == "dns" else sproto, f"sink_{sproto}")
+                        if sproto in ("http", "https") and host_hdr:
+                            parts = req_str.split()
+                            path_part = parts[1] if len(parts) >= 2 and parts[0].upper() in ("GET", "POST", "PUT", "HEAD", "DELETE") else (req_str if req_str.startswith("/") else "")
+                            if path_part.startswith("/"):
+                                iocs_to_insert.add(("url", f"{sproto}://{host_hdr}{path_part}", f"sink_{sproto}"))
                     ja3 = s.get("ja3")
                     if ja3 and isinstance(ja3, str):
                         iocs_to_insert.add(("ja3", ja3.strip().lower(), "sink_ja3"))
@@ -485,6 +545,9 @@ class ThreatVault:
                         pass
             elif getattr(session.config, "sample_name", None):
                 sample_name = session.config.sample_name
+
+        if sample_name == "sample.bin" and getattr(session, "sample_name", None):
+            sample_name = session.sample_name
 
         if getattr(session, "phishing_result", None) and session.phishing_result:
             sample_name = session.phishing_result.target_url or sample_name

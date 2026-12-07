@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from ..hypervisor.models import OSProfile
@@ -394,7 +394,10 @@ class TokenRequest(BaseModel):
 
 
 @router.post("/token")
-async def generate_jwt_token(payload: TokenRequest) -> dict[str, Any]:
+async def generate_jwt_token(
+    payload: TokenRequest,
+    response: Response,
+) -> dict[str, Any]:
     """Exchange API key or credentials for a signed JWT access token."""
     user_role = "analyst"
     uid = payload.user_id or "analyst_user"
@@ -434,6 +437,14 @@ async def generate_jwt_token(payload: TokenRequest) -> dict[str, Any]:
             )
 
     token = create_access_token(user_id=uid, role=user_role)
+    response.set_cookie(
+        key="openware_access_token",
+        value=token,
+        max_age=settings.JWT_EXPIRATION_HOURS * 3600,
+        httponly=True,
+        samesite="lax",
+        path="/api/v1",
+    )
     return {
         "access_token": token,
         "token_type": "bearer",

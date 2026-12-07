@@ -24,6 +24,7 @@ import {
 } from '../../types/telemetry';
 import { IntelPivotDropdown } from '../../components/common/IntelPivotDropdown';
 import { useTelemetryContext } from '../../context/TelemetryContext';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 export interface SecondaryPayload {
   payload_id: string;
@@ -221,7 +222,10 @@ export const IocView: React.FC<IocViewProps> = ({
 
   const handleExport = (format: 'stix2' | 'csv') => {
     if (sessionId && sessionId !== 'standby') {
-      window.open(`/api/v1/sessions/${sessionId}/iocs/export?format=${format}`, '_blank');
+      void downloadAuthenticatedUrl(
+        `/api/v1/sessions/${sessionId}/iocs/export?format=${format}`,
+        `${sessionId}_iocs.${format === 'stix2' ? 'json' : 'csv'}`
+      );
       return;
     }
 

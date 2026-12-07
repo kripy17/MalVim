@@ -336,10 +336,24 @@ class DifferentialAnalyzer:
         def _get_flows(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
             flows: dict[str, dict[str, Any]] = {}
             for sink in data.get("network_sinks") or []:
-                req = str(sink.get("request") or sink.get("sni") or sink.get("destination") or "")
+                headers = sink.get("headers") if isinstance(sink.get("headers"), dict) else {}
+                req = str(
+                    sink.get("request")
+                    or sink.get("sni")
+                    or headers.get("host")
+                    or headers.get("Host")
+                    or sink.get("domain")
+                    or sink.get("hostname")
+                    or sink.get("destination")
+                    or sink.get("remote_ip")
+                    or sink.get("dst_ip")
+                    or ""
+                ).strip()
                 proto = str(sink.get("type") or sink.get("protocol") or "tcp").upper()
                 bytes_cnt = int(sink.get("bytes", 0))
-                # Clean destination
+                # Clean destination (strip scheme if present, then path/port)
+                if "://" in req:
+                    req = req.split("://", 1)[1]
                 dst = req.split("/")[0].split(":")[0] if "/" in req or ":" in req else req
                 if not dst:
                     continue
@@ -348,6 +362,21 @@ class DifferentialAnalyzer:
                     flows[key] = {"destination": dst, "protocol": proto, "bytes": bytes_cnt}
                 else:
                     flows[key]["bytes"] += bytes_cnt
+
+            for ev in data.get("events") or []:
+                if str(ev.get("category", "")).lower() != "network":
+                    continue
+                target = ev.get("target") or {}
+                if not isinstance(target, dict):
+                    continue
+                dst_raw = str(target.get("domain") or target.get("host") or target.get("addr") or target.get("ip") or "").strip()
+                if not dst_raw:
+                    continue
+                proto = str(target.get("protocol") or "tcp").upper()
+                dst = dst_raw.split("/")[0].split(":")[0] if "/" in dst_raw or ":" in dst_raw else dst_raw
+                key = f"{proto}::{dst.lower()}"
+                if key not in flows:
+                    flows[key] = {"destination": dst, "protocol": proto, "bytes": 0}
             return flows
 
         flows_a = _get_flows(data_a)

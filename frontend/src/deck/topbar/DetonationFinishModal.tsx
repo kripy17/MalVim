@@ -18,6 +18,7 @@ import {
   Monitor,
 } from 'lucide-react';
 import { SessionInfo, VerdictSummary } from '../../types/telemetry';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 interface DetonationFinishModalProps {
   isOpen: boolean;
@@ -284,7 +285,7 @@ export const DetonationFinishModal: React.FC<DetonationFinishModalProps> = ({
                 src={`/api/v1/sessions/${session.id}/screenshot`}
                 alt="Final Guest Desktop"
                 className="w-full h-full object-contain cursor-pointer transition-transform group-hover:scale-[1.02]"
-                onClick={() => window.open(`/api/v1/sessions/${session.id}/screenshot`, '_blank')}
+                onClick={() => void downloadAuthenticatedUrl(`/api/v1/sessions/${session.id}/screenshot`, undefined, true)}
                 onError={(e) => {
                   (e.target as HTMLElement).style.display = 'none';
                 }}

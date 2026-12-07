@@ -36,6 +36,7 @@ import { ProcessNode, AnalysisEvent, NetworkSinkEntry } from '../../types/teleme
 import { useTelemetryContext } from '../../context/TelemetryContext';
 import { ScoreProvenancePopover } from '../topbar/ScoreProvenancePopover';
 import { AdvancedProcessModal } from '../../components/modals/AdvancedProcessModal';
+import { downloadAuthenticatedUrl } from '../../utils/authClient';
 
 interface ProcessDetailsDrawerProps {
   node: ProcessNode;
@@ -1677,7 +1678,7 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                             onClick={() => {
                               if (!session?.id) return;
                               const carveUrl = `/api/v1/sessions/${session.id}/processes/${node.pid}/carve_pe?address=${encodeURIComponent(memoryDump.start_addr)}`;
-                              window.open(carveUrl, '_blank');
+                              void downloadAuthenticatedUrl(carveUrl, `carved_${session.id}_pid${node.pid}.exe`);
                               showToast('🛠️ Rebuilding & downloading runnable PE executable...');
                             }}
                             className="px-2.5 py-0.5 rounded bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-[10px] cursor-pointer transition-all shadow-[0_0_12px_rgba(16,185,129,0.5)] flex items-center gap-1 animate-pulse"

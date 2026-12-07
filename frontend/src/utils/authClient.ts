@@ -256,3 +256,62 @@ export function installGlobalAuthFetchInterceptor(): void {
     return res;
   };
 }
+
+/**
+ * Return an EventSource URL with a short-lived `?token=<jwt>` when a JWT bearer
+ * token is stored (cookies may be absent on API-key/headless or cross-port sessions).
+ * Never appends raw API keys (`?api_key=`) to query strings.
+ */
+export function getAuthenticatedSseUrl(baseUrl: string): string {
+  const token = getStoredAuthToken();
+  if (!token) return baseUrl;
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Fetch a protected `/api/v1/...` download endpoint with Authorization/X-API-Key
+ * headers and trigger a client-side Blob download without exposing credentials in URLs.
+ */
+export async function downloadAuthenticatedUrl(
+  url: string,
+  fallbackFilename?: string,
+  openInline = false
+): Promise<void> {
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    const link = document.createElement('a');
+    link.href = url;
+    if (fallbackFilename) link.download = fallbackFilename;
+    link.target = '_blank';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return;
+  }
+
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Authenticated download failed (${resp.status} ${resp.statusText})`);
+  }
+  const blob = await resp.blob();
+  const blobUrl = URL.createObjectURL(blob);
+
+  let resolvedName = fallbackFilename;
+  if (!resolvedName) {
+    const disp = resp.headers.get('content-disposition') || '';
+    const match = disp.match(/filename="?([^";]+)"?/i);
+    if (match?.[1]) resolvedName = match[1];
+  }
+
+  if (openInline) {
+    window.open(blobUrl, '_blank');
+  } else {
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = resolvedName || 'openware_export';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+}
