@@ -126,7 +126,8 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
     isReadOnly ?? (isLiveSession === false || !sessionId || sessionId === 'standby')
   );
   const navigate = useNavigate();
-  const { sendPayloadToCyberChef } = useTelemetryContext();
+  const { session, sendPayloadToCyberChef } = useTelemetryContext();
+  const isLinuxProfile = (session?.osProfile || '').toLowerCase().includes('linux');
 
   const [dumps, setDumps] = useState<DumpInfo[]>([]);
   const [selectedDump, setSelectedDump] = useState<string>('');
@@ -194,7 +195,10 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
       const resp = await fetch(`/api/v1/sessions/${sessionId}/memory/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: dumpFile || selectedDump }),
+        body: JSON.stringify({
+          filename: dumpFile || selectedDump,
+          os_profile: session?.osProfile || 'windows_10',
+        }),
       });
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
@@ -423,6 +427,8 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
             <div className="text-xs max-w-sm mb-4">
               {isReplayReadOnly && dumps.length === 0
                 ? 'Memory capture requires an active microVM session. Launch a live detonation to dump and inspect guest RAM, or view a session with saved dumps.'
+                : isLinuxProfile
+                ? 'Capture a live QEMU physical memory dump via QMP, or inspect per-process /proc/<pid>/mem segments directly from any Process Node.'
                 : 'Capture a live QEMU physical memory dump or click "Run Scan" to inspect unbacked RWX regions, DKOM process unlinking, and SSDT hooks.'}
             </div>
             <button

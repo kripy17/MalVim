@@ -331,7 +331,7 @@ level: high
         return SynthesizedRule(
             id=rule_id,
             rule_type="suricata",
-            title=f"Suricata: C2 {safe_ip}:{port}",
+            title=f"Suricata ({proto.upper()}): C2 {safe_ip}:{port}",
             content=suricata_rule,
             fp_rate=fp_rate,
             is_validated=is_val,

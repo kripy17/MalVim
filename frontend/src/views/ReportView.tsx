@@ -807,11 +807,28 @@ export const ReportView: React.FC = () => {
             </p>
             {(observedMitre.length > 0 || (verdict.detectedSignatures?.length || 0) > 0) && (
               <div className="exec-tags-strip">
-                {(observedMitre.length > 0 ? observedMitre : (verdict.detectedSignatures || [])).map((tag, idx) => (
-                  <span key={idx} className="exec-tag warning">
-                    {typeof tag === 'string' ? tag : (tag.name || tag.id)}
-                  </span>
-                ))}
+                {(() => {
+                  const rawTags = observedMitre.length > 0 ? observedMitre : (verdict.detectedSignatures || []);
+                  const seen = new Set<string>();
+                  const labels: string[] = [];
+                  for (const tag of rawTags) {
+                    const label = typeof tag === 'string'
+                      ? tag
+                      : tag.id && tag.name
+                      ? `${tag.id}: ${tag.name}`
+                      : (tag.name || tag.id || '');
+                    const key = label.trim().toLowerCase();
+                    if (key && !seen.has(key)) {
+                      seen.add(key);
+                      labels.push(label);
+                    }
+                  }
+                  return labels.map((label, idx) => (
+                    <span key={idx} className="exec-tag warning">
+                      {label}
+                    </span>
+                  ));
+                })()}
               </div>
             )}
             {verdict.malpedia && (

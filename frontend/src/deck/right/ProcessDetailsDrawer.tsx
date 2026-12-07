@@ -150,6 +150,8 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
     raw_b64: string;
     is_rwx: boolean;
     segment_name: string;
+    source?: string;
+    is_synthetic?: boolean;
   } | null>(null);
   const [isDumping, setIsDumping] = useState<boolean>(false);
   const [rwxSubView, setRwxSubView] = useState<'map' | 'strings'>('map');
@@ -1642,6 +1644,21 @@ export const ProcessDetailsDrawer: React.FC<ProcessDetailsDrawerProps> = ({
                       <span className="font-bold text-cyan-300 text-xs">Hex &amp; ASCII Inspector</span>
                       <span className="text-slate-300 font-bold">@ {memoryDump.start_addr}</span>
                       <span className="text-slate-500 text-[11px]">({memoryDump.size_bytes} Bytes · {memoryDump.segment_name})</span>
+                      {memoryDump.source === 'guest_proc_mem' ? (
+                        <span
+                          id="pdr-dump-source-badge"
+                          className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold"
+                        >
+                          LIVE /proc/{node.pid}/mem
+                        </span>
+                      ) : memoryDump.is_synthetic ? (
+                        <span
+                          id="pdr-dump-source-badge"
+                          className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold"
+                        >
+                          Synthetic Fallback
+                        </span>
+                      ) : null}
                       {memoryDump.is_rwx && (
                         <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[10px] font-bold animate-pulse">
                           ⚠️ POTENTIAL SHELLCODE / RWX
