@@ -11,13 +11,14 @@ export const STORAGE_KEYS = {
   API_KEY: 'openware_api_key',
   AUTH_ROLE: 'openware_auth_role',
   AUTH_USER: 'openware_auth_user',
+  AUTH_SESSION: 'openware_auth_session',
 } as const;
 
 export interface AuthState {
   isAuthenticated: boolean;
   role: string | null;
   userId: string | null;
-  mode: 'bearer' | 'api_key' | 'none';
+  mode: 'cookie' | 'bearer' | 'api_key' | 'none';
   hasToken: boolean;
   hasApiKey: boolean;
 }
@@ -48,19 +49,21 @@ export function getAuthState(): AuthState {
   const apiKey = getStoredApiKey();
   let role: string | null = null;
   let userId: string | null = null;
+  let hasCookieSession = false;
 
   try {
     role = localStorage.getItem(STORAGE_KEYS.AUTH_ROLE);
     userId = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
+    hasCookieSession = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION) === '1';
   } catch {
     // ignore storage errors
   }
 
   return {
-    isAuthenticated: Boolean(token || apiKey),
+    isAuthenticated: Boolean(hasCookieSession || token || apiKey),
     role,
     userId,
-    mode: token ? 'bearer' : apiKey ? 'api_key' : 'none',
+    mode: hasCookieSession ? 'cookie' : token ? 'bearer' : apiKey ? 'api_key' : 'none',
     hasToken: Boolean(token),
     hasApiKey: Boolean(apiKey),
   };
@@ -71,6 +74,7 @@ export function setAuthCredentials(params: {
   apiKey?: string | null;
   role?: string | null;
   userId?: string | null;
+  cookieSession?: boolean | null;
 }): void {
   try {
     if (params.token) {
@@ -83,6 +87,12 @@ export function setAuthCredentials(params: {
       localStorage.setItem(STORAGE_KEYS.API_KEY, params.apiKey);
     } else if (params.apiKey === null) {
       localStorage.removeItem(STORAGE_KEYS.API_KEY);
+    }
+
+    if (params.cookieSession === true) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, '1');
+    } else if (params.cookieSession === false) {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
     }
 
     if (params.role) {
@@ -109,6 +119,7 @@ export function clearAuthCredentials(): void {
     localStorage.removeItem(STORAGE_KEYS.API_KEY);
     localStorage.removeItem(STORAGE_KEYS.AUTH_ROLE);
     localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+    localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
   } catch {
     // ignore storage errors
   }
@@ -138,6 +149,7 @@ export async function exchangeApiKeyForToken(
   try {
     const res = await fetchImpl('/api/v1/system/token', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         api_key: apiKey.trim(),
@@ -153,9 +165,12 @@ export async function exchangeApiKeyForToken(
       };
     }
 
+    // Cookie-first UX: never store raw API key or bearer secret in localStorage.
+    // The backend sets HttpOnly cookie `openware_access_token` scoped to `/api/v1`.
     setAuthCredentials({
-      token: data.access_token,
-      apiKey: apiKey.trim(),
+      token: null,
+      apiKey: null,
+      cookieSession: true,
       role: data.role || 'analyst',
       userId: data.user_id || userId || 'soc_user',
     });
@@ -172,6 +187,47 @@ export async function exchangeApiKeyForToken(
       error: err?.message || 'Network error contacting authentication service',
     };
   }
+}
+
+export async function syncAuthSessionFromServer(): Promise<AuthState> {
+  const fetchImpl = rawNativeFetch || window.fetch.bind(window);
+  try {
+    const res = await fetchImpl('/api/v1/system/auth/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return getAuthState();
+    const data = await res.json().catch(() => null);
+    if (!data) return getAuthState();
+
+    if (data.authenticated) {
+      setAuthCredentials({
+        cookieSession: true,
+        apiKey: null,
+        role: data.role || 'analyst',
+        userId: data.user_id || 'soc_user',
+      });
+    } else {
+      clearAuthCredentials();
+    }
+  } catch {
+    // keep current local metadata on transient network failure
+  }
+  return getAuthState();
+}
+
+export async function logoutAuthSession(): Promise<AuthState> {
+  const fetchImpl = rawNativeFetch || window.fetch.bind(window);
+  try {
+    await fetchImpl('/api/v1/system/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // proceed clearing client state even if offline
+  }
+  clearAuthCredentials();
+  return getAuthState();
 }
 
 function resolveRequestUrl(input: RequestInfo | URL): string {
@@ -231,21 +287,21 @@ export function installGlobalAuthFetchInterceptor(): void {
 
     const nextInit: RequestInit = {
       ...init,
+      credentials: init?.credentials ?? 'same-origin',
       headers,
     };
 
     const res = await rawNativeFetch!(input, nextInit);
 
     // Emit auth-required event when protected API calls reject with 401
-    if (res.status === 401 && !url.includes('/api/v1/system/token') && !skipAuthPrompt) {
-      // Clear stale bearer token if present so re-auth prompts cleanly
-      if (getStoredAuthToken()) {
-        try {
-          localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-        } catch {
-          // ignore
-        }
-      }
+    if (
+      res.status === 401 &&
+      !url.includes('/api/v1/system/token') &&
+      !url.includes('/api/v1/system/auth/me') &&
+      !skipAuthPrompt
+    ) {
+      // Clear stale session metadata so re-auth prompts cleanly
+      clearAuthCredentials();
       window.dispatchEvent(
         new CustomEvent('openware:auth-required', {
           detail: { url, status: 401 },

@@ -56,18 +56,12 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [result, setResult] = useState<YaraSynthesisResponse | null>(null);
 
+  const isStandby = !sessionId || sessionId === 'standby';
+
   const fetchYaraRule = useCallback(async () => {
-    if (!sessionId || sessionId === 'standby') {
-      // Standby / offline mock mode
-      const mockRuleName = ruleName || `malware_${(sampleName || 'sample').replace(/[^a-zA-Z0-9_]/g, '_')}_standby`;
-      const mockRule = `rule ${mockRuleName} {\n    meta:\n        description = "Production YARA rule synthesized by OpenWare MalVim"\n        author = "OpenWare MalVim SOC Detection Engine"\n        date = "${new Date().toISOString().split('T')[0]}"\n        session_id = "${sessionId || 'standby'}"\n        sample_name = "${sampleName || 'sample.bin'}"\n        rule_version = "1.0"\n    strings:\n        $hash_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ascii\n        $str_1 = "powershell.exe -w hidden -enc" ascii wide\n        $str_2 = "VirtualAlloc" ascii wide\n        $c2_1 = "198.51.100.99" ascii wide\n        $mutex_1 = "Global\\\\MalwareTrap_v1" ascii wide\n    condition:\n        any of ($hash_*) or 2 of ($str_*, $c2_*, $mutex_*)\n}`;
-      setResult({
-        session_id: sessionId || 'standby',
-        rule_name: mockRuleName,
-        yara_rule: mockRule,
-        indicators_count: 5,
-        is_valid: true,
-      });
+    if (isStandby) {
+      setResult(null);
+      setError(null);
       return;
     }
 
@@ -99,7 +93,7 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [sessionId, sampleName, ruleName, includeHashes, includeStrings, includeMutexes, includeC2]);
+  }, [isStandby, sessionId, ruleName, includeHashes, includeStrings, includeMutexes, includeC2]);
 
   useEffect(() => {
     if (isOpen) {
@@ -285,7 +279,12 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               <strong className="text-cyan-300 ml-1">{result?.indicators_count ?? 0}</strong>
             </span>
             <span className="text-slate-600">·</span>
-            {result?.is_valid ? (
+            {isStandby ? (
+              <span className="flex items-center gap-1 text-slate-400 text-[11px]">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                Standby Mode (Launch or Load a Session to Synthesize Rules)
+              </span>
+            ) : result?.is_valid ? (
               <span className="flex items-center gap-1 text-emerald-400 text-[11px]">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 Valid YARA Syntax (Compiler Verified)
@@ -307,6 +306,19 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               <div className="flex items-center justify-center h-48 text-cyan-400 gap-2 w-full">
                 <RefreshCw className="w-5 h-5 animate-spin" />
                 <span>Synthesizing YARA signatures from telemetry...</span>
+              </div>
+            ) : isStandby ? (
+              <div
+                id="yara-standby-empty-state"
+                className="flex flex-col items-center justify-center w-full h-56 text-center px-6 gap-2 font-sans"
+              >
+                <Shield className="w-8 h-8 text-slate-500" />
+                <div className="text-sm font-semibold text-slate-200">
+                  No Active Detonation or Vault Session Selected
+                </div>
+                <p className="text-xs text-slate-400 max-w-md">
+                  Detonate a sample or open a historical session from Threat Vault to synthesize a real YARA rule from observed hashes, strings, mutexes, and C2 indicators.
+                </p>
               </div>
             ) : (
               <>
@@ -336,7 +348,8 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-copy-rule"
               onClick={handleCopy}
-              className="px-3.5 py-1.5 rounded-lg bg-[#143554] hover:bg-[#1c4a75] border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+              disabled={!result?.yara_rule}
+              className="px-3.5 py-1.5 rounded-lg bg-[#143554] hover:bg-[#1c4a75] disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied!' : 'Copy Rule'}</span>
@@ -346,7 +359,8 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-download"
               onClick={handleDownload}
-              className="px-3.5 py-1.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+              disabled={!result?.yara_rule}
+              className="px-3.5 py-1.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
             >
               <Download className="w-3.5 h-3.5 text-cyan-400" />
               <span>Download .yar</span>
@@ -356,7 +370,8 @@ export const YaraGeneratorModal: React.FC<YaraGeneratorModalProps> = ({
               type="button"
               id="btn-yara-to-cyberchef"
               onClick={handleSendCyberChef}
-              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(6,182,212,0.4)] active:scale-95"
+              disabled={!result?.yara_rule}
+              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(6,182,212,0.4)] active:scale-95"
             >
               <Zap className="w-3.5 h-3.5 text-white" />
               <span>Send to CyberChef ↗</span>

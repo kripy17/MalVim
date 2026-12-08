@@ -13,6 +13,7 @@ import { PersistentLiveVmPill } from './components/common/PersistentLiveVmPill';
 import {
   getAuthState,
   installGlobalAuthFetchInterceptor,
+  syncAuthSessionFromServer,
   type AuthState,
 } from './utils/authClient';
 import { Lock, ShieldCheck } from 'lucide-react';
@@ -76,6 +77,7 @@ const AppLayout: React.FC = () => {
 
     window.addEventListener('openware:auth-required', handleAuthRequired);
     window.addEventListener('openware:auth-updated', handleAuthUpdated);
+    void syncAuthSessionFromServer().then((state) => setAuthState(state));
     return () => {
       window.removeEventListener('openware:auth-required', handleAuthRequired);
       window.removeEventListener('openware:auth-updated', handleAuthUpdated);

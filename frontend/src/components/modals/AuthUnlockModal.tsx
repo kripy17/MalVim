@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { ShieldCheck, Lock, KeyRound, LogOut, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import {
-  clearAuthCredentials,
   exchangeApiKeyForToken,
   getAuthState,
+  logoutAuthSession,
   type AuthState,
 } from '../../utils/authClient';
 
@@ -72,9 +72,9 @@ export const AuthUnlockModal: React.FC<AuthUnlockModalProps> = ({
     onClose();
   };
 
-  const handleLogout = () => {
-    clearAuthCredentials();
-    setAuthState(getAuthState());
+  const handleLogout = async () => {
+    const nextState = await logoutAuthSession();
+    setAuthState(nextState);
     setApiKeyInput('');
     setErrorMsg(null);
   };
@@ -155,7 +155,7 @@ export const AuthUnlockModal: React.FC<AuthUnlockModalProps> = ({
             </div>
           ) : (
             <p className="text-slate-400 text-[12px] leading-relaxed">
-              Protected SOC actions (Vault deletion, SIEM test, Cluster key management, Retro-Hunt purge) require an authenticated Analyst or Admin API key. Keys are exchanged via <code className="text-cyan-400 font-mono">/api/v1/system/token</code> for a signed JWT session token.
+              Protected SOC actions require an authenticated Analyst or Admin API key. Keys are exchanged via <code className="text-cyan-400 font-mono">/api/v1/system/token</code> for a signed <code className="text-cyan-400 font-mono">HttpOnly</code> session cookie without persisting secrets in browser storage.
             </p>
           )}
 

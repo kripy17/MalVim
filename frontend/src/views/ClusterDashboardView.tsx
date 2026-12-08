@@ -60,6 +60,10 @@ interface ClusterStatusData {
   };
   harvester: {
     is_active: boolean;
+    use_mock_feed?: boolean;
+    feed_mode?: 'live' | 'mock' | 'offline';
+    last_error?: string | null;
+    last_poll_at?: string | null;
     daily_limit: number;
     samples_harvested_today: number;
     duplicates_skipped: number;
@@ -174,7 +178,7 @@ export const ClusterDashboardView: React.FC = () => {
         fetch('/api/v1/cluster/status'),
         fetch('/api/v1/cluster/tasks?limit=50'),
         fetch('/api/v1/cluster/harvester/status'),
-        fetch('/api/v1/cluster/audit?limit=25'),
+        canReadKeys ? fetch('/api/v1/cluster/audit?limit=25') : Promise.resolve(null),
         canReadKeys ? fetch('/api/v1/cluster/keys') : Promise.resolve(null),
       ]);
 
@@ -199,8 +203,10 @@ export const ClusterDashboardView: React.FC = () => {
         setKeysLocked(true);
         setApiKeys([]);
       }
-      if (auditRes.ok) {
+      if (auditRes && auditRes.ok) {
         setAuditLogs(await auditRes.json());
+      } else if (!canReadKeys) {
+        setAuditLogs([]);
       }
     } catch (err) {
       console.error('Failed fetching cluster telemetry:', err);
@@ -763,10 +769,31 @@ export const ClusterDashboardView: React.FC = () => {
                   >
                     {harvesterActive ? '● CRAWLER ACTIVE' : '○ PAUSED'}
                   </span>
+                  <span
+                    id="harvester-mode-badge"
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
+                      clusterData?.harvester?.feed_mode === 'live'
+                        ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                        : clusterData?.harvester?.feed_mode === 'mock'
+                        ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {clusterData?.harvester?.feed_mode === 'live'
+                      ? 'LIVE OSINT FEED'
+                      : clusterData?.harvester?.feed_mode === 'mock'
+                      ? 'MOCK FIXTURES'
+                      : 'OFFLINE / LIVE ON POLL'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-400 font-sans">
                   Continuous OSINT malware scraping with automated deduplication &amp; preflight triage profile routing
                 </p>
+                {clusterData?.harvester?.last_error && (
+                  <p id="harvester-last-error" className="text-[11px] text-amber-300 font-mono mt-1">
+                    Feed status: {clusterData.harvester.last_error}
+                  </p>
+                )}
               </div>
             </div>
 

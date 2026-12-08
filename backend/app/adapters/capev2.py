@@ -113,6 +113,8 @@ class CapeV2Adapter:
                 "package": "exe",
                 "started": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
                 "duration": 45,
+                "is_mock": True,
+                "source": "synthetic_fallback",
             },
             "target": {
                 "file": {

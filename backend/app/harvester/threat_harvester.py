@@ -11,11 +11,14 @@ import asyncio
 import datetime
 import hashlib
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ..cluster.task_queue import DetonationTask, TaskPriority, global_task_queue
+import httpx
+
+from ..cluster.task_queue import DetonationTask, PriorityTaskQueue, TaskPriority, global_task_queue
 from ..db.vault import ThreatVault
 
 logger = logging.getLogger("malvim.harvester")
@@ -83,9 +86,12 @@ MOCK_OSINT_FEED_FIXTURES: list[dict[str, Any]] = [
 class ThreatHarvester:
     """Automated threat feed harvester for continuous sandbox detonations."""
 
+    MALWAREBAZAAR_API_URL = "https://mb-api.abuse.ch/api/v1/"
+    THREATFOX_API_URL = "https://threatfox-api.abuse.ch/api/v1/"
+
     def __init__(
         self,
-        use_mock_feed: bool = True,
+        use_mock_feed: bool = False,
         daily_limit: int = 100,
         vault: ThreatVault | None = None,
     ) -> None:
@@ -97,6 +103,9 @@ class ThreatHarvester:
             "MalwareBazaar": True,
             "ThreatFox": True,
         }
+        self.feed_mode: str = "mock" if use_mock_feed else "offline"
+        self.last_error: str | None = None
+        self.last_poll_at: str | None = None
         self.harvested_samples: list[HarvestedSample] = []
         self._harvested_hashes: set[str] = set()
         self._samples_harvested_today = 0
@@ -122,6 +131,146 @@ class ThreatHarvester:
     def duplicates_skipped(self) -> int:
         return self._duplicates_skipped
 
+    @staticmethod
+    def _infer_profile(file_type: str, tags: list[str], name: str = "") -> tuple[str, str]:
+        ft = (file_type or "").lower()
+        tag_str = " ".join(tags).lower() + " " + name.lower()
+        if ft in ("exe", "dll", "pe32", "pe", "msi") or "windows" in tag_str:
+            return "pe", "windows_10"
+        if "mips" in tag_str:
+            return "elf", "linux_mips"
+        if "arm64" in tag_str or "aarch64" in tag_str:
+            return "elf", "linux_arm64"
+        if "arm" in tag_str:
+            return "elf", "linux_arm"
+        if ft in ("sh", "bash", "ps1", "py", "script"):
+            return "script", "linux_alpine"
+        return (ft or "elf"), "linux_alpine"
+
+    def _ingest_candidate(
+        self,
+        *,
+        sha: str,
+        name: str,
+        file_type: str,
+        feed: str,
+        tags: list[str],
+        url: str,
+        profile: str,
+        active_queue: PriorityTaskQueue,
+    ) -> HarvestedSample | None:
+        """Deduplicate and enqueue a single OSINT sample candidate into BATCH lane."""
+        clean_sha = sha.strip().lower()
+        if not clean_sha:
+            return None
+        if self.vault and self.vault.get_entry(clean_sha):
+            self._duplicates_skipped += 1
+            return None
+        if clean_sha in self._harvested_hashes:
+            self._duplicates_skipped += 1
+            return None
+
+        sample = HarvestedSample(
+            sample_sha256=clean_sha,
+            sample_name=name or f"{clean_sha[:12]}.bin",
+            file_type=file_type or "bin",
+            source_feed=feed,
+            first_seen=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            tags=list(tags or []),
+            download_url=url,
+            triage_profile=profile,
+            status="pending",
+        )
+        task = DetonationTask(
+            task_id=f"harv_{clean_sha[:8]}",
+            tenant_id="default",
+            sample_hash=clean_sha,
+            filename=sample.sample_name,
+            profile=profile,
+            priority=TaskPriority.BATCH,
+            custom_options={"source": "ThreatHarvester", "feed": feed},
+        )
+        task_id = active_queue.submit_task(task)
+        sample.task_id = task_id
+        sample.status = "queued_batch"
+
+        self._harvested_hashes.add(clean_sha)
+        self.harvested_samples.insert(0, sample)
+        self._samples_harvested_today += 1
+        return sample
+
+    def _fetch_live_candidates(self) -> tuple[list[dict[str, Any]], bool, list[str]]:
+        """Query Abuse.ch MalwareBazaar & ThreatFox live APIs cleanly with short timeouts."""
+        candidates: list[dict[str, Any]] = []
+        errors: list[str] = []
+        any_live_success = False
+
+        with httpx.Client(timeout=5.0) as client:
+            if self.feed_config.get("MalwareBazaar", True):
+                try:
+                    resp = client.post(
+                        self.MALWAREBAZAAR_API_URL,
+                        data={"query": "get_recent", "selector": "time"},
+                    )
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        if payload.get("query_status") == "ok":
+                            any_live_success = True
+                            for row in (payload.get("data") or [])[:20]:
+                                sha = str(row.get("sha256_hash") or "").strip()
+                                name = str(row.get("file_name") or f"{sha[:12]}.bin")
+                                tags = [str(t) for t in (row.get("tags") or [])]
+                                ftype, prof = self._infer_profile(str(row.get("file_type") or ""), tags, name)
+                                candidates.append({
+                                    "sha256": sha,
+                                    "name": name,
+                                    "file_type": ftype,
+                                    "source": "MalwareBazaar",
+                                    "tags": tags,
+                                    "url": f"https://bazaar.abuse.ch/sample/{sha}/" if sha else "",
+                                    "profile": prof,
+                                })
+                        else:
+                            errors.append(f"MalwareBazaar: {payload.get('query_status', 'unavailable')}")
+                    else:
+                        errors.append(f"MalwareBazaar: HTTP {resp.status_code}")
+                except Exception as exc:
+                    errors.append(f"MalwareBazaar offline: {exc}")
+
+            if self.feed_config.get("ThreatFox", True):
+                try:
+                    resp = client.post(
+                        self.THREATFOX_API_URL,
+                        json={"query": "get_iocs", "days": 1},
+                    )
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        if payload.get("query_status") == "ok":
+                            any_live_success = True
+                            for row in (payload.get("data") or [])[:20]:
+                                ioc_val = str(row.get("ioc") or "").strip()
+                                sha = str(row.get("sha256_hash") or hashlib.sha256(ioc_val.encode()).hexdigest())
+                                malware = str(row.get("malware_printable") or row.get("malware") or "threatfox_ioc")
+                                tags = [str(t) for t in (row.get("tags") or [])]
+                                ftype, prof = self._infer_profile(str(row.get("ioc_type") or ""), tags, malware)
+                                candidates.append({
+                                    "sha256": sha,
+                                    "name": malware,
+                                    "file_type": ftype,
+                                    "source": "ThreatFox",
+                                    "tags": tags,
+                                    "url": f"https://threatfox.abuse.ch/ioc/{row.get('id', '')}/",
+                                    "profile": prof,
+                                })
+                        else:
+                            errors.append(f"ThreatFox: {payload.get('query_status', 'unavailable')}")
+                    else:
+                        errors.append(f"ThreatFox: HTTP {resp.status_code}")
+                except Exception as exc:
+                    errors.append(f"ThreatFox offline: {exc}")
+
+        return candidates, any_live_success, errors
+
     def poll_and_enqueue(self, queue: PriorityTaskQueue | None = None) -> list[HarvestedSample]:
         """Poll upstream feeds and enqueue into designated queue."""
         return self.poll_once(target_queue=queue)
@@ -135,61 +284,48 @@ class ThreatHarvester:
             logger.info("Threat Harvester reached daily limit (%d)", self.daily_limit)
             return []
 
+        self.last_poll_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         active_queue = target_queue or global_task_queue
         new_samples: list[HarvestedSample] = []
 
         if self.use_mock_feed:
-            for item in MOCK_OSINT_FEED_FIXTURES:
-                feed = item["source"]
-                if not self.feed_config.get(feed, True):
-                    continue
+            self.feed_mode = "mock"
+            self.last_error = None
+            raw_items = [
+                item for item in MOCK_OSINT_FEED_FIXTURES
+                if self.feed_config.get(item["source"], True)
+            ]
+        else:
+            raw_items, any_live_success, errors = self._fetch_live_candidates()
+            if any_live_success:
+                self.feed_mode = "live"
+                self.last_error = "; ".join(errors) if errors else None
+            else:
+                self.feed_mode = "offline"
+                self.last_error = "; ".join(errors) if errors else "Upstream OSINT feeds unreachable or disabled"
 
-                sha = item["sha256"]
-                # 1. Deduplication against Threat Vault
-                if self.vault and self.vault.get_entry(sha):
-                    self._duplicates_skipped += 1
-                    continue
-
-                # 2. Deduplication against internal harvester session cache
-                if sha in self._harvested_hashes:
-                    self._duplicates_skipped += 1
-                    continue
-
-                sample = HarvestedSample(
-                    sample_sha256=sha,
-                    sample_name=item["name"],
-                    file_type=item["file_type"],
-                    source_feed=feed,
-                    first_seen=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    tags=item["tags"],
-                    download_url=item["url"],
-                    triage_profile=item["profile"],
-                    status="pending",
-                )
-
-                # Enqueue into BATCH priority lane
-                task = DetonationTask(
-                    task_id=f"harv_{sha[:8]}",
-                    tenant_id="default",
-                    sample_hash=sha,
-                    filename=item["name"],
-                    profile=item["profile"],
-                    priority=TaskPriority.BATCH,
-                    custom_options={"source": "ThreatHarvester", "feed": feed},
-                )
-                task_id = active_queue.submit_task(task)
-                sample.task_id = task_id
-                sample.status = "queued_batch"
-
-                self._harvested_hashes.add(sha)
-                self.harvested_samples.insert(0, sample)
+        for item in raw_items:
+            sample = self._ingest_candidate(
+                sha=item["sha256"],
+                name=item["name"],
+                file_type=item["file_type"],
+                feed=item["source"],
+                tags=item["tags"],
+                url=item["url"],
+                profile=item["profile"],
+                active_queue=active_queue,
+            )
+            if sample is not None:
                 new_samples.append(sample)
-                self._samples_harvested_today += 1
+            if self._samples_harvested_today >= self.daily_limit:
+                break
 
-                if self._samples_harvested_today >= self.daily_limit:
-                    break
-
-        logger.info("Harvester polled: %d new samples enqueued (%d duplicates skipped)", len(new_samples), self._duplicates_skipped)
+        logger.info(
+            "Harvester polled (%s): %d new samples enqueued (%d duplicates skipped)",
+            self.feed_mode,
+            len(new_samples),
+            self._duplicates_skipped,
+        )
         return new_samples
 
     def get_status(self) -> dict[str, Any]:
@@ -197,6 +333,9 @@ class ThreatHarvester:
         return {
             "is_active": self.is_active,
             "use_mock_feed": self.use_mock_feed,
+            "feed_mode": self.feed_mode,
+            "last_error": self.last_error,
+            "last_poll_at": self.last_poll_at,
             "daily_limit": self.daily_limit,
             "samples_harvested_today": self._samples_harvested_today,
             "duplicates_skipped": self._duplicates_skipped,
@@ -210,5 +349,8 @@ class ThreatHarvester:
         return [s.to_dict() for s in self.harvested_samples[:limit]]
 
 
-# Default global threat harvester instance
-global_threat_harvester = ThreatHarvester(use_mock_feed=True, daily_limit=100)
+# Default global threat harvester instance (live/offline by default; opt-in mock via env var)
+global_threat_harvester = ThreatHarvester(
+    use_mock_feed=os.environ.get("MALVIM_MOCK_OSINT_FEED", "0") == "1",
+    daily_limit=100,
+)

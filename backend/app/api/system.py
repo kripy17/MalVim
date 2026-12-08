@@ -14,7 +14,7 @@ from ..hypervisor.models import OSProfile
 from ..hypervisor.session_manager import OS_BASE_IMAGES
 from ..cli.doctor import run_doctor_checks
 from ..core.config import settings
-from ..core.auth import User, create_access_token, require_admin, require_analyst
+from ..core.auth import User, create_access_token, get_current_user, require_admin, require_analyst
 from ..db.audit import AuditLogger
 
 logger = logging.getLogger("malvim.api.system")
@@ -450,6 +450,43 @@ async def generate_jwt_token(
         "token_type": "bearer",
         "role": user_role,
         "user_id": uid,
+    }
+
+
+@router.get("/auth/me")
+async def get_auth_me(request: Request) -> dict[str, Any]:
+    """Introspect active browser/API authentication status without triggering HTTP 401."""
+    try:
+        user = await get_current_user(request)
+        return {
+            "authenticated": True,
+            "auth_enabled": settings.AUTH_ENABLED,
+            "user_id": user.user_id,
+            "role": user.role,
+            "token_type": user.token_type,
+        }
+    except HTTPException:
+        return {
+            "authenticated": False,
+            "auth_enabled": settings.AUTH_ENABLED,
+            "user_id": None,
+            "role": None,
+            "token_type": None,
+        }
+
+
+@router.post("/logout")
+async def logout_session(response: Response) -> dict[str, Any]:
+    """Clear the signed HttpOnly browser session cookie."""
+    response.delete_cookie(
+        key="openware_access_token",
+        path="/api/v1",
+        httponly=True,
+        samesite="lax",
+    )
+    return {
+        "status": "logged_out",
+        "authenticated": False,
     }
 
 
