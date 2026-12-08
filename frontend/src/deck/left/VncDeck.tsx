@@ -469,10 +469,25 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     }
   };
 
+  const resolvedWsUrl = React.useMemo(() => {
+    if (!vncUrl) return '';
+    if (vncUrl.startsWith('ws://') || vncUrl.startsWith('wss://')) return vncUrl;
+    if (vncUrl.startsWith('/') && typeof window !== 'undefined') {
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${window.location.host}${vncUrl}`;
+    }
+    return '';
+  }, [vncUrl]);
+
+  const displayVncUrl = React.useMemo(
+    () => (resolvedWsUrl || vncUrl).replace(/^wss?:\/\//, '').split('?')[0],
+    [resolvedWsUrl, vncUrl]
+  );
+
   // Connect to real QEMU RFB VNC WebSocket with auto-retry while VM boots
   const connectRFB = useCallback((isRetry = false) => {
     if (!containerRef.current) return;
-    if (!vncUrl || !vncUrl.startsWith('ws')) {
+    if (!resolvedWsUrl) {
       setConnectionStatus('disconnected');
       return;
     }
@@ -503,7 +518,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       setConnectionStatus('connecting');
       setErrorMessage(null);
 
-      const rfb = new (RFB as any)(containerRef.current, vncUrl, {
+      const rfb = new (RFB as any)(containerRef.current, resolvedWsUrl, {
         wsProtocols: ['binary'],
       });
 
@@ -550,13 +565,12 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       setConnectionStatus('disconnected');
       setErrorMessage(err?.message || 'Failed to initialize RFB client.');
     }
-  }, [vncUrl, scaleMode]);
+  }, [resolvedWsUrl, scaleMode]);
 
   useEffect(() => {
     if (
       connectionMode === 'live_ws' &&
-      vncUrl &&
-      vncUrl.startsWith('ws') &&
+      resolvedWsUrl &&
       sessionId &&
       sessionId !== 'standby' &&
       timeTravelTime === null
@@ -1022,12 +1036,12 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         </div>
 
         {/* Viewport Meta & Status */}
-        <div className="flex items-center gap-2.5 text-xs font-mono shrink-0">
+        <div className="flex items-center gap-2 text-xs font-mono min-w-0 overflow-hidden">
           {viewMode === 'screen' && isLiveMode && (
             <button
               type="button"
               onClick={() => setShowQuickCmdDrawer((prev) => !prev)}
-              className={`px-2 py-0.5 text-[10px] font-mono rounded flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`px-2 py-0.5 text-[10px] font-mono rounded flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 showQuickCmdDrawer
                   ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400 font-bold shadow-sm shadow-cyan-500/20'
                   : 'bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600'
@@ -1038,7 +1052,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               <span>Quick Command</span>
             </button>
           )}
-          <div className="flex items-center gap-1.5 text-faint">
+          <div className="flex items-center gap-1.5 text-faint shrink-0 whitespace-nowrap">
             <span
               className={`w-2 h-2 rounded-full ${
                 timeTravelTime !== null
@@ -1069,8 +1083,10 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             </span>
           </div>
           {connectionStatus === 'connected' && viewMode === 'screen' && (
-            <div className="hidden xl:flex items-center gap-1 text-[10.5px] text-faint">
-              <span className="text-cyan-400 font-bold">{vncUrl.replace('ws://', '')}</span>
+            <div className="hidden xl:flex items-center gap-1 text-[10.5px] text-faint min-w-0 max-w-[170px]">
+              <span className="text-cyan-400 font-bold truncate" title={displayVncUrl}>
+                {displayVncUrl}
+              </span>
             </div>
           )}
         </div>
@@ -1480,7 +1496,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-center p-6 z-10 font-mono">
             <div className="inline-block animate-spin rounded-full h-9 w-9 border-t-2 border-b-2 border-cyan-400 mb-4" />
             <div className="text-xs text-cyan-300 font-mono font-semibold">
-              [i] QEMU KVM initializing... Connecting to VNC {vncUrl}...
+              [i] QEMU KVM initializing... Connecting to VNC {displayVncUrl}...
             </div>
             <div className="text-[11px] text-faint mt-1.5">
               {retryAttempt > 0

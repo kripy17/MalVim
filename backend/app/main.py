@@ -15,7 +15,7 @@ from .core.config import settings
 from .api.analysis import botnet_router, purple_router, router as analysis_router
 from .api.cluster import router as cluster_router
 from .api.intel import router as intel_router
-from .api.sessions import get_manager, router as sessions_router
+from .api.sessions import get_manager, router as sessions_router, ws_router as sessions_ws_router
 from .api.system import router as system_router
 from .api.vault import router as vault_router
 
@@ -75,6 +75,7 @@ async def value_error_handler(_request, exc):
     )
 
 app.include_router(sessions_router, prefix="/api/v1")
+app.include_router(sessions_ws_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(purple_router, prefix="/api/v1")
 app.include_router(botnet_router, prefix="/api/v1")

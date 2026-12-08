@@ -26,7 +26,11 @@ from ..harvester.threat_harvester import global_threat_harvester
 
 logger = logging.getLogger("malvim.api.cluster")
 
-router = APIRouter(prefix="/cluster", tags=["Cluster & Harvester"])
+router = APIRouter(
+    prefix="/cluster",
+    tags=["Cluster & Harvester"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 # ---------------------------------------------------------------------------
@@ -128,10 +132,11 @@ async def submit_cluster_task(
     payload: CreateTaskRequest,
     request: Request,
     x_api_key: str | None = Header(None),
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Enqueue a new sample detonation into the cluster task queue."""
     tenant_id = "default"
-    actor_id = "anonymous"
+    actor_id = user.user_id
 
     if x_api_key:
         record = global_api_key_manager.validate_key(x_api_key)
@@ -329,6 +334,7 @@ async def get_audit_logs(
     tenant_id: str = Query("default"),
     limit: int = Query(50, ge=1, le=500),
     action: str | None = Query(None),
+    user: User = Depends(require_admin),
 ) -> list[dict[str, Any]]:
     """Retrieve immutable security audit trail events for a tenant."""
     logs = global_multitenant_manager.list_audit_logs(

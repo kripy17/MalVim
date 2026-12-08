@@ -21,7 +21,11 @@ from ..reporting.case_bundle import import_case_bundle, verify_case_bundle
 
 logger = logging.getLogger("malvim.api.vault")
 
-router = APIRouter(prefix="/vault", tags=["vault"])
+router = APIRouter(
+    prefix="/vault",
+    tags=["vault"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 class WebhookTriggerRequest(BaseModel):

@@ -1850,9 +1850,10 @@ export const AnalystCockpit: React.FC = () => {
                 sampleName={session.sample?.name}
                 onDetonateChild={(childData) => {
                   const port =
+                    childData.ws_port ||
                     childData.session?.ws_port ||
                     childData.vnc_port ||
-                    (childData.vnc_url ? parseInt(childData.vnc_url.split(':').pop() || '6080', 10) : 6080);
+                    6080;
                   switchSession(
                     childData.session_id,
                     childData.sample_metadata || childData.sample,

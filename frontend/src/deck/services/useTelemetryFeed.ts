@@ -8,7 +8,7 @@ import {
   EventCategory,
 } from '../../types/telemetry';
 import { buildLiveProcessTree } from './processTreeBuilder';
-import { getAuthenticatedSseUrl } from '../../utils/authClient';
+import { getAuthenticatedSseUrl, getAuthenticatedVncUrl } from '../../utils/authClient';
 
 export interface KeyframeItem {
   index?: number;
@@ -203,11 +203,14 @@ export function useTelemetryFeed(initialSessionId?: string) {
           data?.os_profile ?? sessObj?.os_profile ?? data?.architecture,
           undefined
         );
-        const resolvedVncPort = data?.vnc_port || sessObj?.ws_port || 6080;
+        const resolvedVncUrl = getAuthenticatedVncUrl(
+          currentSessionId,
+          data?.vnc_path || data?.vnc_url
+        );
         setSession((prev) => ({
           ...prev,
           id: currentSessionId,
-          vncUrl: data?.vnc_url || prev.vncUrl || `ws://127.0.0.1:${resolvedVncPort}`,
+          vncUrl: resolvedVncUrl || prev.vncUrl,
           osProfile: resolvedOsProfile || prev.osProfile || 'linux_alpine',
           parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
           fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
@@ -417,7 +420,7 @@ export function useTelemetryFeed(initialSessionId?: string) {
         isManualStop: manual,
         timeRemainingSec: effectiveSec,
         durationSec: effectiveSec,
-        vncUrl: `ws://127.0.0.1:${vncPort || 6080}`,
+        vncUrl: getAuthenticatedVncUrl(newSessionId),
         osProfile: normalizedSwitchOs || prev.osProfile || 'linux_alpine',
       }));
 

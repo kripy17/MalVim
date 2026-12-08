@@ -137,10 +137,11 @@ async def test_siem_ssrf_and_invalid_scheme_prevention():
 
 def test_cors_configuration_env_override(monkeypatch):
     """Verify CORS origins respect OPENWARE_CORS_ORIGINS environment variable."""
-    # Default behavior
+    # Default behavior: explicit loopback origins only (no wildcard with allow_credentials=True)
     monkeypatch.delenv("OPENWARE_CORS_ORIGINS", raising=False)
     assert "http://localhost:5173" in settings.cors_origins
-    assert "*" in settings.cors_origins
+    assert "http://127.0.0.1:8000" in settings.cors_origins
+    assert "*" not in settings.cors_origins
 
     # Explicit override
     monkeypatch.setenv("OPENWARE_CORS_ORIGINS", "https://soc.enterprise.corp, https://analyst.enterprise.corp")

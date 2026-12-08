@@ -12,12 +12,12 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..analysis.static_pipeline import analyze_sample
-from ..core.auth import User, require_analyst
+from ..core.auth import User, authenticate_websocket, require_analyst
 from ..core.config import settings
 from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
@@ -43,6 +43,16 @@ router = APIRouter(
     tags=["sessions"],
     dependencies=[Depends(require_analyst)],
 )
+
+# Dedicated WebSocket router so WS handshakes authenticate via authenticate_websocket()
+# and close with WS 1008 policy violation instead of HTTP Request dependency injection.
+ws_router = APIRouter(prefix="/sessions", tags=["sessions-ws"])
+
+
+def _session_vnc_path(session_id: str, session: Any | None) -> str:
+    """Return relative authenticated WebSocket proxy path when session has an active WS port."""
+    ws_port = int(getattr(session, "ws_port", 0) or 0) if session is not None else 0
+    return f"/api/v1/sessions/{session_id}/vnc" if ws_port > 0 else ""
 
 # Singleton session manager instance across API lifetime
 _manager: SessionManager | None = None
@@ -185,7 +195,9 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
             "timeout_sec": effective_timeout,
             "manual_stop": bool(req.manual_stop or effective_timeout <= 0),
             "vnc_port": session.ws_port if session.ws_port > 0 else 6080,
-            "vnc_url": f"ws://127.0.0.1:{session.ws_port}" if session.ws_port > 0 else "",
+            "ws_port": session.ws_port if session.ws_port > 0 else 0,
+            "vnc_path": _session_vnc_path(session.session_id, session) if not is_queued else "",
+            "vnc_url": _session_vnc_path(session.session_id, session) if not is_queued else "",
             "events_url": f"/api/v1/sessions/{session.session_id}/events",
             "sample_metadata": {
                 "name": "clean_interactive_vm",
@@ -358,6 +370,7 @@ async def detonate_sample(
                     "extracted_configs": static_result.extracted_configs if static_result else [],
                     "tags": static_result.tags if static_result else [],
                 },
+                "vnc_path": "",
                 "vnc_url": "",
                 "events_url": f"/api/v1/sessions/{session.session_id}/events",
             }
@@ -397,7 +410,9 @@ async def detonate_sample(
                 "extracted_configs": static_result.extracted_configs if static_result else [],
                 "tags": static_result.tags if static_result else [],
             },
-            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "vnc_path": _session_vnc_path(session.session_id, session),
+            "vnc_url": _session_vnc_path(session.session_id, session),
+            "ws_port": session.ws_port,
             "events_url": f"/api/v1/sessions/{session.session_id}/events",
         }
     except FileNotFoundError as err:
@@ -523,6 +538,7 @@ async def detonate_url_endpoint(
                     "matched_rules": [],
                     "tags": static_result.tags,
                 },
+                "vnc_path": "",
                 "vnc_url": "",
                 "events_url": f"/api/v1/sessions/{session.session_id}/events",
             }
@@ -563,7 +579,9 @@ async def detonate_url_endpoint(
                 "extracted_configs": [],
                 "tags": ["url:target", "web:detonation", f"client:{client_mode}", "T1566.002"],
             },
-            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "vnc_path": _session_vnc_path(session.session_id, session),
+            "vnc_url": _session_vnc_path(session.session_id, session),
+            "ws_port": session.ws_port,
             "events_url": f"/api/v1/sessions/{session.session_id}/events",
         }
     except FileNotFoundError as err:
@@ -627,7 +645,9 @@ async def get_session(session_id: str) -> dict[str, Any]:
             "sample_name": resolved_sample_name,
             "sample_hashes": sample_hashes,
             "sample_size_bytes": sample_size,
-            "vnc_url": f"ws://127.0.0.1:{session.ws_port}",
+            "vnc_path": _session_vnc_path(session.session_id, session),
+            "vnc_url": _session_vnc_path(session.session_id, session),
+            "ws_port": session.ws_port,
             "events_count": len(session.events_history),
         }
 
@@ -649,6 +669,7 @@ async def get_session(session_id: str) -> dict[str, Any]:
             "sample_name": entry.sample_name,
             "status": "completed",
             "source": "vault",
+            "vnc_path": "",
             "vnc_url": "",
             "events_count": entry.events_count,
         }
@@ -1488,7 +1509,9 @@ async def detonate_secondary_payload_endpoint(
             "architecture": child_triage.architecture,
             "mime_type": child_triage.mime_type,
         },
-        "vnc_url": f"ws://127.0.0.1:{child_session.ws_port}",
+        "vnc_path": _session_vnc_path(child_session.session_id, child_session),
+        "vnc_url": _session_vnc_path(child_session.session_id, child_session),
+        "ws_port": child_session.ws_port,
         "events_url": f"/api/v1/sessions/{child_session.session_id}/events",
     }
 
@@ -3315,6 +3338,8 @@ async def fork_session_endpoint(
             "branch_name": child.fork_metadata.branch_name if child.fork_metadata else payload.branch_name,
             "vnc_port": child.vnc_port,
             "ws_port": child.ws_port,
+            "vnc_path": _session_vnc_path(child.session_id, child),
+            "vnc_url": _session_vnc_path(child.session_id, child),
             "fork_metadata": child.fork_metadata.to_dict() if child.fork_metadata else None,
         }
     except KeyError:
@@ -4194,6 +4219,103 @@ async def trigger_evasion_trick(
         "trick": trick.model_dump(),
         "summary": session.evasion_radar.get_summary(),
     }
+
+
+@ws_router.websocket("/{session_id}/vnc")
+async def proxy_session_vnc_websocket(
+    websocket: WebSocket,
+    session_id: str,
+) -> None:
+    """Authenticated bidirectional WebSocket proxy to internal guest QEMU RFB WS."""
+    import contextlib
+    import websockets
+
+    user = await authenticate_websocket(websocket)
+    if not user or not user.is_analyst:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
+
+    manager = get_manager()
+    session = manager.get_session(session_id)
+    ws_port = int(getattr(session, "ws_port", 0) or 0) if session is not None else 0
+    if (
+        not session
+        or getattr(getattr(session.status, "state", None), "is_terminal", False)
+        or ws_port <= 0
+    ):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Active VNC session unavailable")
+        return
+
+    raw_protos = websocket.headers.get("sec-websocket-protocol", "")
+    client_protos = [p.strip() for p in raw_protos.split(",") if p.strip()]
+    subprotocols = ["binary"] if "binary" in client_protos else None
+    upstream_url = f"ws://127.0.0.1:{ws_port}"
+
+    upstream = None
+    last_err: Exception | None = None
+    for _ in range(4):
+        try:
+            upstream = await websockets.connect(
+                upstream_url,
+                subprotocols=subprotocols,
+                open_timeout=5.0,
+                max_size=None,
+            )
+            break
+        except (OSError, asyncio.TimeoutError) as exc:
+            last_err = exc
+            await asyncio.sleep(0.25)
+        except Exception as exc:
+            last_err = exc
+            break
+
+    if upstream is None:
+        logger.debug("VNC upstream connect failed for %s (%s): %s", session_id, upstream_url, last_err)
+        await websocket.close(code=1011, reason="Upstream VNC server unavailable")
+        return
+
+    negotiated_subproto = getattr(upstream, "subprotocol", None) or ("binary" if "binary" in client_protos else None)
+    await websocket.accept(subprotocol=negotiated_subproto)
+
+    async def _relay_client_to_upstream() -> None:
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                if msg.get("bytes") is not None:
+                    await upstream.send(msg["bytes"])
+                elif msg.get("text") is not None:
+                    await upstream.send(msg["text"])
+        except WebSocketDisconnect:
+            pass
+
+    async def _relay_upstream_to_client() -> None:
+        async for payload in upstream:
+            if isinstance(payload, (bytes, bytearray)):
+                await websocket.send_bytes(bytes(payload))
+            else:
+                await websocket.send_text(str(payload))
+
+    try:
+        task_c2u = asyncio.create_task(_relay_client_to_upstream())
+        task_u2c = asyncio.create_task(_relay_upstream_to_client())
+        done, pending = await asyncio.wait(
+            [task_c2u, task_u2c],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in (*done, *pending):
+            with contextlib.suppress(BaseException):
+                await task
+    except Exception as exc:
+        logger.debug("VNC WS proxy closed for %s: %s", session_id, exc)
+    finally:
+        with contextlib.suppress(Exception):
+            await upstream.close()
+        with contextlib.suppress(Exception):
+            await websocket.close()
 
 
 

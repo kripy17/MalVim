@@ -13,8 +13,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
+
+from ..core.auth import require_analyst
 
 from ..analysis.archive_extractor import (
     ArchiveExtractor,
@@ -28,7 +30,11 @@ from ..analysis.phishing import compute_favicon_hashes, scan_landing_page
 
 logger = logging.getLogger("malvim.api.analysis")
 
-router = APIRouter(prefix="/analysis", tags=["Complex Analysis"])
+router = APIRouter(
+    prefix="/analysis",
+    tags=["Complex Analysis"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 class PhishingScanRequest(BaseModel):
@@ -256,7 +262,11 @@ async def compare_sessions_differential(
         raise HTTPException(status_code=500, detail=f"Differential analysis failed: {exc}")
 
 
-purple_router = APIRouter(prefix="/purple_team", tags=["Purple Team"])
+purple_router = APIRouter(
+    prefix="/purple_team",
+    tags=["Purple Team"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 @purple_router.get("/catalog", status_code=status.HTTP_200_OK)
@@ -368,7 +378,11 @@ async def run_purple_team_benchmark(payload: PurpleTeamBenchmarkRequest) -> dict
     return report.to_dict()
 
 
-botnet_router = APIRouter(prefix="/botnet", tags=["IoT Botnet"])
+botnet_router = APIRouter(
+    prefix="/botnet",
+    tags=["IoT Botnet"],
+    dependencies=[Depends(require_analyst)],
+)
 
 
 @botnet_router.get("/dictionary", status_code=status.HTTP_200_OK)

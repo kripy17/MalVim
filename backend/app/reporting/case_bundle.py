@@ -25,7 +25,6 @@ from ..telemetry.models import GuestEvent, NetworkSinkEntry
 
 logger = logging.getLogger("malvim.reporting.case_bundle")
 
-DEFAULT_SECRET_KEY = "openware-forensic-integrity-key"
 BUNDLE_VERSION = "1.0"
 
 
@@ -60,7 +59,7 @@ def build_case_bundle(
     if not session_dir.exists():
         raise FileNotFoundError(f"Session directory not found: {session_dir}")
 
-    sk = secret_key or getattr(settings, "BUNDLE_SIGNING_KEY", DEFAULT_SECRET_KEY)
+    sk = secret_key or settings.BUNDLE_SIGNING_KEY
     if output_path is None:
         output_path = session_dir / f"{session_id}.openware"
     output_path = Path(output_path)
@@ -215,7 +214,7 @@ def verify_case_bundle(
             # 2. Verify signature
             files_map = manifest.get("files", {})
             recorded_sig = manifest.get("signature", "")
-            sk = secret_key or getattr(settings, "BUNDLE_SIGNING_KEY", DEFAULT_SECRET_KEY)
+            sk = secret_key or settings.BUNDLE_SIGNING_KEY
             expected_sig = _compute_manifest_signature(files_map, sk)
 
             if recorded_sig != expected_sig:

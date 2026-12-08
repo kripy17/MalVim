@@ -270,6 +270,23 @@ export function getAuthenticatedSseUrl(baseUrl: string): string {
 }
 
 /**
+ * Resolve the authenticated WebSocket URL (`/api/v1/sessions/{id}/vnc`) on the
+ * current origin (`wss:` under HTTPS, `ws:` under HTTP), attaching `?token=<jwt>`
+ * when a JWT bearer token is stored and relying on `HttpOnly` cookie otherwise.
+ */
+export function getAuthenticatedVncUrl(sessionId: string, vncPath?: string): string {
+  if (typeof window === 'undefined' || !sessionId || sessionId === 'standby') {
+    return '';
+  }
+  const cleanPath =
+    vncPath && vncPath.startsWith('/')
+      ? vncPath
+      : `/api/v1/sessions/${encodeURIComponent(sessionId)}/vnc`;
+  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return getAuthenticatedSseUrl(`${wsProto}//${window.location.host}${cleanPath}`);
+}
+
+/**
  * Fetch a protected `/api/v1/...` download endpoint with Authorization/X-API-Key
  * headers and trigger a client-side Blob download without exposing credentials in URLs.
  */
