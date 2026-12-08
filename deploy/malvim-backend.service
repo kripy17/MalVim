@@ -17,7 +17,7 @@ Environment="MALVIM_IMAGE_DIR=/home/kripy/Projects/MalVim/guest/images"
 Environment="MALVIM_VAULT_DB_PATH=/home/kripy/.malvim/vault.db"
 Environment="MALVIM_SESSIONS_DIR=/tmp/malvim/sessions"
 
-ExecStart=/home/kripy/Projects/MalVim/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+ExecStart=/home/kripy/Projects/MalVim/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 Restart=always
 RestartSec=5s
 

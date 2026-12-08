@@ -11,7 +11,9 @@ Conducts deep host environment audits:
 
 from __future__ import annotations
 
+import argparse
 import importlib
+import json
 import logging
 import os
 import shutil
@@ -174,6 +176,27 @@ def run_doctor_checks() -> DoctorReport:
                 status="error",
                 message="qemu-img not found in system PATH",
                 remediation="Install QEMU utils: sudo apt install -y qemu-utils",
+            )
+        )
+
+    socat_bin = shutil.which("socat")
+    if socat_bin:
+        checks.append(
+            DiagnosticCheck(
+                name="Host TCP Relay (socat)",
+                category="network",
+                status="ok",
+                message=f"Found {socat_bin} (SLIRP guestfwd C2 relay ready)",
+            )
+        )
+    else:
+        checks.append(
+            DiagnosticCheck(
+                name="Host TCP Relay (socat)",
+                category="network",
+                status="error",
+                message="socat not found in system PATH (required for QEMU SLIRP guestfwd C2 interception)",
+                remediation="sudo apt install -y socat",
             )
         )
 
@@ -370,6 +393,13 @@ def print_doctor_report(report: DoctorReport) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="OpenWare host self-diagnostic check")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report to stdout")
+    args = parser.parse_args()
+
     rep = run_doctor_checks()
-    print_doctor_report(rep)
+    if args.json:
+        print(json.dumps(rep.to_dict(), indent=2))
+    else:
+        print_doctor_report(rep)
     sys.exit(0 if rep.errors_count == 0 else 1)

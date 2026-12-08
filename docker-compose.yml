@@ -17,10 +17,14 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=8000
-      - PYTHONPATH=/app
+      - PYTHONPATH=/app/backend:/app
       - MALVIM_IMAGE_DIR=/app/guest/images
       - MALVIM_VAULT_DB_PATH=/var/lib/openware/vault/vault.db
       - MALVIM_SESSIONS_DIR=/tmp/malvim/sessions
+      - MALVIM_AUTH_ENABLED=${MALVIM_AUTH_ENABLED:-true}
+      - MALVIM_ADMIN_API_KEY=${MALVIM_ADMIN_API_KEY:-change-me-admin-key}
+      - MALVIM_ANALYST_API_KEY=${MALVIM_ANALYST_API_KEY:-change-me-analyst-key}
+      - MALVIM_JWT_SECRET=${MALVIM_JWT_SECRET:-change-me-jwt-secret-32bytes-minimum}
     devices:
       - "/dev/kvm:/dev/kvm"
     cap_add:

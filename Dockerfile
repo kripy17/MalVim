@@ -27,14 +27,15 @@ FROM python:3.12-slim AS runtime
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/app \
+    PYTHONPATH=/app/backend:/app \
     PORT=8000 \
     HOST=0.0.0.0 \
     MALVIM_IMAGE_DIR=/app/guest/images \
     MALVIM_VAULT_DB_PATH=/var/lib/openware/vault/vault.db \
-    MALVIM_SESSIONS_DIR=/tmp/malvim/sessions
+    MALVIM_SESSIONS_DIR=/tmp/malvim/sessions \
+    MALVIM_AUTH_ENABLED=true
 
-# Install system dependencies: QEMU multi-arch, KVM utils, OCR, PCAP tools
+# Install system dependencies: QEMU multi-arch, KVM utils, OCR, PCAP, SLIRP socat relay, ISO/ext4 tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     qemu-system-x86 \
     qemu-system-arm \
@@ -43,6 +44,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ovmf \
     libpcap-dev \
     tcpdump \
+    socat \
+    genisoimage \
+    e2fsprogs \
     curl \
     tesseract-ocr \
     ca-certificates \
@@ -78,4 +82,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -f http://127.0.0.1:8000/health || exit 1
 
-ENTRYPOINT ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

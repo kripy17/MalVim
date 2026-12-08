@@ -18,11 +18,11 @@ flowchart TD
         IntelView["Threat Intel Hub: IOC Cross-Search, EDL Blocklist Feed Preview, C2 Port Analytics"]
     end
 
-    subgraph Host["Host Hypervisor Platform (FastAPI + Python 3.12 + Linux Userspace KVM)"]
-        Gateway["REST & SSE API Gateway (/api/v1/sessions, /api/v1/intel, /api/v1/vault)"]
+    subgraph Host["Host Hypervisor Platform (Single-Worker FastAPI + Python 3.12 + Linux Userspace KVM)"]
+        Gateway["REST & SSE API Gateway (/api/v1/sessions, /api/v1/intel, /api/v1/vault · RBAC)"]
         Controller["Hypervisor Controller (QMP savevm/loadvm, COW qcow2 Storage Engine)"]
-        Virtio["VirtIO Serial Demuxer (UNIX Domain Socket Line-Delimited JSON Stream)"]
-        GhostC2["Ghost C2 Mirage Engine (DNS Sinkhole Router & Synthetic TLS Responders)"]
+        Virtio["VirtIO Serial Demuxer (UNIX Domain Socket Telemetry + strace -f + /proc/<pid>/mem)"]
+        GhostC2["Ghost C2 Mirage Engine (SLIRP guestfwd via socat, DNS Sinkhole & TLS Responders)"]
         Unhollower["PE Memory Un-Hollower (Section Realignment & Checksum Recalculation)"]
         RatEngine["RAT Config Extractor (Static & In-Memory Regex Decoders for Top 10 Families)"]
         HoneyVault["Honey-Vault Engine (Canary Credential Access Inspector & Zero FP Alerting)"]
@@ -32,11 +32,11 @@ flowchart TD
         Packager["Forensic Case Packager (.openware & Splunk/Sentinel/Cortex SOAR Dispatch)"]
     end
 
-    subgraph Guest["Sandboxed Guest Virtual Machine (Alpine Linux / Ubuntu / Windows 10)"]
-        Kernel["QEMU Micro-VM (/dev/vda COW Overlay, Dell OptiPlex Hardware Masquerade)"]
-        Sysmon["In-Guest Monitor Agent (Auditd / Sysmon / Inotify / /proc Scanner)"]
+    subgraph Guest["Sandboxed Guest VM (linux_alpine 512M / linux_ubuntu 1024M / windows_10 4096M q35)"]
+        Kernel["QEMU Micro-VM (/dev/vda COW Overlay, 9p Unmount & Workstation Cloaking)"]
+        Sysmon["In-Guest Monitor Agent (strace -f / Inotify / Sysmon / /proc/<pid>/mem Dumper)"]
         Canaries["Honey-Vault Decoys (.aws/credentials, Chrome Login Data, KeePass, Wallets)"]
-        TargetPayload["Detonated Binary (.exe, .elf, .sh, .py, .apk) OR Phishing URL"]
+        TargetPayload["Detonated Binary (.exe, .elf, .sh, .py, .apk) OR URL (Chromium / surf)"]
     end
 
     UI <-->|"Sub-50ms RFB WebSocket (:6080)"| Kernel
@@ -68,8 +68,12 @@ flowchart TD
 * **Detonation Console Streaming**: Detonation output is captured via VirtIO and piped into the interactive Guest Shell with full ANSI color decoding and 1-click forensic triage toolbars (`ls /tmp`, `ps aux`, `netstat`, `tasklist`, `schtasks`).
 
 ### Pillar 2: Copy-on-Write (COW) Hypervisor Manager & 400ms Micro-Checkpoints
-* **Rootless Userspace Operation**: QEMU runs completely in unprivileged userspace using direct KVM hardware acceleration (`/dev/kvm`). Zero root or sudo daemon requirements.
-* **Instant Ephemeral Overlays**: Golden base OS images (`base_linux.qcow2`, `base_win10.qcow2`) are strictly read-only (`chmod 0444`). Every detonation spawns an ephemeral qcow2 COW overlay:
+* **Rootless Userspace Operation**: QEMU runs completely in unprivileged userspace using direct KVM hardware acceleration (`/dev/kvm`) alongside host `socat` for SLIRP `guestfwd` transparent all-IP C2 interception. The FastAPI gateway runs as a **single Uvicorn worker** (`--workers 1`) because `SessionManager._sessions`, QMP control sockets, and dynamic port allocations are managed in-process.
+* **Guest OS Profiles**:
+  * `linux_alpine` (`512` MB RAM default): X11 + Openbox + Chromium GUI desktop with `strace -f` syscall tracing on detonations and dropped payloads.
+  * `linux_ubuntu` (`1024` MB RAM default): `cloud-init` seed ISO (`cidata_ubuntu.iso`) + X11 + Openbox + WebKitGTK `surf` browser + `strace -f` syscall tracing.
+  * `windows_10` (`4096` MB enforced RAM, `-machine q35`): Offline Windows guest image.
+* **Instant Ephemeral Overlays**: Golden base OS images (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`) are strictly read-only (`chmod 0444`). Every detonation spawns an ephemeral qcow2 COW overlay:
   ```bash
   qemu-img create -f qcow2 -b /images/base_linux.qcow2 -F qcow2 /tmp/sessions/{id}/overlay.qcow2
   ```
@@ -77,7 +81,8 @@ flowchart TD
 
 ### Pillar 3: Out-of-Band VirtIO Telemetry Tap
 * **Zero TCP/IP Dependency**: In-guest telemetry avoids virtual network stacks entirely. Malware with kernel or root privileges that disables network adapters, poisons DNS, or blocks local ports cannot silence the out-of-band VirtIO serial port (`/dev/virtio-ports/malvim.agent` on Linux, `\\.\Global\malvim.agent` on Windows).
-* **Line-Delimited JSON Demuxer**: Host listens on an isolated UNIX domain socket (`/tmp/sessions/{id}/agent.sock`), streaming structured telemetry events (`process`, `file`, `network`, `syscall`, `rwx_memory`) with nanosecond timestamps.
+* **Line-Delimited JSON Demuxer & Syscall/Memory Capture**: Host listens on an isolated UNIX domain socket (`/tmp/sessions/{id}/agent.sock`), streaming structured telemetry events (`process`, `file`, `network`, `syscall`, `rwx_memory`) enriched by in-guest `strace -f` detonation tracing and real `/proc/<pid>/mem` VirtIO memory dumps.
+* **Stealth Cloaking**: Following guest bootstrap, the Linux agent unmounts `9p` host-share mounts and seeds realistic workstation artifacts (`~/.config/chromium`, `~/Documents`) before payload execution.
 
 ### Pillar 4: Direct Guest Access Bridges (Loopback RDP & SSH)
 * **Windows Native RDP Bridge**: Guest port 3389 forwarded to host loopback `127.0.0.1:{rdp_port}` (default 33890). Provides a 1-click `[ 🖥️ Download .RDP Profile ]` action for native 60 FPS remote desktop control via `mstsc.exe` or Remmina.
@@ -175,7 +180,7 @@ sequenceDiagram
         Radar-->>API: Evasion Thwarted! Log Hypervisor Mitigation
     end
 
-    API->>UI: Real-Time SSE Stream (/sessions/{id}/stream)
+    API->>UI: Real-Time SSE Stream (/api/v1/sessions/{id}/events)
     UI->>Analyst: Display #honey-vault-alert & Evasion Scorecard
 
     opt Time-Travel What-If Branching
@@ -228,10 +233,11 @@ stateDiagram-v2
 
 ## 5. Security & Isolation Boundaries
 
-1. **Rootless Userspace KVM**: The entire hypervisor daemon, virtual machine processes, and API gateway execute as an unprivileged host user. Zero setuid binaries or sudo privileges are permitted.
-2. **Virtual Network Isolation**: Virtual bridge `192.168.100.1` has zero physical Internet routes. Outbound traffic is safely terminated into the local Ghost C2 Mirage Engine and Suricata IDS sinks.
-3. **Out-of-Band VirtIO Separation**: Control commands and telemetry streaming run exclusively across dedicated VirtIO serial character devices and host UNIX domain sockets, isolating management traffic from in-guest network observation.
-4. **Zero-Leakage Guarantee**: Samples, memory dumps, decrypted C2 payloads, and telemetry never leave the analyst's local machine or private network.
+1. **Rootless Userspace KVM & Single-Worker Orchestration**: The hypervisor orchestrator, virtual machine processes, and single-worker Uvicorn API gateway (`--workers 1`) execute as an unprivileged host user with zero setuid/root daemons.
+2. **Enforced SOC Authentication & Credential Hygiene**: With `MALVIM_AUTH_ENABLED=true`, `/api/v1/sessions` and `/api/v1/intel` require `X-API-Key`, `Authorization: Bearer <jwt>`, or signed `HttpOnly` cookie `openware_access_token` (minted by `POST /api/v1/system/token`). Browser exports use authenticated `fetch()` Blob downloads, `?api_key=` query parameters are rejected (`401`), and `?token=<jwt>` is restricted to read-only `GET` `/events`, `/screenshot`, and `/report.html`.
+3. **Virtual Network Isolation**: SLIRP `guestfwd` (`socat` TCP relay) + guest `iptables` NAT cleanly trap all outbound VM DNS/HTTP/raw-TCP egress into the host Ghost C2 Mirage Engine and Suricata IDS sinks with zero physical Internet routing.
+4. **Out-of-Band VirtIO Separation**: Control commands, `strace -f` streams, and `/proc/<pid>/mem` memory dumps travel exclusively over dedicated VirtIO serial devices and host UNIX domain sockets.
+5. **Zero-Leakage Guarantee**: Samples, memory dumps, decrypted C2 payloads, and telemetry never leave the analyst's local host or air-gapped network.
 
 ---
 

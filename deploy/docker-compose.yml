@@ -22,10 +22,10 @@ services:
       - MALVIM_VAULT_DB_PATH=/app/data/vault.db
       - MALVIM_SESSIONS_DIR=/tmp/malvim/sessions
       - MALVIM_MAX_CONCURRENT_SESSIONS=16
-      - MALVIM_AUTH_ENABLED=true
-      - MALVIM_ADMIN_API_KEY=openware-admin-secret-key
-      - MALVIM_ANALYST_API_KEY=openware-analyst-secret-key
-      - MALVIM_JWT_SECRET=malvim-soc-jwt-secret-token-32bytes-hex
+      - MALVIM_AUTH_ENABLED=${MALVIM_AUTH_ENABLED:-true}
+      - MALVIM_ADMIN_API_KEY=${MALVIM_ADMIN_API_KEY:-change-me-admin-key}
+      - MALVIM_ANALYST_API_KEY=${MALVIM_ANALYST_API_KEY:-change-me-analyst-key}
+      - MALVIM_JWT_SECRET=${MALVIM_JWT_SECRET:-change-me-jwt-secret-32bytes-minimum}
     cap_add:
       - NET_ADMIN
       - SYS_PTRACE

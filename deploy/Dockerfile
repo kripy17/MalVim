@@ -25,8 +25,11 @@ LABEL maintainer="OpenWare Project <maintainers@openware.org>"
 LABEL description="OpenWare Autonomous Malware Analysis Appliance"
 
 WORKDIR /app
+ENV PYTHONPATH=/app/backend:/app \
+    PYTHONUNBUFFERED=1 \
+    MALVIM_AUTH_ENABLED=true
 
-# Install QEMU hypervisor, networking tools, libmagic, and Nginx reverse proxy
+# Install QEMU hypervisor, networking tools, libmagic, ISO/ext4 tools, and Nginx reverse proxy
 RUN apt-get update && apt-get install -y --no-install-recommends \
     qemu-system-x86 \
     qemu-utils \
@@ -36,11 +39,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iptables \
     procps \
     socat \
+    genisoimage \
+    e2fsprogs \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python backend dependencies
-COPY pyproject.toml requirements*.txt ./
-RUN pip install --no-cache-dir uvicorn fastapi pydantic pyjwt psutil duckdb python-multipart httpx pytest websockets 2>/dev/null || true
+# Install complete Python backend dependencies cleanly
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend application source code
 COPY backend/ /app/backend/

@@ -65,11 +65,11 @@ flowchart TD
         Chef["GCHQ CyberChef Studio (350+ Cryptographic Operations Vendored Client-Side)"]
     end
 
-    subgraph Host["Host Hypervisor Platform (FastAPI + Python 3.12 + Userspace KVM)"]
-        Gateway["REST & SSE API Gateway (/api/v1/sessions, /api/v1/intel, /api/v1/vault)"]
+    subgraph Host["Host Hypervisor Platform (FastAPI Single-Worker + Python 3.12 + Userspace KVM)"]
+        Gateway["REST & SSE API Gateway (/api/v1/sessions, /api/v1/intel, /api/v1/vault · RBAC Enforced)"]
         Controller["Hypervisor Controller (QMP savevm/loadvm, COW qcow2 Manager)"]
-        VirtioTap["VirtIO Serial Demuxer (Line-Delimited JSON Telemetry Tap)"]
-        GhostC2["Ghost C2 Mirage Engine (DNS Sinkhole Router & Synthetic TLS Responders)"]
+        VirtioTap["VirtIO Serial Demuxer (Line-Delimited JSON Telemetry + strace -f + /proc/<pid>/mem)"]
+        GhostC2["Ghost C2 Mirage Engine (SLIRP guestfwd via socat, DNS Sinkhole & TLS Responders)"]
         Unhollower["PE Memory Un-Hollower (Section Realignment & Checksum Recalculation)"]
         RatEngine["RAT Config Buster (Static & In-Memory Decoders for Top 10 Families)"]
         HoneyVault["Honey-Vault Engine (Canary Credential Access Inspector)"]
@@ -79,11 +79,11 @@ flowchart TD
         Packager["Forensic Case Packager (.openware & Splunk/Sentinel/Cortex SOAR Dispatch)"]
     end
 
-    subgraph Guest["Sandboxed Guest Virtual Machine (Alpine Linux / Ubuntu / Windows 10)"]
-        Kernel["QEMU Micro-VM (/dev/vda COW Overlay, Hardware Masquerade)"]
-        Sysmon["In-Guest Monitor Agent (Auditd / Sysmon / Inotify / /proc scanner)"]
+    subgraph Guest["Sandboxed Guest Virtual Machine (linux_alpine 512M / linux_ubuntu 1024M / windows_10 4096M q35)"]
+        Kernel["QEMU Micro-VM (/dev/vda COW Overlay, 9p Unmount & Workstation Cloaking)"]
+        Sysmon["In-Guest Monitor Agent (strace -f / Inotify / Sysmon / /proc/<pid>/mem Dumper)"]
         Canaries["Honey-Vault Decoys (.aws/credentials, Chrome Login Data, KeePass, Wallets)"]
-        TargetPayload["Detonated Binary (.exe, .elf, .sh, .py, .apk) OR Phishing URL"]
+        TargetPayload["Detonated Binary (.exe, .elf, .sh, .py, .apk) OR URL (Chromium / surf)"]
     end
 
     UI <-->|"Sub-50ms RFB WebSocket (:6080)"| Kernel
@@ -196,17 +196,31 @@ MalVim provides 11 dedicated, production-hardened workspaces engineered for the 
 
 ---
 
+### Guest OS Profiles, Tracing & Cloaking
+* **`linux_alpine`** (`512` MB RAM default): X11 + Openbox + Chromium GUI desktop with live `strace -f` syscall tracing on detonations and dropped payloads.
+* **`linux_ubuntu`** (`1024` MB RAM default): `cloud-init` seed ISO (`cidata_ubuntu.iso`) + X11 + Openbox + non-snap WebKitGTK `surf` browser + `strace -f` syscall tracing.
+* **`windows_10`** (`4096` MB enforced RAM, `-machine q35`): Offline air-gapped Windows guest profile with VirtIO serial harness.
+* **In-Flight Memory & Stealth**: Real `/proc/<pid>/mem` VirtIO memory dumps feed RWX carving and hex inspection, while Linux guests unmount bootstrap `9p` shares post-launch and populate realistic workstation artifacts (`~/.config/chromium`, `~/Documents`).
+
+---
+
 ## ⚙️ Configuration & Environment Variables
 
-MalVim supports flexible runtime configuration via environment variables:
+MalVim enforces SOC RBAC authentication by default (`MALVIM_AUTH_ENABLED=true`):
+* **Dual-Mode Credentials**: Authenticate via `X-API-Key` header or `Authorization: Bearer <jwt>` issued by `POST /api/v1/system/token` (which also sets a signed `HttpOnly` cookie `openware_access_token` scoped to `/api/v1`).
+* **Auth-Safe Streaming & Exports**: Frontend downloads use authenticated `fetch()` Blob URLs. Raw `?api_key=` query parameters are rejected (`401`), while `?token=<jwt>` query auth is restricted strictly to read-only `GET` `/events`, `/screenshot`, and `/report.html` routes.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `OPENWARE_CORS_ORIGINS` | *(localhost / 127.0.0.1)* | Comma-separated list of permitted CORS origins (e.g. `http://localhost:5173,https://soc.corp.internal`). Set to `*` for open development. |
-| `MALVIM_ADMIN_API_KEY` | `ow_admin_secret_key_change_me` | Secret token required for administrative API operations (database pruning, batch deletions, cluster worker controls). Passed via `X-API-Key` header. |
-| `MALVIM_ANALYST_API_KEY` | `ow_analyst_secret_key_change_me` | Secret token required for standard analyst actions (sample detonation, SIEM dispatch, report generation). Passed via `X-API-Key` header. |
-| `MALVIM_TEST_AUTH_BYPASS` | `0` | When set to `"1"`, enables authentication bypass for local testing and CI/CD pipelines. |
-| `MALVIM_DATA_DIR` | `/tmp/malvim` | Base directory for ephemeral COW overlays, session directories, logs, and Root CA storage. |
+| `OPENWARE_CORS_ORIGINS` | *(localhost / 127.0.0.1)* | Comma-separated list of permitted CORS origins (e.g. `http://localhost:5173,https://soc.corp.internal`). |
+| `MALVIM_AUTH_ENABLED` | `true` | Enables strict `X-API-Key` / Bearer JWT / `HttpOnly` cookie enforcement across API routers. |
+| `MALVIM_ADMIN_API_KEY` | *(override in env)* | Admin secret for vault/cluster administration and RBAC key management (`X-API-Key`). |
+| `MALVIM_ANALYST_API_KEY` | *(override in env)* | Analyst secret for detonation, telemetry inspection, and Threat Intel exports (`X-API-Key`). |
+| `MALVIM_JWT_SECRET` | *(override in env)* | HMAC secret used to sign JWT Bearer tokens and `AuditLogger` entries. |
+| `MALVIM_TEST_AUTH_BYPASS` | `0` | When set to `"1"`, enables auth bypass for isolated local/CI test runs only. |
+| `MALVIM_IMAGE_DIR` | `./guest/images` | Directory containing read-only (`0444`) golden `*.qcow2` base images. |
+| `MALVIM_VAULT_DB_PATH` | `~/.malvim/vault.db` | Persistent SQLite Threat Vault database path. |
+| `MALVIM_SESSIONS_DIR` | `/tmp/malvim/sessions` | Ephemeral per-session directory for qcow2 COW overlays, sockets, and PCAPs. |
 
 ---
 
@@ -238,8 +252,21 @@ For automated SOAR playbooks, SIEM webhook responders, and CI/CD binary verifica
 ### System Prerequisites
 * **Operating System**: Linux (Ubuntu 22.04+, Debian 12+, Arch Linux, Fedora)
 * **Virtualization**: `/dev/kvm` accessible to your user (`sudo usermod -aG kvm $USER`)
-* **Core Binaries**: `qemu-system-x86_64`, `qemu-img`
+* **Core Binaries**: `qemu-system-x86_64`, `qemu-img`, `socat` (required for SLIRP `guestfwd` all-IP C2 interception), plus `genisoimage` & `debugfs` (`e2fsprogs`) for guest image builds
 * **Runtimes**: Python 3.12+, Node.js 20+
+
+### Local Host Self-Diagnostic & Launch
+Verify host readiness (`KVM`, `QEMU`, `socat`, `SQLite WAL`, ports):
+
+```bash
+PYTHONPATH=backend .venv/bin/python -m app.cli.doctor --json
+```
+
+Launch the FastAPI backend as a **single worker** (`SessionManager._sessions`, QMP sockets, and dynamic port allocations are in-process):
+
+```bash
+PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
 
 ### 1-Command Development Setup
 Clone the repository and launch both the FastAPI backend and React frontend concurrently:
@@ -261,17 +288,17 @@ Navigate to `http://localhost:5173` to access the MalVim Analyst Cockpit.
 MalVim enforces strict test-driven development, continuous integration, and zero-regression testing:
 
 ```bash
-# 1. Run complete backend test suite (475 passed, 100% success)
-PYTHONPATH=backend pytest backend/tests/ -q
+# 1. Run complete backend test suite
+PYTHONPATH=backend .venv/bin/pytest backend/tests/ -q
 
-# 2. Run live 6-stage E2E detonation smoke test
-PYTHONPATH=backend python scripts/verify_e2e_detonation.py
+# 2. Run host diagnostic self-check
+PYTHONPATH=backend .venv/bin/python -m app.cli.doctor --json
 
 # 3. Run production frontend TypeScript & Vite build
 npm --prefix frontend run build
 
-# 4. Run automated multi-page health & console audit across all 11 routes
-node scripts/audit_all_pages_health.cjs
+# 4. Run appliance deployment validation check
+./scripts/setup_appliance.sh --check-only
 ```
 
 ---
