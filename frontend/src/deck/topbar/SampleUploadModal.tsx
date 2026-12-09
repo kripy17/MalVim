@@ -222,6 +222,7 @@ export const SampleUploadModal: React.FC<SampleUploadModalProps> = ({
   const [timeoutSec, setTimeoutSec] = useState<number>(300);
   const [isManualStop, setIsManualStop] = useState<boolean>(false);
   const [enableNetwork, setEnableNetwork] = useState<boolean>(true);
+  const [traceMode, setTraceMode] = useState<'strace' | 'tracerless'>('strace');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<boolean>(false);
@@ -602,6 +603,7 @@ echo "[+] Exfiltration payload executed."
             timeout_sec: isManualStop ? 0 : timeoutSec,
             manual_stop: isManualStop,
             enable_network: enableNetwork,
+            trace_mode: traceMode,
             ram_mb: ramMb,
             smp_cores: 2,
           }),
@@ -622,6 +624,9 @@ echo "[+] Exfiltration payload executed."
         formData.append('timeout_sec', (isManualStop ? 0 : timeoutSec).toString());
         formData.append('manual_stop', isManualStop ? 'true' : 'false');
         formData.append('enable_network', enableNetwork ? 'true' : 'false');
+        if (detonationMode === 'file') {
+          formData.append('trace_mode', traceMode);
+        }
         formData.append('ram_mb', ramMb.toString());
         formData.append('smp_cores', '2');
 
@@ -1588,6 +1593,20 @@ echo "[+] Exfiltration payload executed."
                   )}
                 </button>
               </div>
+              {detonationMode !== 'url' && (
+                <label className="flex items-center gap-2 mt-2 cursor-pointer select-none" title="Omit ptrace/strace so TracerPid stays 0 while kernel Netlink + fanotify record telemetry">
+                  <input
+                    id="checkbox-tracerless-mode"
+                    type="checkbox"
+                    checked={traceMode === 'tracerless'}
+                    onChange={(e) => setTraceMode(e.target.checked ? 'tracerless' : 'strace')}
+                    className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-0 focus:ring-offset-0 h-3.5 w-3.5 accent-cyan-500 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-mono text-slate-300 leading-tight">
+                    Tracerless Mode (Anti-Debug / <span className="text-cyan-400">TracerPid=0</span>)
+                  </span>
+                </label>
+              )}
             </div>
           </div>
 

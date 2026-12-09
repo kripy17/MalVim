@@ -102,11 +102,12 @@ def test_cloaking_user_artifacts_and_zero_honey_vault_false_positives() -> None:
         assert "Bookmarks" in content
         assert "Preferences" in content
 
-    assert "local-hostname: ws-eng-04" in cidata_py
+    assert "local-hostname: eng-" in cidata_py
     assert "local-hostname: malvim-ubuntu" not in cidata_py
-    assert b"local-hostname: ws-eng-04" in iso_bytes
+    assert b"local-hostname: eng-" in iso_bytes
     assert b"sprint_notes_q4.md" in iso_bytes
-    assert "ws-dev-01" in launcher
+    assert 'HOST_PREFIX="ws"' in launcher
+    assert 'HOST_PREFIX="eng"' in launcher
     assert "/etc/machine-id" in launcher
 
     # Benign user artifacts and pre-seeded browser files must never trip Honey-Vault canaries

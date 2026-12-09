@@ -51,12 +51,12 @@ def test_windows_qemu_hardware_args():
     assert "hv_vapic" in cpu_val
     assert "hv_time" in cpu_val
 
-    # Anti-Sandbox Cloaking Dell OptiPlex & AMI BIOS strings
+    # Anti-Sandbox Cloaking diversified OEM & BIOS strings
     assert "-smbios" in args
     smbios_values = [args[i + 1] for i, arg in enumerate(args) if arg == "-smbios"]
-    assert any("American Megatrends Inc." in s for s in smbios_values)
-    assert any("OptiPlex 7090" in s for s in smbios_values)
-    assert any("0XG59M" in s for s in smbios_values)
+    assert any(v in s for s in smbios_values for v in ("American Megatrends Inc.", "LENOVO", "HP"))
+    assert any(p in s for s in smbios_values for p in ("OptiPlex 7090", "ThinkCentre M920q", "EliteDesk 800 G6"))
+    assert any(b in s for s in smbios_values for b in ("0XG59M", "313B", "870C"))
 
     # Display & VirtIO Channels
     assert "-vga" in args

@@ -9,28 +9,36 @@
 echo "[malvim_agent] Launcher started (PID $$)..."
 export HOME=/root
 
-# Anti-sandbox workstation identity cloaking (non-sandbox hostname, persistent machine-id, realistic user artifacts)
-CUR_HOST=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "")
-case "$CUR_HOST" in
-    ""|localhost|alpine|*malvim*|*sandbox*)
-        TARGET_HOST="ws-dev-01"
-        if grep -qi "ubuntu" /etc/os-release 2>/dev/null; then
-            TARGET_HOST="ws-eng-04"
-        fi
-        printf "%s\n" "$TARGET_HOST" > /etc/hostname 2>/dev/null || true
-        hostname "$TARGET_HOST" 2>/dev/null || true
-        if [ -f /etc/hosts ] && ! grep -q "$TARGET_HOST" /etc/hosts 2>/dev/null; then
-            printf "127.0.0.1\t%s localhost\n" "$TARGET_HOST" >> /etc/hosts 2>/dev/null || true
-        fi
-        ;;
-esac
+# Dynamic per-boot workstation identity cloaking (unique random hostname & machine-id per VM boot)
+if [ ! -f /run/malvim-identity.initialized ]; then
+    RAND_HEX=$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\n' | head -c 6)
+    if [ "${#RAND_HEX}" -ne 6 ]; then
+        RAND_HEX=$(printf '%06x' "$$")
+    fi
+    HOST_PREFIX="ws"
+    if grep -qi "ubuntu" /etc/os-release 2>/dev/null; then
+        HOST_PREFIX="eng"
+    fi
+    TARGET_HOST="${HOST_PREFIX}-${RAND_HEX}"
+    printf "%s\n" "$TARGET_HOST" > /etc/hostname 2>/dev/null || true
+    hostname "$TARGET_HOST" 2>/dev/null || true
+    command -v hostnamectl >/dev/null 2>&1 && hostnamectl set-hostname "$TARGET_HOST" 2>/dev/null || true
+    if [ -f /etc/hosts ]; then
+        sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts 2>/dev/null || true
+        printf "127.0.1.1\t%s\n" "$TARGET_HOST" >> /etc/hosts 2>/dev/null || true
+    else
+        printf "127.0.0.1\tlocalhost\n127.0.1.1\t%s\n" "$TARGET_HOST" > /etc/hosts 2>/dev/null || true
+    fi
 
-if [ ! -s /etc/machine-id ] || grep -qE '^0+$' /etc/machine-id 2>/dev/null; then
-    printf "c4a79e1b3d204f8a9c61e5b2703f8a14\n" > /etc/machine-id 2>/dev/null || true
-fi
-mkdir -p /var/lib/dbus 2>/dev/null || true
-if [ ! -s /var/lib/dbus/machine-id ] && [ -s /etc/machine-id ]; then
-    cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
+    RAND_MID=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\n' | head -c 32)
+    if [ "${#RAND_MID}" -eq 32 ]; then
+        printf "%s\n" "$RAND_MID" > /etc/machine-id 2>/dev/null || true
+    fi
+    mkdir -p /var/lib/dbus 2>/dev/null || true
+    if [ -s /etc/machine-id ]; then
+        cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
+    fi
+    touch /run/malvim-identity.initialized 2>/dev/null || true
 fi
 
 _seed_user_home() {

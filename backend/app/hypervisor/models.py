@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 class SessionState(str, Enum):
@@ -93,10 +93,13 @@ class SessionConfig:
     os_profile: OSProfile = OSProfile.LINUX_ALPINE
     record_replay_mode: str = "disabled"
     replay_file: Path | None = None
+    trace_mode: Literal["strace", "tracerless"] = "strace"
 
     def __post_init__(self) -> None:
         if self.ram_mb is None or self.ram_mb <= 0:
             self.ram_mb = recommended_ram_mb_for_profile(self.os_profile)
+        if self.trace_mode not in ("strace", "tracerless"):
+            self.trace_mode = "strace"
 
 
 @dataclass
@@ -164,5 +167,6 @@ class SessionStatus:
     parent_session_id: str | None = None
     fork_metadata: dict[str, Any] | None = None
     sample_name: str | None = None
+    trace_mode: str = "strace"
     queue_position: int = 0
     queue_reason: str | None = None

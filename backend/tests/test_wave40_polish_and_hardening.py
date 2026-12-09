@@ -118,5 +118,5 @@ def test_windows10_offline_qemu_builder_and_golden_image_permissions(tmp_path: P
     assert "-machine q35" in joined
     assert "hv_relaxed" in joined
     assert "hv_time" in joined
-    assert 'manufacturer="Dell Inc."' in joined
+    assert any(m in joined for m in ('manufacturer="Dell Inc."', 'manufacturer="LENOVO"', 'manufacturer="HP"'))
     assert "-smp" in joined

@@ -65,8 +65,8 @@ def test_hypervisor_hardware_masking_and_fingerprint_randomization(temp_session_
     assert f"serial={session.drive_serial}" in args_str
     assert f"asset=\"{session.asset_tag}\"" in args_str
     assert f"-uuid {session.vm_uuid}" in args_str
-    assert "OptiPlex 7090" in args_str
-    assert "American Megatrends Inc." in args_str
+    assert any(p in args_str for p in ("OptiPlex 7090", "ThinkCentre M920q", "EliteDesk 800 G6"))
+    assert any(v in args_str for v in ("American Megatrends Inc.", "LENOVO", "HP"))
 
 
 def test_floss_stack_strings_mov_sequence():

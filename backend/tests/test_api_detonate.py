@@ -151,7 +151,7 @@ def test_windows_qemu_args_composition(temp_detonate_env):
     assert "hv_vendor_id=null" in args_str
     assert "kvm=off" in args_str
     assert "-smbios" in args
-    assert "OptiPlex 7090" in args_str
+    assert any(p in args_str for p in ("OptiPlex 7090", "ThinkCentre M920q", "EliteDesk 800 G6"))
     assert "-kernel" not in args
     assert "-initrd" not in args
     assert "virtio-9p-pci" not in args_str

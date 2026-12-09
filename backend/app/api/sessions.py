@@ -103,6 +103,17 @@ def _normalize_os_profile(raw_profile: Any, default: str = "linux_alpine") -> st
     return text or default
 
 
+def _normalize_trace_mode(raw_mode: str | None) -> str:
+    """Validate and normalize requested telemetry trace mode."""
+    val = (raw_mode or "strace").strip().lower()
+    if val not in ("strace", "tracerless"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid trace_mode '{raw_mode}'. Allowed: ['strace', 'tracerless']",
+        )
+    return val
+
+
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
     os_profile: str = Field(default="linux_alpine")
@@ -113,6 +124,7 @@ class CreateSessionRequest(BaseModel):
     enable_kvm: bool = True
     enable_virtio: bool = True
     enable_network: bool = True
+    trace_mode: str = Field(default="strace")
 
 
 class ExtendSessionRequest(BaseModel):
@@ -151,6 +163,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
     if profile_enum in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11):
         resolved_ram = max(resolved_ram, 2048)
 
+    resolved_trace_mode = _normalize_trace_mode(req.trace_mode)
     session_id = req.session_id or f"sess_clean_{int(time.time() * 1000):x}"
     config = SessionConfig(
         session_id=session_id,
@@ -163,6 +176,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         enable_network=req.enable_network,
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
+        trace_mode=resolved_trace_mode,
     )
     try:
         session = await manager.create_session(config)
@@ -191,6 +205,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
             "queue_position": session.status.queue_position,
             "reason": session.status.queue_reason,
             "os_profile": profile_enum.value,
+            "trace_mode": resolved_trace_mode,
             "ram_mb": resolved_ram,
             "timeout_sec": effective_timeout,
             "manual_stop": bool(req.manual_stop or effective_timeout <= 0),
@@ -220,11 +235,13 @@ async def detonate_sample(
     smp_cores: int = Form(2),
     enable_network: bool = Form(True),
     os_profile: str = Form("linux_alpine"),
+    trace_mode: str = Form("strace"),
     archive_password: str | None = Form(None),
     selected_entry: str | None = Form(None),
     user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
+    resolved_trace_mode = _normalize_trace_mode(trace_mode)
     manager = get_manager()
     session_id = f"sess_det_{int(time.time() * 1000):x}"
     session_dir = manager.sessions_dir / session_id
@@ -306,6 +323,7 @@ async def detonate_sample(
         enable_network=enable_network,
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
+        trace_mode=resolved_trace_mode,
     )
 
     try:
@@ -356,6 +374,7 @@ async def detonate_sample(
                 "timeout_sec": effective_timeout,
                 "manual_stop": bool(manual_stop or effective_timeout <= 0),
                 "os_profile": profile_enum.value,
+                "trace_mode": resolved_trace_mode,
                 "preflight_report": preflight_report,
                 "sample_metadata": {
                     "name": static_result.name if static_result else filename,
@@ -396,6 +415,7 @@ async def detonate_sample(
             "timeout_sec": effective_timeout,
             "manual_stop": bool(manual_stop or effective_timeout <= 0),
             "os_profile": profile_enum.value,
+            "trace_mode": resolved_trace_mode,
             "preflight_report": preflight_report,
             "sample_metadata": {
                 "name": static_result.name if static_result else filename,
@@ -432,11 +452,13 @@ async def detonate_url_endpoint(
     manual_stop: bool = Form(False),
     enable_network: bool = Form(True),
     client_mode: str = Form("headless_curl"),
+    trace_mode: str = Form("strace"),
     ram_mb: int | None = Form(None),
     smp_cores: int = Form(2),
     user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Detonate a suspicious URL or phishing portal inside disposable VM sandbox."""
+    resolved_trace_mode = _normalize_trace_mode(trace_mode)
     clean_url = url.strip()
     if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
         raise HTTPException(
@@ -503,6 +525,7 @@ async def detonate_url_endpoint(
         enable_network=enable_network,
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
+        trace_mode=resolved_trace_mode,
     )
 
     try:
@@ -524,6 +547,7 @@ async def detonate_url_endpoint(
                 "timeout_sec": effective_timeout,
                 "manual_stop": bool(manual_stop or effective_timeout <= 0),
                 "os_profile": profile_enum.value,
+                "trace_mode": resolved_trace_mode,
                 "target_url": clean_url,
                 "client_mode": client_mode,
                 "sample_metadata": {
@@ -564,6 +588,7 @@ async def detonate_url_endpoint(
             "timeout_sec": effective_timeout,
             "manual_stop": bool(manual_stop or effective_timeout <= 0),
             "os_profile": profile_enum.value,
+            "trace_mode": resolved_trace_mode,
             "target_url": clean_url,
             "client_mode": client_mode,
             "sample_metadata": {
@@ -642,6 +667,7 @@ async def get_session(session_id: str) -> dict[str, Any]:
         return {
             "session": session.status,
             "os_profile": normalized_os_profile,
+            "trace_mode": getattr(session.config, "trace_mode", "strace"),
             "sample_name": resolved_sample_name,
             "sample_hashes": sample_hashes,
             "sample_size_bytes": sample_size,
@@ -1485,6 +1511,7 @@ async def detonate_secondary_payload_endpoint(
         enable_network=enable_network,
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
+        trace_mode=getattr(parent_session.config, "trace_mode", "strace"),
     )
 
     child_session = await manager.create_session(config)

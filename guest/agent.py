@@ -9,6 +9,7 @@ out-of-band over /dev/virtio-ports/malvim.agent directly to the host.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import logging
@@ -757,18 +758,499 @@ class StraceStreamParser:
         )
 
 
+NETLINK_CONNECTOR = 11
+NLMSG_DONE = 3
+_FANOTIFY_HONEY_MARKERS = (
+    ".aws/credentials",
+    ".ssh/id_rsa",
+    ".ssh/id_ed25519",
+    ".ssh/id_ecdsa",
+    "login data",
+    "passwords.kdbx",
+    "vault.kdbx",
+    "keepass.kdbx",
+    "wallet.dat",
+)
+
+
+def _is_synthetic_browser_path(path_str: str) -> bool:
+    norm = path_str.replace("\\", "/").lower()
+    return (
+        "/chromium_profile/" in norm
+        or norm.startswith(("/tmp/chromium_profile", "/tmp/.chromium", "/tmp/web_detonation", "/tmp/chr_prof", "/dev/shm/chromium"))
+    )
+
+
+class ProcConnectorMonitor:
+    """Real-time kernel Netlink Process Connector (CN_IDX_PROC) with TracerPid == 0."""
+
+    def __init__(self, agent: "InGuestAgent") -> None:
+        self.agent = agent
+        self.active = False
+        self._sock: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+        self.pid_parents: dict[int, int] = {}
+        self.pid_exes: dict[int, str] = {}
+
+    @staticmethod
+    def iter_netlink_messages(data: bytes) -> list[bytes]:
+        """Extract cn_msg payload bodies from one or more Netlink packets."""
+        bodies: list[bytes] = []
+        offset = 0
+        total = len(data)
+        while offset + 36 <= total:
+            nl_len, _nl_type, _nl_flags, _nl_seq, _nl_pid = struct.unpack_from("=IHHII", data, offset)
+            if nl_len < 36 or offset + nl_len > total:
+                break
+            _idx, _val, _cseq, _cack, cn_len, _cflags = struct.unpack_from("=IIIIHH", data, offset + 16)
+            body_start = offset + 36
+            body_end = min(body_start + cn_len, offset + nl_len)
+            if body_end > body_start:
+                bodies.append(data[body_start:body_end])
+            aligned = (nl_len + 3) & ~3
+            offset += aligned if aligned > 0 else total
+        return bodies
+
+    def decode_proc_event(self, body: bytes, proc_info_fn=None) -> dict[str, Any] | None:
+        """Decode a single kernel proc_event struct and update lineage caches."""
+        if len(body) < 16:
+            return None
+        what, _cpu, _ts_ns = struct.unpack_from("=IIQ", body, 0)
+        info_lookup = proc_info_fn or get_proc_info
+        now_ns = time.time_ns()
+
+        if what == PROC_EVENT_FORK and len(body) >= 32:
+            parent_pid, _parent_tgid, child_pid, _child_tgid = struct.unpack_from("=IIII", body, 16)
+            if child_pid > 0 and parent_pid > 0:
+                self.pid_parents[child_pid] = parent_pid
+                if parent_pid in self.agent.tracked_pids:
+                    self.agent.tracked_pids.add(child_pid)
+            return None
+
+        if what == PROC_EVENT_EXEC and len(body) >= 24:
+            proc_pid, _proc_tgid = struct.unpack_from("=II", body, 16)
+            if proc_pid <= 1 or proc_pid == os.getpid():
+                return None
+            info = info_lookup(proc_pid)
+            exe = str(info.get("exe") or "")
+            cmdline = str(info.get("cmdline") or "")
+            comm = str(info.get("comm") or "")
+            if not exe and not cmdline:
+                return None
+            if comm.startswith(("kworker", "ksoftirqd", "rcu_", "migration", "cpuhp", "kthreadd", "idle_inject")):
+                return None
+            if _is_infra_agent_process(exe, cmdline):
+                return None
+            ppid = int(info.get("ppid") or 0) or self.pid_parents.get(proc_pid, 0)
+            if len(self.pid_exes) > 4096:
+                self.pid_exes.clear()
+            self.pid_exes[proc_pid] = exe
+            if len(self.agent._recent_pid_meta) > 1024:
+                self.agent._recent_pid_meta.clear()
+            self.agent._recent_pid_meta[proc_pid] = {"exe": exe, "cmdline": cmdline, "ppid": ppid}
+
+            is_tracked = proc_pid in self.agent.tracked_pids or ppid in self.agent.tracked_pids
+            if is_tracked:
+                self.agent.tracked_pids.add(proc_pid)
+
+            self.agent._kernel_seen_execs.add((proc_pid, exe))
+            is_interactive_probe = (
+                ppid == os.getpid()
+                and not is_tracked
+                and not self.agent.sample_path.exists()
+            )
+            volatile_hit = any(tok in exe or tok in cmdline for tok in ("/tmp/", "/dev/shm/", "/var/tmp/"))
+            is_mal = (not is_interactive_probe) and (is_tracked or volatile_hit)
+            tags = ["process:spawn", "kernel:proc_connector"]
+            if volatile_hit:
+                tags.append("staging:tmp")
+            return {
+                "category": "process",
+                "action": "execve",
+                "timestamp_ns": now_ns,
+                "actor": {
+                    "pid": proc_pid,
+                    "ppid": ppid,
+                    "exe": exe,
+                    "cmdline": cmdline,
+                },
+                "target": {"type": "process", "path": exe},
+                "tags": tags,
+                "severity": "suspicious" if is_mal else "clean",
+                "source": "kernel_proc_connector",
+            }
+
+        if what == PROC_EVENT_EXIT and len(body) >= 40:
+            proc_pid, _proc_tgid, exit_code, exit_sig, parent_pid, _parent_tgid = struct.unpack_from("=IIIIII", body, 16)
+            exe = self.pid_exes.pop(proc_pid, "")
+            self.pid_parents.pop(proc_pid, None)
+            if not exe or _is_infra_agent_process(exe, ""):
+                return None
+            return {
+                "category": "process",
+                "action": "exit",
+                "timestamp_ns": now_ns,
+                "actor": {"pid": proc_pid, "ppid": parent_pid, "exe": exe},
+                "target": {
+                    "type": "process",
+                    "details": {"exit_code": exit_code, "exit_signal": exit_sig},
+                },
+                "tags": ["process:exit", "kernel:proc_connector"],
+                "severity": "info",
+                "source": "kernel_proc_connector",
+            }
+
+        return None
+
+    def start(self) -> bool:
+        """Bind AF_NETLINK NETLINK_CONNECTOR CN_IDX_PROC and listen asynchronously."""
+        if self._thread and self._thread.is_alive():
+            return self.active
+        try:
+            sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, NETLINK_CONNECTOR)
+            sock.bind((os.getpid(), CN_IDX_PROC))
+            nl_hdr = struct.pack("=IHHII", 40, NLMSG_DONE, 0, 0, os.getpid())
+            cn_hdr = struct.pack("=IIIIHH", CN_IDX_PROC, CN_VAL_PROC, 0, 0, 4, 0)
+            op = struct.pack("=I", PROC_CN_MCAST_LISTEN)
+            sock.send(nl_hdr + cn_hdr + op)
+            sock.settimeout(0.4)
+            self._sock = sock
+            self.active = True
+        except Exception as err:
+            logger.debug("ProcConnectorMonitor unavailable: %s", err)
+            if self._sock:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
+            self.active = False
+            return False
+
+        self._thread = threading.Thread(target=self._run, daemon=True, name="proc_connector")
+        self._thread.start()
+        return True
+
+    def _run(self) -> None:
+        while self.agent.running and self._sock:
+            try:
+                data = self._sock.recv(8192)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            except Exception:
+                continue
+            for body in self.iter_netlink_messages(data):
+                ev = self.decode_proc_event(body)
+                if ev:
+                    self.agent.channel.emit(ev)
+
+    def stop(self) -> None:
+        self.active = False
+        if self._sock:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+
+
+class FanotifyMonitor:
+    """Zero-dependency ctypes Linux fanotify sensor catching O_RDONLY decoy reads & canary writes."""
+
+    FAN_CLASS_NOTIF = 0x0
+    FAN_CLOEXEC = 0x1
+    FAN_NONBLOCK = 0x2
+    FAN_MARK_ADD = 0x1
+    FAN_ACCESS = 0x1
+    FAN_MODIFY = 0x2
+    FAN_CLOSE_WRITE = 0x8
+    FAN_OPEN = 0x20
+    FAN_EVENT_ON_CHILD = 0x08000000
+    AT_FDCWD = -100
+    _STRUCT_FMT = "=IBBHQii"
+    _STRUCT_SIZE = struct.calcsize(_STRUCT_FMT)
+
+    def __init__(self, agent: "InGuestAgent") -> None:
+        self.agent = agent
+        self.active = False
+        self._fd: int = -1
+        self._thread: threading.Thread | None = None
+        self._libc = None
+
+    def _init_libc(self):
+        if self._libc is not None:
+            return self._libc
+        libc = ctypes.CDLL(None, use_errno=True)
+        self._libc = libc
+        return libc
+
+    def _fanotify_init(self, flags: int, event_f_flags: int) -> int:
+        libc = self._init_libc()
+        if hasattr(libc, "fanotify_init"):
+            libc.fanotify_init.argtypes = [ctypes.c_uint, ctypes.c_uint]
+            libc.fanotify_init.restype = ctypes.c_int
+            return int(libc.fanotify_init(flags, event_f_flags))
+        if hasattr(libc, "syscall"):
+            libc.syscall.restype = ctypes.c_long
+            return int(libc.syscall(ctypes.c_long(300), ctypes.c_uint(flags), ctypes.c_uint(event_f_flags)))
+        return -1
+
+    def _fanotify_mark(self, fd: int, flags: int, mask: int, dirfd: int, path_bytes: bytes) -> int:
+        libc = self._init_libc()
+        if hasattr(libc, "fanotify_mark"):
+            libc.fanotify_mark.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_uint64, ctypes.c_int, ctypes.c_char_p]
+            libc.fanotify_mark.restype = ctypes.c_int
+            return int(libc.fanotify_mark(fd, flags, mask, dirfd, path_bytes))
+        if hasattr(libc, "syscall"):
+            libc.syscall.restype = ctypes.c_long
+            return int(
+                libc.syscall(
+                    ctypes.c_long(301),
+                    ctypes.c_int(fd),
+                    ctypes.c_uint(flags),
+                    ctypes.c_uint64(mask),
+                    ctypes.c_int(dirfd),
+                    ctypes.c_char_p(path_bytes),
+                )
+            )
+        return -1
+
+    def start(self) -> bool:
+        """Initialize fanotify fd and mark Honey-Vault, canary, and volatile directories."""
+        if self._thread and self._thread.is_alive():
+            return self.active
+        try:
+            fd = self._fanotify_init(
+                self.FAN_CLASS_NOTIF | self.FAN_NONBLOCK | self.FAN_CLOEXEC,
+                os.O_RDONLY | getattr(os, "O_LARGEFILE", 0o100000),
+            )
+            if fd < 0:
+                self.active = False
+                return False
+
+            decoy_dirs = [
+                Path("/root/.aws"),
+                Path("/root/.ssh"),
+                Path("/root/Documents"),
+                Path("/root/Desktop"),
+                Path("/root/.config/google-chrome"),
+                Path("/home/ubuntu/.aws"),
+                Path("/home/ubuntu/.ssh"),
+                Path("/home/ubuntu/Documents"),
+                Path("/home/ubuntu/Desktop"),
+                Path("/home/ubuntu/.config/google-chrome"),
+            ]
+            decoy_mask = (
+                self.FAN_OPEN | self.FAN_ACCESS | self.FAN_MODIFY | self.FAN_CLOSE_WRITE | self.FAN_EVENT_ON_CHILD
+            )
+            volatile_mask = self.FAN_CLOSE_WRITE | self.FAN_MODIFY | self.FAN_EVENT_ON_CHILD
+
+            marked = 0
+            for d in decoy_dirs:
+                if d.exists():
+                    if self._fanotify_mark(fd, self.FAN_MARK_ADD, decoy_mask, self.AT_FDCWD, str(d).encode()) == 0:
+                        marked += 1
+            for d in (Path("/tmp"), Path("/dev/shm"), Path("/var/tmp")):
+                if d.exists():
+                    if self._fanotify_mark(fd, self.FAN_MARK_ADD, volatile_mask, self.AT_FDCWD, str(d).encode()) == 0:
+                        marked += 1
+
+            if marked == 0:
+                os.close(fd)
+                self.active = False
+                return False
+
+            self._fd = fd
+            self.active = True
+            self._thread = threading.Thread(target=self._run, daemon=True, name="fanotify_sensor")
+            self._thread.start()
+            return True
+        except Exception as err:
+            logger.debug("FanotifyMonitor unavailable: %s", err)
+            if self._fd >= 0:
+                try:
+                    os.close(self._fd)
+                except OSError:
+                    pass
+                self._fd = -1
+            self.active = False
+            return False
+
+    def parse_fanotify_events(
+        self,
+        buf: bytes,
+        fd_path_resolver=None,
+        fd_closer=None,
+        proc_info_fn=None,
+    ) -> list[dict[str, Any]]:
+        """Decode fanotify_event_metadata records while guaranteeing metadata.fd cleanup."""
+        events: list[dict[str, Any]] = []
+        offset = 0
+        total = len(buf)
+        resolver = fd_path_resolver or (lambda mfd: os.readlink(f"/proc/self/fd/{mfd}"))
+        closer = fd_closer or os.close
+        info_lookup = proc_info_fn or get_proc_info
+
+        while offset + self._STRUCT_SIZE <= total:
+            elen, _vers, _resv, mdlen, mask_v, mfd, pid = struct.unpack_from(self._STRUCT_FMT, buf, offset)
+            fpath = ""
+            try:
+                if mfd >= 0:
+                    try:
+                        fpath = str(resolver(mfd) or "")
+                    except Exception:
+                        fpath = ""
+            finally:
+                if mfd >= 0:
+                    try:
+                        closer(mfd)
+                    except OSError:
+                        pass
+
+            step = elen if elen >= self._STRUCT_SIZE else self._STRUCT_SIZE
+            offset += step
+
+            if fpath.endswith(" (deleted)"):
+                fpath = fpath[:-10]
+            if not fpath or pid <= 0 or pid == os.getpid():
+                continue
+            if _is_infra_volatile_path(fpath) or _is_synthetic_browser_path(fpath):
+                continue
+
+            info = info_lookup(pid)
+            if not info.get("exe") and pid in self.agent._recent_pid_meta:
+                cached = self.agent._recent_pid_meta[pid]
+                info = {
+                    "exe": cached.get("exe", ""),
+                    "cmdline": cached.get("cmdline", ""),
+                    "ppid": cached.get("ppid", 0),
+                }
+            exe = str(info.get("exe") or f"pid_{pid}")
+            cmdline = str(info.get("cmdline") or "")
+            ppid = int(info.get("ppid") or 0)
+            if _is_infra_agent_process(exe, cmdline):
+                continue
+
+            norm_low = fpath.lower()
+            is_write = bool(mask_v & (self.FAN_MODIFY | self.FAN_CLOSE_WRITE))
+            is_decoy = any(marker in norm_low for marker in _FANOTIFY_HONEY_MARKERS)
+            p_obj = Path(fpath)
+            is_canary = p_obj in CANARY_FILES or any(k in p_obj.name.lower() for k in ("payroll_2026", "financials"))
+            has_ransom_ext = p_obj.suffix.lower() in RANSOMWARE_EXTS
+            now_ns = time.time_ns()
+
+            if is_decoy:
+                events.append({
+                    "category": "file",
+                    "action": "modify" if is_write else "open",
+                    "timestamp_ns": now_ns,
+                    "actor": {"pid": pid, "ppid": ppid, "exe": exe, "cmdline": cmdline},
+                    "target": {
+                        "type": "file",
+                        "path": fpath,
+                        "details": {"mask": hex(mask_v), "sensor": "fanotify"},
+                    },
+                    "tags": ["file:fanotify", "honey_vault:breached"],
+                    "severity": "malicious",
+                    "source": "kernel_fanotify",
+                })
+            elif (is_write and is_canary) or has_ransom_ext:
+                entropy = 0.0
+                try:
+                    if p_obj.exists():
+                        entropy = calc_entropy(p_obj.read_bytes()[:65536])
+                except Exception:
+                    pass
+                events.append({
+                    "category": "alert",
+                    "action": "ransomware_canary_tripped",
+                    "timestamp_ns": now_ns,
+                    "actor": {"pid": pid, "ppid": ppid, "exe": exe, "cmdline": cmdline},
+                    "target": {
+                        "type": "file",
+                        "path": fpath,
+                        "details": {
+                            "entropy": entropy,
+                            "is_canary": is_canary,
+                            "has_ransom_ext": has_ransom_ext,
+                            "mask": hex(mask_v),
+                        },
+                    },
+                    "tags": ["file:fanotify", "ransomware", "T1486", "data_encrypted"],
+                    "severity": "malicious",
+                    "source": "kernel_fanotify",
+                })
+            elif is_write:
+                is_hidden = fpath.startswith(("/tmp/.", "/dev/shm/.", "/var/tmp/."))
+                events.append({
+                    "category": "file",
+                    "action": "write",
+                    "timestamp_ns": now_ns,
+                    "actor": {"pid": pid, "ppid": ppid, "exe": exe, "cmdline": cmdline},
+                    "target": {
+                        "type": "file",
+                        "path": fpath,
+                        "details": {"mask": hex(mask_v), "sensor": "fanotify"},
+                    },
+                    "tags": ["file:fanotify", "file:created"],
+                    "severity": "suspicious" if is_hidden else "info",
+                    "source": "kernel_fanotify",
+                })
+
+        return events
+
+    def _run(self) -> None:
+        while self.agent.running and self._fd >= 0:
+            try:
+                buf = os.read(self._fd, 8192)
+                if not buf:
+                    time.sleep(0.05)
+                    continue
+                for ev in self.parse_fanotify_events(buf):
+                    self.agent.channel.emit(ev)
+            except BlockingIOError:
+                time.sleep(0.05)
+            except OSError:
+                break
+            except Exception:
+                time.sleep(0.05)
+
+    def stop(self) -> None:
+        self.active = False
+        if self._fd >= 0:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = -1
+
+
 class InGuestAgent:
     """Main in-guest sensor and execution runner."""
 
-    def __init__(self, channel: VirtIOChannel, sample_path: Path | None = None, auto_detonate: bool = True):
+    def __init__(
+        self,
+        channel: VirtIOChannel,
+        sample_path: Path | None = None,
+        auto_detonate: bool = True,
+        trace_mode: str | None = None,
+    ):
         self.channel = channel
         self.sample_path = sample_path or Path(os.environ.get("MALVIM_SAMPLE_PATH", DEFAULT_SAMPLE_PATH))
         self.auto_detonate = auto_detonate
+        raw_mode = (trace_mode or os.environ.get("MALVIM_TRACE_MODE", "strace")).lower().strip()
+        self.trace_mode = raw_mode if raw_mode in ("strace", "tracerless") else "strace"
         self.running = False
         self.known_files: dict[Path, float] = {}
         self.tracked_pids: set[int] = set()
         self._detonated_keys: set[tuple[str, str]] = set()
         self._strace_seen_execs: set[tuple[int, str]] = set()
+        self._kernel_seen_execs: set[tuple[int, str]] = set()
+        self._recent_pid_meta: dict[int, dict[str, Any]] = {}
+        self.proc_connector = ProcConnectorMonitor(self)
+        self.fanotify = FanotifyMonitor(self)
 
     def _detect_transparent_nat(self) -> bool:
         """Check whether guest OUTPUT NAT redirection to 192.168.100.2 is active."""
@@ -791,6 +1273,10 @@ class InGuestAgent:
     def send_handshake(self) -> None:
         uname = os.uname()
         nat_active = self._detect_transparent_nat()
+        sensors_state = {
+            "proc_connector": bool(self.proc_connector.active),
+            "fanotify": bool(self.fanotify.active),
+        }
         event = {
             "category": "system",
             "action": "ready",
@@ -806,6 +1292,10 @@ class InGuestAgent:
                 "details": {
                     "runtime": "python3",
                     "transparent_nat": nat_active,
+                    "trace_mode": self.trace_mode,
+                    "proc_connector": sensors_state["proc_connector"],
+                    "fanotify": sensors_state["fanotify"],
+                    "sensors": sensors_state,
                     "sysname": uname.sysname,
                     "release": uname.release,
                     "version": uname.version,
@@ -831,6 +1321,10 @@ class InGuestAgent:
                     "details": {
                         "runtime": "python3",
                         "transparent_nat": nat_active,
+                        "trace_mode": self.trace_mode,
+                        "proc_connector": sensors_state["proc_connector"],
+                        "fanotify": sensors_state["fanotify"],
+                        "sensors": sensors_state,
                     },
                 },
                 "tags": ["agent:status", "transparent_nat:active" if nat_active else "transparent_nat:inactive"],
@@ -1085,8 +1579,12 @@ class InGuestAgent:
                 "source": "in_guest_runtime",
             })
 
-    def _build_traced_command(self, target_path: Path) -> tuple[list[str], str, Path | None, bool]:
-        """Build shell execution command wrapped with strace -f -qq -s 256 when available."""
+    def _build_traced_command(
+        self,
+        target_path: Path,
+        trace_mode: str | None = None,
+    ) -> tuple[list[str], str, Path | None, bool]:
+        """Build shell execution command wrapped with strace unless trace_mode=='tracerless'."""
         sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
         ext = target_path.suffix.lower()
         quoted_target = shlex.quote(str(target_path))
@@ -1097,14 +1595,16 @@ class InGuestAgent:
         else:
             exec_part = quoted_target
 
-        trace_log: Path | None = Path(f"/tmp/.malvim_trace_{time.time_ns()}.log")
-        try:
-            trace_log.unlink(missing_ok=True)
-        except OSError:
-            pass
+        resolved_mode = (trace_mode or self.trace_mode or "strace").lower().strip()
+        trace_log: Path | None = None
+        strace_bin = shutil.which("strace") if resolved_mode != "tracerless" else None
 
-        strace_bin = shutil.which("strace")
-        if strace_bin:
+        if strace_bin and resolved_mode != "tracerless":
+            trace_log = Path(f"/tmp/.malvim_trace_{time.time_ns()}.log")
+            try:
+                trace_log.unlink(missing_ok=True)
+            except OSError:
+                pass
             traced_exec = (
                 f"{strace_bin} -f -qq -s 256 "
                 "-e trace=execve,clone,clone3,fork,vfork,connect,open,openat,"
@@ -1128,9 +1628,15 @@ class InGuestAgent:
         wrapped_script = f"{traced_exec}; RET=$?; echo -e \"{banner_finish}\"; {interactive_shell}"
         return [sh_bin, "-c", wrapped_script], exec_part, trace_log, has_strace
 
-    def _launch_traced_target(self, target_path: Path, display_name: str) -> subprocess.Popen[bytes]:
-        """Spawn target under unified strace wrapper, start log tailer & terminal streamer, and emit sample_root."""
-        cmd, exec_part, trace_log, has_strace = self._build_traced_command(target_path)
+    def _launch_traced_target(
+        self,
+        target_path: Path,
+        display_name: str,
+        trace_mode: str | None = None,
+    ) -> subprocess.Popen[bytes]:
+        """Spawn target under strace or tracerless kernel telemetry, stream output, and emit sample_root."""
+        resolved_mode = (trace_mode or self.trace_mode or "strace").lower().strip()
+        cmd, exec_part, trace_log, has_strace = self._build_traced_command(target_path, trace_mode=resolved_mode)
 
         tty_out = None
         for dev in ("/dev/tty0", "/dev/console", "/dev/tty1"):
@@ -1140,10 +1646,15 @@ class InGuestAgent:
             except Exception:
                 continue
 
+        telemetry_desc = (
+            "Kernel strace + live terminal telemetry active"
+            if has_strace
+            else "Tracerless kernel ProcConnector + fanotify active (TracerPid=0)"
+        )
         banner = (
             "\033[1;36m===================================================================\033[0m\n"
             f"\033[1;32m>>> [OPENWARE] DETONATING: {display_name} <<<\033[0m\n"
-            "\033[1;33m>>> Kernel strace + live terminal telemetry active. Interactive shell on exit. <<<\033[0m\n"
+            f"\033[1;33m>>> {telemetry_desc}. Interactive shell on exit. <<<\033[0m\n"
             "\033[1;36m===================================================================\033[0m\n\n"
         )
         if tty_out:
@@ -1292,8 +1803,9 @@ class InGuestAgent:
         content_b64: str,
         force: bool = False,
         target_path_override: Path | None = None,
+        trace_mode: str | None = None,
     ) -> None:
-        """Drop base64 sample payload to target path, acknowledge host dispatcher, and run under strace."""
+        """Drop base64 sample payload to target path, acknowledge host dispatcher, and run."""
         import base64
 
         target_path = target_path_override if target_path_override is not None else (Path("/tmp") / name)
@@ -1347,8 +1859,8 @@ class InGuestAgent:
                 "source": "virtio_serial",
             })
 
-            # Execute payload via shared strace telemetry wrapper
-            self._launch_traced_target(target_path, name)
+            # Execute payload via shared telemetry wrapper
+            self._launch_traced_target(target_path, name, trace_mode=trace_mode)
         except Exception as err:
             logger.error("Failed to detonate payload: %s", err)
 
@@ -1861,10 +2373,18 @@ class InGuestAgent:
                         cmd_data = json.loads(cmd_line)
                         action = cmd_data.get("action")
                         if action == "detonate":
+                            req_mode = cmd_data.get("trace_mode")
+                            if isinstance(req_mode, str) and req_mode in ("strace", "tracerless"):
+                                self.trace_mode = req_mode
                             self.detonate_payload(
                                 cmd_data.get("name", "sample.elf"),
                                 cmd_data.get("content", ""),
+                                trace_mode=req_mode if isinstance(req_mode, str) else None,
                             )
+                        elif action == "set_trace_mode":
+                            req_mode = str(cmd_data.get("trace_mode") or "strace").lower().strip()
+                            if req_mode in ("strace", "tracerless"):
+                                self.trace_mode = req_mode
                         elif action == "kill":
                             pid = int(cmd_data.get("pid", 0))
                             if pid > 0:
@@ -1905,11 +2425,13 @@ class InGuestAgent:
                             auto_exec = bool(cmd_data.get("execute", False))
                             ok = self.inject_file(target_path, b64, chmod_val)
                             if ok and auto_exec:
+                                req_mode = cmd_data.get("trace_mode")
                                 self.detonate_payload(
                                     Path(target_path).name,
                                     b64,
                                     force=True,
                                     target_path_override=Path(target_path),
+                                    trace_mode=req_mode if isinstance(req_mode, str) else None,
                                 )
                         elif action == "exec":
                             cmd_id = str(cmd_data.get("cmd_id") or "")
@@ -2000,6 +2522,10 @@ class InGuestAgent:
                             if info["exe"] and not info["exe"].startswith("/usr/bin/python"):
                                 if pid == os.getpid() or _is_infra_agent_process(info["exe"], info["cmdline"]):
                                     continue
+                                if (pid, info["exe"]) in self._strace_seen_execs or (pid, info["exe"]) in self._kernel_seen_execs:
+                                    continue
+                                if info["ppid"] in self.tracked_pids:
+                                    self.tracked_pids.add(pid)
                                 is_interactive_probe = (
                                     info["ppid"] == os.getpid()
                                     and not self.tracked_pids
@@ -2059,6 +2585,8 @@ class InGuestAgent:
         self.seed_decoys()
         if not once:
             self._snapshot_known_files()
+            self.proc_connector.start()
+            self.fanotify.start()
         self.send_handshake()
 
         if self.auto_detonate:
@@ -2073,6 +2601,8 @@ class InGuestAgent:
 
     def stop(self) -> None:
         self.running = False
+        self.proc_connector.stop()
+        self.fanotify.stop()
         self.channel.emit({
             "category": "system",
             "action": "stopping",
@@ -2094,6 +2624,7 @@ def main():
     parser.add_argument("--no-detonate", action="store_true", help="Do not auto-detonate sample")
     parser.add_argument("--no-scan", action="store_true", help="Do not scan filesystem directories")
     parser.add_argument("--once", action="store_true", help="Send handshake, scan once, and exit")
+    parser.add_argument("--trace-mode", choices=["strace", "tracerless"], default=None, help="Telemetry tracing mode")
     args = parser.parse_args()
 
     channel = VirtIOChannel(port_path=args.virtio_port, socket_path=args.socket, use_stdout=args.stdout)
@@ -2104,6 +2635,7 @@ def main():
         channel=channel,
         sample_path=Path(args.sample) if args.sample else None,
         auto_detonate=not args.no_detonate,
+        trace_mode=args.trace_mode,
     )
 
     def sig_handler(signum, frame):

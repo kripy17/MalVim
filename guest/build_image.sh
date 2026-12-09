@@ -467,9 +467,11 @@ EOF
   debugfs -w -R "write ${TMP_DIR}/Xwrapper.config etc/X11/Xwrapper.config" "${RAW_IMG}" >/dev/null 2>&1
   debugfs -w -R "sif etc/X11/Xwrapper.config mode 0100644" "${RAW_IMG}" >/dev/null 2>&1
 
-  # Anti-sandbox cloaking artifacts (non-sandbox hostname, machine-id, realistic home clutter)
-  printf "ws-dev-01\n" > "${TMP_DIR}/hostname"
-  printf "c4a79e1b3d204f8a9c61e5b2703f8a14\n" > "${TMP_DIR}/machine-id"
+  # Anti-sandbox cloaking artifacts (randomized initial hostname, machine-id, realistic home clutter)
+  RAND_HEX_IMG=$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\n' | head -c 6)
+  RAND_MID_IMG=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\n' | head -c 32)
+  printf "ws-%s\n" "${RAND_HEX_IMG:-a1b2c3}" > "${TMP_DIR}/hostname"
+  printf "%s\n" "${RAND_MID_IMG:-$(cat /proc/sys/kernel/random/uuid | tr -d '-')}" > "${TMP_DIR}/machine-id"
   printf "cd ~/Documents\nls -la\ngit status\ndocker compose ps\ndf -h\nip addr show\ncat /etc/os-release\npython3 --version\n" > "${TMP_DIR}/dot_bash_history"
   printf "# Q4 Platform Engineering Sprint Notes\n- Upgrade ingress NGINX upstream keepalive pool to 64 connections\n- Audit CI cache hit ratio on build runners\n" > "${TMP_DIR}/sprint_notes_q4.md"
   printf "1. Review PR #418 (cache invalidation)\n2. Verify backup restore checksums on staging\n" > "${TMP_DIR}/todo_weekly.txt"

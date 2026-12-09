@@ -170,6 +170,37 @@ class HypervisorError(Exception):
     """Raised when hypervisor spawning or management fails."""
 
 
+SMBIOS_OEM_PROFILES: list[dict[str, str]] = [
+    {
+        "bios_vendor": "American Megatrends Inc.",
+        "bios_version": "F.20",
+        "bios_date": "06/15/2022",
+        "manufacturer": "Dell Inc.",
+        "product": "OptiPlex 7090",
+        "board": "0XG59M",
+        "serial_prefix": "CN0G",
+    },
+    {
+        "bios_vendor": "LENOVO",
+        "bios_version": "M1UKT75A",
+        "bios_date": "11/14/2023",
+        "manufacturer": "LENOVO",
+        "product": "ThinkCentre M920q",
+        "board": "313B",
+        "serial_prefix": "MJ0A",
+    },
+    {
+        "bios_vendor": "HP",
+        "bios_version": "S21 Ver. 02.15.00",
+        "bios_date": "03/21/2023",
+        "manufacturer": "HP",
+        "product": "EliteDesk 800 G6",
+        "board": "870C",
+        "serial_prefix": "MXL1",
+    },
+]
+
+
 class HypervisorSession:
     """Manages the full lifecycle of a single disposable guest VM instance."""
 
@@ -286,7 +317,9 @@ class HypervisorSession:
 
         self.vm_uuid = str(uuid.uuid4())
         self.asset_tag = f"Asset-{random.randint(100000, 999999)}"
-        self.smbios_serial = f"CN0G{random.randint(10000000, 99999999)}"
+        self.smbios_profile = dict(random.choice(SMBIOS_OEM_PROFILES))
+        self.smbios_serial = f"{self.smbios_profile['serial_prefix']}{random.randint(10000000, 99999999)}"
+        self.status.trace_mode = getattr(config, "trace_mode", "strace")
         self._is_fast_forwarded: bool = False
         self.checkpoints: list[dict[str, Any]] = []
 
@@ -425,18 +458,19 @@ class HypervisorSession:
             else:
                 args.extend(["-cpu", "qemu64"])
 
-        # Anti-Sandbox Cloaking: Randomized Dell OptiPlex / AMI BIOS flags & chassis asset tag
+        # Anti-Sandbox Cloaking: Diversified OEM workstation SMBIOS strings & asset tag
+        prof = self.smbios_profile
         args.extend([
             "-uuid",
             self.vm_uuid,
             "-smbios",
-            'type=0,vendor="American Megatrends Inc.",version="F.20",date="06/15/2022"',
+            f'type=0,vendor="{prof["bios_vendor"]}",version="{prof["bios_version"]}",date="{prof["bios_date"]}"',
             "-smbios",
-            f'type=1,manufacturer="Dell Inc.",product="OptiPlex 7090",version="1.0",serial="{self.smbios_serial}",uuid={self.vm_uuid}',
+            f'type=1,manufacturer="{prof["manufacturer"]}",product="{prof["product"]}",version="1.0",serial="{self.smbios_serial}",uuid={self.vm_uuid}',
             "-smbios",
-            'type=2,manufacturer="Dell Inc.",product="0XG59M"',
+            f'type=2,manufacturer="{prof["manufacturer"]}",product="{prof["board"]}"',
             "-smbios",
-            f'type=3,manufacturer="Dell Inc.",serial="{self.smbios_serial}",asset="{self.asset_tag}"',
+            f'type=3,manufacturer="{prof["manufacturer"]}",serial="{self.smbios_serial}",asset="{self.asset_tag}"',
         ])
 
         if self.config.enable_virtio:
@@ -673,6 +707,7 @@ class HypervisorSession:
                         "action": "detonate",
                         "name": self.sample_name,
                         "content": sample_b64,
+                        "trace_mode": getattr(self.config, "trace_mode", "strace"),
                     }
 
                 self._virtio_reader = VirtioReader(
@@ -771,6 +806,15 @@ class HypervisorSession:
 
     def _handle_guest_event(self, event: GuestEvent) -> None:
         """Handle incoming guest events, extracting strings, dropped artifacts, and telemetry."""
+        if event.action == "ready" and getattr(self.config, "trace_mode", "strace") == "tracerless" and self._virtio_reader:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(
+                    self._virtio_reader.send_command({"action": "set_trace_mode", "trace_mode": "tracerless"})
+                )
+            except RuntimeError:
+                pass
+
         # Phase P4: Honey-Vault & Anti-Analysis Evasion Radar Detection
         if hasattr(self, "honey_vault") and self.honey_vault:
             breach = self.honey_vault.process_event(event)
@@ -1445,6 +1489,7 @@ class HypervisorSession:
                 "content_b64": content_b64,
                 "execute": auto_execute,
                 "chmod": "0755",
+                "trace_mode": getattr(self.config, "trace_mode", "strace"),
             })
 
         sha256_hash = hashlib.sha256(content).hexdigest()

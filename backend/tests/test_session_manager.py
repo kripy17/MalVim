@@ -92,12 +92,12 @@ def test_build_qemu_args_composition(temp_env):
     assert session.status.serial_log_path == session.serial_log_path
     assert str(session.overlay_path.resolve()) in " ".join(args)
 
-    # Anti-sandbox cloaking verification
+    # Anti-sandbox cloaking verification (diversified OEM profiles)
     args_str = " ".join(args)
     assert "-smbios" in args
-    assert "OptiPlex 7090" in args_str
-    assert "American Megatrends Inc." in args_str
-    assert "0XG59M" in args_str
+    assert any(p in args_str for p in ("OptiPlex 7090", "ThinkCentre M920q", "EliteDesk 800 G6"))
+    assert any(v in args_str for v in ("American Megatrends Inc.", "LENOVO", "HP"))
+    assert any(b in args_str for b in ("0XG59M", "313B", "870C"))
     assert "kvm=off" in args_str
 
 

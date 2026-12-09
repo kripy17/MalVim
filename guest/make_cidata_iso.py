@@ -258,9 +258,18 @@ runcmd:
   - systemctl is-active --quiet malvim-agent.service || systemctl start malvim-agent.service || true
 """
 
-DEFAULT_META_DATA = """instance-id: ws-eng-04-2404
-local-hostname: ws-eng-04
+DEFAULT_META_DATA = """instance-id: eng-workstation-2404
+local-hostname: eng-workstation
 """
+
+
+def _default_dynamic_meta_data() -> bytes:
+    """Generate per-build randomized cidata meta-data without static workstation hostnames."""
+    import secrets
+
+    suffix = secrets.token_hex(3)
+    host = f"eng-{suffix}"
+    return f"instance-id: {host}-2404\nlocal-hostname: {host}\n".encode("utf-8")
 
 
 def build_cidata_iso(
@@ -280,7 +289,7 @@ def build_cidata_iso(
     md_bytes = (
         meta_data.encode("utf-8")
         if isinstance(meta_data, str)
-        else (meta_data if meta_data is not None else DEFAULT_META_DATA.encode("utf-8"))
+        else (meta_data if meta_data is not None else _default_dynamic_meta_data())
     )
 
     # 1. Try pycdlib if available (pure Python, compliant Joliet + Rock Ridge)
