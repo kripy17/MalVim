@@ -19,6 +19,21 @@ const INTERNAL_SANDBOX_INFRA_EXES = [
   'openbox',
   'xterm',
   'obconf',
+  '/usr/bin/cloud-init',
+  '/usr/bin/dpkg',
+  '/usr/share/debconf',
+  'systemd-journald',
+  'systemd-udevd',
+  'systemd-resolved',
+  'systemd-timesyncd',
+  'systemd-networkd',
+  'systemd-logind',
+  'systemd-executor',
+  'systemd-fsckd',
+  'snapd',
+  'agetty',
+  'xtables-nft-multi',
+  '/usr/sbin/iptables',
 ];
 
 const INTERNAL_RUNTIME_TMP_PREFIXES = [

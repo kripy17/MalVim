@@ -94,12 +94,19 @@ class SessionConfig:
     record_replay_mode: str = "disabled"
     replay_file: Path | None = None
     trace_mode: Literal["strace", "tracerless"] = "strace"
+    network_mode: Literal["airgapped", "controlled_egress", "offline"] = "airgapped"
 
     def __post_init__(self) -> None:
         if self.ram_mb is None or self.ram_mb <= 0:
             self.ram_mb = recommended_ram_mb_for_profile(self.os_profile)
         if self.trace_mode not in ("strace", "tracerless"):
             self.trace_mode = "strace"
+        if not self.enable_network:
+            self.network_mode = "offline"
+        elif self.network_mode == "offline":
+            self.enable_network = False
+        elif self.network_mode not in ("airgapped", "controlled_egress", "offline"):
+            self.network_mode = "airgapped"
 
 
 @dataclass
@@ -168,5 +175,6 @@ class SessionStatus:
     fork_metadata: dict[str, Any] | None = None
     sample_name: str | None = None
     trace_mode: str = "strace"
+    network_mode: str = "airgapped"
     queue_position: int = 0
     queue_reason: str | None = None

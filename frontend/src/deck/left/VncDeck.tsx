@@ -28,6 +28,7 @@ import { useTelemetryContext } from '../../context/TelemetryContext';
 interface VncDeckProps {
   vncUrl: string;
   isAirGapped: boolean;
+  networkMode?: 'airgapped' | 'controlled_egress' | 'offline';
   timeRemainingSec: number;
   onExtendTime: (seconds?: number) => void;
   onPanic?: () => void;
@@ -128,6 +129,7 @@ function renderAnsiText(rawText: string): React.ReactNode {
 export const VncDeck: React.FC<VncDeckProps> = ({
   vncUrl,
   isAirGapped,
+  networkMode,
   timeRemainingSec,
   onExtendTime,
   onPanic,
@@ -1033,6 +1035,14 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               ? 'STANDBY READY'
               : 'VAULT ARCHIVE'}
           </span>
+          {(networkMode === 'controlled_egress' || (!isAirGapped && networkMode !== 'offline')) && (
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-[9.5px] px-1.5 py-0.5 rounded font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/50 shrink-0"
+              title="Controlled Egress Enabled"
+            >
+              CONTROLLED EGRESS
+            </span>
+          )}
         </div>
 
         {/* Viewport Meta & Status */}

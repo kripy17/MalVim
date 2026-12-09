@@ -320,6 +320,10 @@ class HypervisorSession:
         self.smbios_profile = dict(random.choice(SMBIOS_OEM_PROFILES))
         self.smbios_serial = f"{self.smbios_profile['serial_prefix']}{random.randint(10000000, 99999999)}"
         self.status.trace_mode = getattr(config, "trace_mode", "strace")
+        self.network_mode = getattr(config, "network_mode", "airgapped" if config.enable_network else "offline")
+        if not config.enable_network:
+            self.network_mode = "offline"
+        self.status.network_mode = self.network_mode
         self._is_fast_forwarded: bool = False
         self.checkpoints: list[dict[str, Any]] = []
 
@@ -399,13 +403,16 @@ class HypervisorSession:
             kernel_path = settings.GUEST_IMAGE_DIR / "vmlinuz-virt"
             initrd_path = settings.GUEST_IMAGE_DIR / "initramfs-virt"
             if kernel_path.exists() and initrd_path.exists():
+                append_line = "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=ttyS0,115200 console=tty0 ds=nocloud;s=/dev/null"
+                if self.network_mode == "controlled_egress":
+                    append_line += " malvim.net_mode=controlled_egress"
                 args.extend([
                     "-kernel",
                     str(kernel_path.resolve()),
                     "-initrd",
                     str(initrd_path.resolve()),
                     "-append",
-                    "root=/dev/vda rw rootflags=rw modules=ext4,virtio_pci,virtio_blk console=ttyS0,115200 console=tty0 ds=nocloud;s=/dev/null",
+                    append_line,
                 ])
 
         # Optional 9p guest directory share for Linux guest agent injection
@@ -483,7 +490,7 @@ class HypervisorSession:
                 f"virtserialport,chardev=agent_sock,name={settings.VIRTIO_PORT_NAME}",
             ])
 
-        if self.config.enable_network:
+        if self.config.enable_network and self.network_mode != "offline":
             pcap_file = self.pcap_path.resolve()
             socat_bin = shutil.which("socat")
             nc_bin = shutil.which("nc")
@@ -497,18 +504,6 @@ class HypervisorSession:
                     return f",guestfwd=tcp:192.168.100.2:{guest_port}-cmd:{nc_bin} 127.0.0.1 {host_port}"
                 return f",guestfwd=tcp:192.168.100.2:{guest_port}-tcp:127.0.0.1:{host_port}"
 
-            guestfwd_rules = (
-                f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
-                + _guestfwd_rule(80, self.http_sink_port)
-                + _guestfwd_rule(8080, self.http_sink_port)
-                + _guestfwd_rule(443, self.https_mitm_port)
-                + _guestfwd_rule(25, self.smtp_sink_port)
-                + _guestfwd_rule(587, self.smtp_sink_port)
-                + _guestfwd_rule(21, self.ftp_sink_port)
-                + _guestfwd_rule(6667, self.irc_sink_port)
-                + _guestfwd_rule(445, self.smb_sink_port)
-                + _guestfwd_rule(4444, self.raw_c2_port)
-            )
             # Direct Guest Access Bridge (SSH & RDP) strictly on host loopback 127.0.0.1
             is_win = "win" in str(self.os_profile).lower()
             direct_bridge_rule = (
@@ -516,9 +511,38 @@ class HypervisorSession:
                 if is_win
                 else f",hostfwd=tcp:127.0.0.1:{self.ssh_port}-:22"
             )
+
+            if self.network_mode == "controlled_egress":
+                guestfwd_rules = f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
+                netdev_str = (
+                    "user,id=net0,net=192.168.100.0/24,host=192.168.100.1,"
+                    f"dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}"
+                )
+                args.extend([
+                    "-fw_cfg",
+                    "name=opt/malvim.net_mode,string=controlled_egress",
+                ])
+            else:
+                guestfwd_rules = (
+                    f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
+                    + _guestfwd_rule(80, self.http_sink_port)
+                    + _guestfwd_rule(8080, self.http_sink_port)
+                    + _guestfwd_rule(443, self.https_mitm_port)
+                    + _guestfwd_rule(25, self.smtp_sink_port)
+                    + _guestfwd_rule(587, self.smtp_sink_port)
+                    + _guestfwd_rule(21, self.ftp_sink_port)
+                    + _guestfwd_rule(6667, self.irc_sink_port)
+                    + _guestfwd_rule(445, self.smb_sink_port)
+                    + _guestfwd_rule(4444, self.raw_c2_port)
+                )
+                netdev_str = (
+                    "user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,"
+                    f"dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}"
+                )
+
             args.extend([
                 "-netdev",
-                f"user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}",
+                netdev_str,
                 "-device",
                 f"virtio-net-pci,netdev=net0,mac={self.mac_address}",
                 "-object",
@@ -742,6 +766,7 @@ class HypervisorSession:
 
             self.status.state = SessionState.INTERACTING
             logger.info("QEMU running for session %s with PID %d", self.session_id, self._process.pid)
+            self._register_active_lease()
 
             # Start VirtIO socket reader loop
             if self._virtio_reader is not None:
@@ -1957,6 +1982,33 @@ class HypervisorSession:
                 if self.status.state.is_terminal:
                     break
 
+    def _register_active_lease(self) -> None:
+        """Persist active QEMU session lease into ThreatVault active_sessions table."""
+        try:
+            from ..db.vault import ThreatVault
+            ThreatVault.get_instance().upsert_active_session(
+                session_id=self.session_id,
+                qemu_pid=self.status.qemu_pid,
+                os_profile=getattr(self.os_profile, "value", str(self.os_profile)),
+                network_mode=self.network_mode,
+                vnc_display=self.vnc_display,
+                ws_port=self.ws_port,
+                qmp_socket_path=str(self.qmp_socket_path),
+                session_dir=str(self.session_dir),
+                started_at=self.status.started_at_epoch or time.time(),
+                state=self.status.state.value,
+            )
+        except Exception as err:
+            logger.debug("Active session lease upsert skipped for %s: %s", self.session_id, err)
+
+    def _unregister_active_lease(self) -> None:
+        """Remove active QEMU session lease from ThreatVault active_sessions table."""
+        try:
+            from ..db.vault import ThreatVault
+            ThreatVault.get_instance().remove_active_session(self.session_id)
+        except Exception as err:
+            logger.debug("Active session lease removal skipped for %s: %s", self.session_id, err)
+
     def _close_process_transport(self) -> None:
         """Close the subprocess transport explicitly while its event loop is running."""
         proc = self._process
@@ -2091,6 +2143,7 @@ class HypervisorSession:
         self.status.terminated_at_epoch = time.time()
         self.status.state = SessionState.COMPLETED
         logger.info("Session %s teardown complete.", self.session_id)
+        self._unregister_active_lease()
 
         # Archive session into persistent Threat Vault
         try:
@@ -2149,6 +2202,7 @@ class HypervisorSession:
             logger.debug("Overlay cleanup error during panic: %s", err)
 
         self.status.terminated_at_epoch = time.time()
+        self._unregister_active_lease()
         return self.status
 
     async def _supervise_loop(self) -> None:
@@ -2531,6 +2585,93 @@ class SessionManager:
             "reaped_dead_processes": reaped_dead_processes,
             "reaped_orphan_pids": reaped_orphan_pids,
             "cleaned_sockets": cleaned_sockets,
+            "cleaned_overlays": cleaned_overlays,
+        }
+
+    async def reconcile_orphaned_sessions(
+        self,
+        pid_cmdline_reader: Any = None,
+    ) -> dict[str, Any]:
+        """Reconcile persisted SQLite active_sessions leases against live OS processes.
+
+        Only terminates an OS PID if `/proc/<pid>/cmdline` contains `malvim-{session_id}`
+        so unrelated recycled system PIDs are never signaled.
+        """
+        reclaimed_pids: list[int] = []
+        cleaned_rows: list[str] = []
+        cleaned_overlays = 0
+
+        try:
+            from ..db.vault import ThreatVault
+            vault = ThreatVault.get_instance()
+            rows = vault.list_active_sessions()
+        except Exception as err:
+            logger.debug("Skipping active_sessions reconciliation: %s", err)
+            return {
+                "reconciled_count": 0,
+                "reclaimed_pids": [],
+                "cleaned_rows": [],
+                "cleaned_overlays": 0,
+            }
+
+        def _read_cmdline(pid: int) -> str:
+            if pid_cmdline_reader is not None:
+                return str(pid_cmdline_reader(pid) or "")
+            try:
+                raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+                return " ".join(p.decode("utf-8", errors="replace") for p in raw.split(b"\x00") if p)
+            except Exception:
+                return ""
+
+        for row in rows:
+            sid = str(row.get("session_id") or "")
+            if not sid:
+                continue
+            live_sess = self._sessions.get(sid)
+            if live_sess is not None and live_sess.status.state.is_active:
+                continue
+
+            raw_pid = row.get("qemu_pid")
+            if raw_pid is not None:
+                try:
+                    pid = int(raw_pid)
+                except (TypeError, ValueError):
+                    pid = 0
+                if pid > 1:
+                    cmdline = _read_cmdline(pid)
+                    if f"malvim-{sid}" in cmdline:
+                        try:
+                            os.kill(pid, signal.SIGTERM)
+                            await asyncio.sleep(0.2)
+                            if f"malvim-{sid}" in _read_cmdline(pid):
+                                os.kill(pid, signal.SIGKILL)
+                            reclaimed_pids.append(pid)
+                        except (ProcessLookupError, PermissionError):
+                            pass
+
+            sess_dir_str = str(row.get("session_dir") or "")
+            if sess_dir_str:
+                sess_dir = Path(sess_dir_str)
+                if sess_dir.exists() and sess_dir.is_dir():
+                    for sock_name in ("agent.sock", "qmp.sock"):
+                        try:
+                            (sess_dir / sock_name).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    for ovl in list(sess_dir.glob("overlay*.qcow2")):
+                        try:
+                            ovl.unlink(missing_ok=True)
+                            cleaned_overlays += 1
+                        except OSError:
+                            pass
+
+            if vault.remove_active_session(sid):
+                cleaned_rows.append(sid)
+
+        return {
+            "reconciled_count": len(cleaned_rows),
+            "reclaimed_pids": reclaimed_pids,
+            "cleaned_rows": cleaned_rows,
             "cleaned_overlays": cleaned_overlays,
         }
 

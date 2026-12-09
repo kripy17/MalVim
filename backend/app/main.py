@@ -29,9 +29,15 @@ logger = logging.getLogger("malvim.main")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("MalVim API Gateway starting up...")
+    manager = get_manager()
+    try:
+        rec = await manager.reconcile_orphaned_sessions()
+        if rec.get("reconciled_count", 0) > 0:
+            logger.info("Startup active_sessions reconciliation summary: %s", rec)
+    except Exception as rec_err:
+        logger.warning("Startup active_sessions reconciliation skipped: %s", rec_err)
     yield
     logger.info("MalVim API Gateway shutting down. Cleaning up hypervisor sessions...")
-    manager = get_manager()
     await manager.shutdown_all()
 
 

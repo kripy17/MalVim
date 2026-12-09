@@ -220,6 +220,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* 2. Center Cluster: Unified Forensic HUD Capsule */}
       <div className="flex items-center gap-2">
+        {session.networkMode === 'controlled_egress' && (
+          <span
+            id="badge-controlled-egress"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/60 text-amber-300 font-mono text-[10px] font-bold uppercase tracking-wider shrink-0"
+            title="Controlled Egress Mode: QEMU SLIRP restrict=on and external guest NAT sinks are disabled for this admin-approved session"
+          >
+            <Globe className="h-3 w-3 text-amber-400" />
+            <span>CONTROLLED EGRESS</span>
+          </span>
+        )}
         <PersistentLiveVmPill />
         <div className="flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5 shadow-sm divide-x divide-slate-800/80 font-mono text-xs shrink-0">
         {/* Segment A (Hypervisor Status) */}

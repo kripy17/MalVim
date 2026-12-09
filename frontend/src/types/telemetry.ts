@@ -48,6 +48,7 @@ export interface SessionInfo {
   durationSec: number;
   timeRemainingSec: number;
   isAirGapped: boolean;
+  networkMode?: 'airgapped' | 'controlled_egress' | 'offline';
   kvmAccelerated: boolean;
   vncUrl: string;
   eventsWsUrl: string;

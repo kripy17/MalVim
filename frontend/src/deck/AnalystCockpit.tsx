@@ -905,6 +905,7 @@ export const AnalystCockpit: React.FC = () => {
             <VncDeck
               vncUrl={session.vncUrl}
               isAirGapped={session.isAirGapped}
+              networkMode={session.networkMode}
               timeRemainingSec={session.timeRemainingSec}
               onExtendTime={(sec) => extendTime(sec || 120)}
               onPanic={handlePanicWithSync}
@@ -1125,6 +1126,7 @@ export const AnalystCockpit: React.FC = () => {
               <VncDeck
                 vncUrl={session.vncUrl}
                 isAirGapped={session.isAirGapped}
+                networkMode={session.networkMode}
                 timeRemainingSec={session.timeRemainingSec}
                 onExtendTime={(sec) => extendTime(sec || 120)}
                 onPanic={handlePanicWithSync}

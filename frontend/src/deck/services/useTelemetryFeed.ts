@@ -43,6 +43,7 @@ const STANDBY_SESSION: SessionInfo = {
   durationSec: 300,
   timeRemainingSec: 300,
   isAirGapped: true,
+  networkMode: 'airgapped',
   kvmAccelerated: true,
   vncUrl: '',
   eventsWsUrl: '',
@@ -207,11 +208,20 @@ export function useTelemetryFeed(initialSessionId?: string) {
           currentSessionId,
           data?.vnc_path || data?.vnc_url
         );
-        setSession((prev) => ({
+        const resolvedNetModeRaw = (data?.network_mode ?? sessObj?.network_mode ?? '') as string;
+        const resolvedNetMode: 'airgapped' | 'controlled_egress' | 'offline' | undefined =
+          resolvedNetModeRaw === 'airgapped' || resolvedNetModeRaw === 'controlled_egress' || resolvedNetModeRaw === 'offline'
+            ? resolvedNetModeRaw
+            : undefined;
+        setSession((prev) => {
+          const nextNetMode = resolvedNetMode ?? prev.networkMode ?? 'airgapped';
+          return {
           ...prev,
           id: currentSessionId,
           vncUrl: resolvedVncUrl || prev.vncUrl,
           osProfile: resolvedOsProfile || prev.osProfile || 'linux_alpine',
+          networkMode: nextNetMode,
+          isAirGapped: nextNetMode !== 'controlled_egress',
           parent_session_id: data?.session?.parent_session_id || data?.parent_session_id || prev.parent_session_id,
           fork_metadata: data?.session?.fork_metadata || data?.fork_metadata || prev.fork_metadata,
           sample: resolvedSampleName
@@ -232,7 +242,8 @@ export function useTelemetryFeed(initialSessionId?: string) {
           isManualStop: isManual ? true : prev.isManualStop,
           timeRemainingSec: isManual ? -1 : (sessObj?.time_remaining_sec ?? prev.timeRemainingSec),
           durationSec: isManual ? -1 : (sessObj?.duration_sec ?? prev.durationSec),
-        }));
+        };
+        });
         setIsLiveStreaming(true);
       })
       .catch(() => {

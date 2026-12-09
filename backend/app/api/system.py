@@ -372,6 +372,32 @@ async def trigger_reap_zombies(
     return {"status": "ok", "summary": res}
 
 
+@router.post("/reconcile")
+async def trigger_reconcile_sessions(
+    request: Request,
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Reconcile persisted SQLite active_sessions leases against live OS QEMU processes (Admin only)."""
+    from .sessions import get_manager
+
+    manager = get_manager()
+    summary = await manager.reconcile_orphaned_sessions()
+
+    try:
+        AuditLogger.get_instance().log(
+            user_id=user.user_id,
+            role=user.role,
+            action="reconcile_orphaned_sessions",
+            endpoint="/api/v1/system/reconcile",
+            status_code=200,
+            ip_address=request.client.host if request.client else "",
+        )
+    except Exception as log_err:
+        logger.debug("Failed logging reconcile audit event: %s", log_err)
+
+    return {"status": "ok", **summary}
+
+
 @router.get("/audit_logs")
 async def get_system_audit_logs(
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of audit logs to retrieve"),

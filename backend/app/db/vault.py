@@ -222,6 +222,22 @@ class ThreatVault:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_vault_retro_created ON vault_retro_hunts(created_at)")
 
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS active_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    qemu_pid INTEGER,
+                    os_profile TEXT NOT NULL,
+                    network_mode TEXT NOT NULL DEFAULT 'airgapped',
+                    vnc_display INTEGER DEFAULT 0,
+                    ws_port INTEGER DEFAULT 0,
+                    qmp_socket_path TEXT DEFAULT '',
+                    session_dir TEXT DEFAULT '',
+                    started_at REAL NOT NULL,
+                    state TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_active_sessions_state ON active_sessions(state)")
+
         logger.debug("Initialized Threat Vault SQLite database at %s", self.db_path)
         self.purge_test_entries()
 
@@ -1110,4 +1126,66 @@ class ThreatVault:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM vault_retro_hunts")
             return cursor.rowcount
+
+    def upsert_active_session(
+        self,
+        session_id: str,
+        qemu_pid: int | None,
+        os_profile: str,
+        network_mode: str = "airgapped",
+        vnc_display: int = 0,
+        ws_port: int = 0,
+        qmp_socket_path: str = "",
+        session_dir: str = "",
+        started_at: float | None = None,
+        state: str = "interacting",
+    ) -> None:
+        """Persist or update an active QEMU microVM lease in active_sessions."""
+        ts = started_at if started_at is not None else time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO active_sessions (
+                    session_id, qemu_pid, os_profile, network_mode, vnc_display,
+                    ws_port, qmp_socket_path, session_dir, started_at, state
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    qemu_pid = excluded.qemu_pid,
+                    os_profile = excluded.os_profile,
+                    network_mode = excluded.network_mode,
+                    vnc_display = excluded.vnc_display,
+                    ws_port = excluded.ws_port,
+                    qmp_socket_path = excluded.qmp_socket_path,
+                    session_dir = excluded.session_dir,
+                    started_at = excluded.started_at,
+                    state = excluded.state
+                """,
+                (
+                    session_id,
+                    qemu_pid,
+                    os_profile,
+                    network_mode,
+                    vnc_display,
+                    ws_port,
+                    qmp_socket_path,
+                    session_dir,
+                    ts,
+                    state,
+                ),
+            )
+
+    def remove_active_session(self, session_id: str) -> bool:
+        """Delete an active QEMU microVM lease row after clean/reclaimed teardown."""
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute("DELETE FROM active_sessions WHERE session_id = ?", (session_id,))
+            return cur.rowcount > 0
+
+    def list_active_sessions(self) -> list[dict[str, Any]]:
+        """List all persisted active_sessions leases ordered by started_at."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM active_sessions ORDER BY started_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
 

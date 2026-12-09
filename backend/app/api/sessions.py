@@ -114,6 +114,45 @@ def _normalize_trace_mode(raw_mode: str | None) -> str:
     return val
 
 
+def _resolve_network_mode(
+    raw_mode: str | None,
+    enable_network: bool,
+    user: User,
+    endpoint_path: str,
+) -> str:
+    """Validate network_mode with fail-closed server opt-in and admin gate for controlled_egress."""
+    if raw_mode is None or not str(raw_mode).strip():
+        return "airgapped" if enable_network else "offline"
+
+    mode = str(raw_mode).strip().lower()
+    if mode not in ("airgapped", "controlled_egress", "offline"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid network_mode '{raw_mode}'. Allowed: ['airgapped', 'controlled_egress', 'offline']",
+        )
+
+    if mode == "controlled_egress":
+        if not settings.ALLOW_CONTROLLED_EGRESS:
+            raise HTTPException(
+                status_code=403,
+                detail="Controlled egress mode is disabled on this server (MALVIM_ALLOW_CONTROLLED_EGRESS=false)",
+            )
+        auth_bypass = (not settings.AUTH_ENABLED) or os.environ.get("MALVIM_TEST_AUTH_BYPASS") == "1"
+        if not auth_bypass and not user.is_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Controlled egress mode requires admin privileges",
+            )
+        _audit_session_action(
+            user,
+            "launch_controlled_egress",
+            endpoint_path,
+            201,
+        )
+
+    return mode
+
+
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
     os_profile: str = Field(default="linux_alpine")
@@ -125,6 +164,7 @@ class CreateSessionRequest(BaseModel):
     enable_virtio: bool = True
     enable_network: bool = True
     trace_mode: str = Field(default="strace")
+    network_mode: str | None = Field(default=None)
 
 
 class ExtendSessionRequest(BaseModel):
@@ -133,7 +173,10 @@ class ExtendSessionRequest(BaseModel):
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
+async def create_session(
+    req: CreateSessionRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Create and spawn a clean interactive QEMU/KVM microVM session (no sample required)."""
     manager = get_manager()
 
@@ -164,6 +207,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         resolved_ram = max(resolved_ram, 2048)
 
     resolved_trace_mode = _normalize_trace_mode(req.trace_mode)
+    resolved_net_mode = _resolve_network_mode(req.network_mode, req.enable_network, user, "/api/v1/sessions")
     session_id = req.session_id or f"sess_clean_{int(time.time() * 1000):x}"
     config = SessionConfig(
         session_id=session_id,
@@ -173,10 +217,11 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         smp_cores=req.smp_cores,
         enable_kvm=req.enable_kvm,
         enable_virtio=req.enable_virtio,
-        enable_network=req.enable_network,
+        enable_network=(resolved_net_mode != "offline"),
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
         trace_mode=resolved_trace_mode,
+        network_mode=resolved_net_mode,
     )
     try:
         session = await manager.create_session(config)
@@ -206,6 +251,7 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
             "reason": session.status.queue_reason,
             "os_profile": profile_enum.value,
             "trace_mode": resolved_trace_mode,
+            "network_mode": resolved_net_mode,
             "ram_mb": resolved_ram,
             "timeout_sec": effective_timeout,
             "manual_stop": bool(req.manual_stop or effective_timeout <= 0),
@@ -236,12 +282,14 @@ async def detonate_sample(
     enable_network: bool = Form(True),
     os_profile: str = Form("linux_alpine"),
     trace_mode: str = Form("strace"),
+    network_mode: str | None = Form(None),
     archive_password: str | None = Form(None),
     selected_entry: str | None = Form(None),
     user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Upload target sample, execute pre-detonation static analysis, and spawn VM session."""
     resolved_trace_mode = _normalize_trace_mode(trace_mode)
+    resolved_net_mode = _resolve_network_mode(network_mode, enable_network, user, "/api/v1/sessions/detonate")
     manager = get_manager()
     session_id = f"sess_det_{int(time.time() * 1000):x}"
     session_dir = manager.sessions_dir / session_id
@@ -320,10 +368,11 @@ async def detonate_sample(
         manual_stop=manual_stop or (effective_timeout <= 0),
         ram_mb=effective_ram,
         smp_cores=smp_cores,
-        enable_network=enable_network,
+        enable_network=(resolved_net_mode != "offline"),
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
         trace_mode=resolved_trace_mode,
+        network_mode=resolved_net_mode,
     )
 
     try:
@@ -375,6 +424,7 @@ async def detonate_sample(
                 "manual_stop": bool(manual_stop or effective_timeout <= 0),
                 "os_profile": profile_enum.value,
                 "trace_mode": resolved_trace_mode,
+                "network_mode": resolved_net_mode,
                 "preflight_report": preflight_report,
                 "sample_metadata": {
                     "name": static_result.name if static_result else filename,
@@ -416,6 +466,7 @@ async def detonate_sample(
             "manual_stop": bool(manual_stop or effective_timeout <= 0),
             "os_profile": profile_enum.value,
             "trace_mode": resolved_trace_mode,
+            "network_mode": resolved_net_mode,
             "preflight_report": preflight_report,
             "sample_metadata": {
                 "name": static_result.name if static_result else filename,
@@ -453,12 +504,14 @@ async def detonate_url_endpoint(
     enable_network: bool = Form(True),
     client_mode: str = Form("headless_curl"),
     trace_mode: str = Form("strace"),
+    network_mode: str | None = Form(None),
     ram_mb: int | None = Form(None),
     smp_cores: int = Form(2),
     user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Detonate a suspicious URL or phishing portal inside disposable VM sandbox."""
     resolved_trace_mode = _normalize_trace_mode(trace_mode)
+    resolved_net_mode = _resolve_network_mode(network_mode, enable_network, user, "/api/v1/sessions/detonate_url")
     clean_url = url.strip()
     if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
         raise HTTPException(
@@ -522,10 +575,11 @@ async def detonate_url_endpoint(
         manual_stop=manual_stop or (effective_timeout <= 0),
         ram_mb=effective_ram,
         smp_cores=smp_cores,
-        enable_network=enable_network,
+        enable_network=(resolved_net_mode != "offline"),
         custom_sessions_dir=manager.sessions_dir,
         os_profile=profile_enum,
         trace_mode=resolved_trace_mode,
+        network_mode=resolved_net_mode,
     )
 
     try:
@@ -548,6 +602,7 @@ async def detonate_url_endpoint(
                 "manual_stop": bool(manual_stop or effective_timeout <= 0),
                 "os_profile": profile_enum.value,
                 "trace_mode": resolved_trace_mode,
+                "network_mode": resolved_net_mode,
                 "target_url": clean_url,
                 "client_mode": client_mode,
                 "sample_metadata": {
@@ -668,6 +723,7 @@ async def get_session(session_id: str) -> dict[str, Any]:
             "session": session.status,
             "os_profile": normalized_os_profile,
             "trace_mode": getattr(session.config, "trace_mode", "strace"),
+            "network_mode": getattr(session, "network_mode", getattr(session.config, "network_mode", "airgapped")),
             "sample_name": resolved_sample_name,
             "sample_hashes": sample_hashes,
             "sample_size_bytes": sample_size,

@@ -190,6 +190,9 @@ export function findNodeByPid(nodes: ProcessNode[], pid: number): ProcessNode | 
 export const SYSTEM_DAEMON_NAMES = new Set([
   'systemd', 'init', 'kthreadd', 'ksoftirqd', 'kworker', 'rcu_sched', 'migration',
   'syslogd', 'klogd', 'acpid', 'dhcpcd', 'udevd', 'systemd-udevd', 'dbus-daemon',
+  'systemd-journald', 'systemd-resolved', 'systemd-timesyncd', 'systemd-networkd',
+  'systemd-logind', 'systemd-executor', 'systemd-fsckd',
+  'cloud-init', 'snapd', 'agetty', 'dpkg', 'debconf', 'xtables-nft-multi',
   'cron', 'crond', 'sshd', 'getty', 'login', 'network', 'smbd', 'nmbd',
   'system', 'smss.exe', 'csrss.exe', 'wininit.exe', 'services.exe', 'lsass.exe',
   'svchost.exe', 'fontdrvhost.exe', 'dwm.exe', 'spoolsv.exe'
@@ -205,6 +208,21 @@ const INTERNAL_SANDBOX_PROC_TOKENS = [
   'guest.agent',
   'agent_launcher.sh',
   'agent_shell.sh',
+  '/usr/bin/cloud-init',
+  '/usr/bin/dpkg',
+  '/usr/share/debconf',
+  'cloud-init',
+  'systemd-journald',
+  'systemd-udevd',
+  'systemd-resolved',
+  'systemd-timesyncd',
+  'systemd-networkd',
+  'systemd-logind',
+  'systemd-executor',
+  'snapd',
+  'agetty',
+  'xtables-nft-multi',
+  '/usr/sbin/iptables',
   'xorg',
   'xinit',
   'openbox',
@@ -252,6 +270,24 @@ export function findTrueSampleNode(nodes: ProcessNode[], sampleName?: string): P
 
   const cleanSample = (sampleName || '').toLowerCase().trim();
   const isCleanInteractiveVm = cleanSample === 'clean_interactive_vm';
+
+  if (isCleanInteractiveVm) {
+    const explicitThreatTags = new Set([
+      'sample_root',
+      'execution:entry',
+      'payload:dropped',
+      'dropped_payload',
+      'honeytoken:tripped',
+      'honey_vault:breached',
+      'ransomware',
+    ]);
+    const hasExplicitThreatNode = allNodes.some(
+      (n) => n.pid > 1 && !isInternalSandboxInfraNode(n) && n.tags?.some((t) => explicitThreatTags.has(t))
+    );
+    if (!hasExplicitThreatNode) {
+      return null;
+    }
+  }
 
   for (const node of allNodes) {
     if (node.pid <= 1) continue; // Never classify PID 0 or PID 1 as the sample root
@@ -428,6 +464,15 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
 
     const actualSampleNode = findTrueSampleNode(effectiveTree, sampleName);
     if (!actualSampleNode) {
+      const isCleanVm = (sampleName || '').toLowerCase().trim() === 'clean_interactive_vm';
+      if (isCleanVm) {
+        return {
+          sampleRootNode: null,
+          malwareBranchRoot: null,
+          flattenedMalwareList: [],
+          flattenedSystemList: flattenProcessTree(effectiveTree),
+        };
+      }
       return {
         sampleRootNode: null,
         malwareBranchRoot: null,
@@ -701,7 +746,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
   return (
     <div className="relative flex flex-col h-full overflow-hidden bg-[#080C14] font-sans">
       {/* Main Dense Tree List (ANY.RUN Style) */}
-      {displayedList.length === 0 ? (
+      {effectiveTree.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center select-none bg-[#080C14]">
           <div className="w-12 h-12 rounded-full border border-[#00b4d8]/30 bg-[#00b4d8]/10 flex items-center justify-center mb-3">
             <Terminal className="h-6 w-6 text-[#00b4d8]" />
@@ -815,6 +860,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
               width: `${100 / zoomLevel}%`,
             }}
           >
+          {displayedList.length === 0 && treeMode === 'malware' && !searchQuery && (
+            <div className="px-3 py-2 rounded border border-emerald-500/20 bg-emerald-950/20 text-[11px] font-mono text-emerald-300 flex items-center gap-2">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Clean OS baseline — no malicious sample root detected. Expand Background System Daemons below to inspect OS processes.</span>
+            </div>
+          )}
           {displayedList.map(({ node, depth, isLast }) => {
             const isSelected = effectivePid === node.pid;
             const isMalicious = node.risk === 'malicious';
