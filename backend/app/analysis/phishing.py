@@ -554,15 +554,22 @@ echo "[*] Client Mode: $CLIENT_MODE"
 mkdir -p /tmp/web_detonation
 cd /tmp/web_detonation
 
-# 1. Execute HTTP retrieval following redirects with full header trace
+# 1. Execute HTTP retrieval following redirects with full header trace (strict CA first, fallback -k if external non-MITM)
 if command -v curl >/dev/null 2>&1; then
     echo "[*] Navigating via cURL HTTP client..."
-    curl -k -sL -D /tmp/http_headers.txt \\
+    if ! curl -sL -D /tmp/http_headers.txt \\
         -A "$USER_AGENT" \\
         --connect-timeout 10 \\
         --max-time 30 \\
         "$TARGET_URL" \\
-        -o /tmp/landing.html 2>/tmp/curl_err.log || true
+        -o /tmp/landing.html 2>/tmp/curl_err.log; then
+        curl -k -sL -D /tmp/http_headers.txt \\
+            -A "$USER_AGENT" \\
+            --connect-timeout 10 \\
+            --max-time 30 \\
+            "$TARGET_URL" \\
+            -o /tmp/landing.html 2>>/tmp/curl_err.log || true
+    fi
 elif command -v wget >/dev/null 2>&1; then
     echo "[*] Navigating via Wget HTTP client..."
     wget --no-check-certificate -q -S \\
@@ -595,6 +602,16 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
         export XDG_CONFIG_HOME=/root/.config
         export XDG_CACHE_HOME=/tmp/xdg_cache
         mkdir -p /tmp/chromium_profile /tmp/xdg_cache 2>/dev/null || true
+        CA_TRUST_FLAG="--ignore-certificate-errors"
+        for _ca in /usr/local/share/ca-certificates/malvim-ca.crt /etc/ssl/certs/malvim-ca.pem; do
+            if [ -s "$_ca" ] && command -v openssl >/dev/null 2>&1; then
+                _spki=$(openssl x509 -in "$_ca" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | openssl dgst -sha256 -binary 2>/dev/null | base64 2>/dev/null | tr -d '\\n')
+                if [ -n "$_spki" ]; then
+                    CA_TRUST_FLAG="--ignore-certificate-errors-spki-list=$_spki"
+                    break
+                fi
+            fi
+        done
         case "$BROWSER_BIN" in
             chromium*)
                 HOME=/root DISPLAY=:0 "$BROWSER_BIN" \\
@@ -612,7 +629,7 @@ if [ -n "$BROWSER_BIN" ] && [ "$CLIENT_MODE" != "curl_only" ]; then
                     --disable-background-networking \\
                     --no-first-run \\
                     --no-default-browser-check \\
-                    --ignore-certificate-errors \\
+                    "$CA_TRUST_FLAG" \\
                     --user-agent="$USER_AGENT" \\
                     --window-size=1260,780 \\
                     --window-position=0,0 \\

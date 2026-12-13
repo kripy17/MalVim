@@ -126,7 +126,7 @@ export interface NetworkSinkEntry {
   id: string;
   timestamp: string;
   relative_sec: number;
-  type: 'dns' | 'http' | 'https' | 'raw_tcp';
+  type: 'dns' | 'dns_tunnel' | 'doh' | 'http' | 'https' | 'raw_tcp' | 'smtp' | 'irc' | 'ftp' | 'smb';
   request: string;
   response: string;
   pid: number;

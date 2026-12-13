@@ -467,16 +467,28 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   // Extract HTTP requests from actual network sinks
   const httpRows = useMemo(() => {
     return effectiveNetworkSinks
-      .filter((s) => s.type === 'http' || s.type === 'https' || s.request.startsWith('http') || s.request.startsWith('GET') || s.request.startsWith('POST'))
+      .filter(
+        (s) =>
+          !s.request.startsWith('TLS handshake') &&
+          !s.request.startsWith('TLS ClientHello') &&
+          !(s.response || '').startsWith('ClientHello') &&
+          (s.type === 'http' ||
+            s.type === 'https' ||
+            s.request.startsWith('http') ||
+            s.request.startsWith('GET') ||
+            s.request.startsWith('POST'))
+      )
       .map((s) => {
         const cleanUrl = normalizeUrl(s);
-        const method = s.method || (s.request.startsWith('POST') ? 'POST' : 'GET');
+        const method = s.method || (s.request.startsWith('POST') ? 'POST' : s.request.startsWith('HEAD') ? 'HEAD' : 'GET');
         const statusText = s.response || (s.status === 'sinked' ? '200 OK' : 'No Response');
         return {
           sink: s,
           timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
           headers: s.tls_decrypted ? 'TLS/H1' : 'H1',
           method,
+          isTls: Boolean(s.tls_decrypted || s.type === 'https' || s.ja3),
+          ja3Short: s.ja3 ? `${s.ja3.slice(0, 8)}…` : '',
           status: statusText,
           statusColor: s.status === 'sinked' ? '#2ecc71' : '#e74c3c',
           rep: s.status === 'sinked' ? '✔' : '?',
@@ -491,24 +503,49 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
       });
   }, [effectiveNetworkSinks, session]);
 
-  // Extract TCP / UDP socket connections from network sinks
+  // Extract TCP / TLS socket connections from network sinks
   const connRows = useMemo(() => {
     return effectiveNetworkSinks
-      .filter((s) => s.type === 'raw_tcp')
+      .filter(
+        (s) =>
+          s.type === 'raw_tcp' ||
+          s.type === 'https' ||
+          s.request.startsWith('TCP ') ||
+          s.request.startsWith('TLS ')
+      )
       .map((s) => {
-        const parts = s.request.split(':');
-        const ip = parts[0] || '127.0.0.1';
-        const port = parts[1] || '80';
+        let host = s.sni || '127.0.0.1';
+        let port = s.type === 'https' ? '443' : '80';
+        const tcpMatch = s.request.match(/(?:TCP CONNECT|TLS (?:ClientHello|handshake) ->)\s+([^\s:(]+)(?::(\d+))?/i);
+        if (tcpMatch) {
+          host = tcpMatch[1];
+          if (tcpMatch[2]) port = tcpMatch[2];
+        } else if (s.request.includes('://')) {
+          try {
+            const urlPart = s.request.replace(/^(GET|POST|PUT|HEAD|DELETE)\s+/i, '').trim();
+            const parsed = new URL(urlPart);
+            host = parsed.hostname || host;
+            port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+          } catch {
+            // keep sni fallback
+          }
+        } else if (s.request.includes(':')) {
+          const parts = s.request.split(':');
+          host = parts[0] || host;
+          port = parts[1] || port;
+        }
+        const endpoint = `${host}:${port}`;
         return {
           sink: s,
           timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
-          proto: (s.type || 'tcp').toUpperCase(),
-          ip,
+          proto: s.type === 'https' || s.tls_decrypted ? 'TLS' : 'TCP',
+          ip: host,
           port,
-          cn: '🌐',
+          endpoint,
+          sniOrJa3: s.ja3 ? `JA3 ${s.ja3.slice(0, 10)}…` : s.sni || s.status || 'sinked',
           process: s.process_name || session.sample?.name || 'target',
           pid: s.pid || 0,
-          bytes: `${Math.round(s.bytes / 2)} B / ${Math.round(s.bytes / 2)} B`,
+          bytes: `${s.bytes || 0} B`,
         };
       });
   }, [effectiveNetworkSinks, session]);
@@ -516,17 +553,23 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
   // Extract DNS queries from network sinks
   const dnsRows = useMemo(() => {
     return effectiveNetworkSinks
-      .filter((s) => s.type === 'dns')
-      .map((s) => ({
-        sink: s,
-        timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
-        query: s.request,
-        type: 'A',
-        answer: s.status === 'sinked' ? (s.response || '192.168.100.2') : 'NOERROR',
-        status: 'NOERROR',
-        process: s.process_name || session.sample?.name || 'target',
-        pid: s.pid || 0,
-      }));
+      .filter((s) => s.type === 'dns' || s.type === 'dns_tunnel' || s.type === 'doh')
+      .map((s) => {
+        const reqParts = (s.request || '').trim().split(/\s+/);
+        const hasTypePrefix = reqParts.length >= 2 && /^(A|AAAA|TXT|CNAME|MX|NS|PTR|ANY|TYPE_\d+)$/i.test(reqParts[0]);
+        const qtype = hasTypePrefix ? reqParts[0].toUpperCase() : 'A';
+        const domain = hasTypePrefix ? reqParts.slice(1).join(' ') : s.request;
+        return {
+          sink: s,
+          timeshift: `${Math.round(s.relative_sec * 1000)} ms`,
+          query: domain || s.request,
+          type: qtype,
+          answer: s.response || (s.status === 'sinked' ? '198.51.100.2' : 'NOERROR'),
+          status: s.type === 'doh' ? 'BLOCKED' : s.type === 'dns_tunnel' ? 'TUNNEL' : 'SINKED',
+          process: s.process_name || session.sample?.name || 'target',
+          pid: s.pid || 0,
+        };
+      });
   }, [effectiveNetworkSinks, session]);
 
   // Extract Threat alerts from network sinks
@@ -856,7 +899,17 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                           }`}
                         >
                           <td className="px-2 py-1 text-slate-400 whitespace-nowrap">{row.timeshift}</td>
-                          <td className="px-2 py-1 text-slate-300 font-semibold whitespace-nowrap">{row.headers}</td>
+                          <td className="px-2 py-1 whitespace-nowrap">
+                            <span className="text-slate-200 font-semibold">{row.method}</span>
+                            {row.isTls && (
+                              <span
+                                className="ml-1 px-1 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-[9px] font-bold"
+                                title={row.sink.ja3 ? `TLS Decrypted · JA3 ${row.sink.ja3}` : 'TLS Decrypted'}
+                              >
+                                TLS
+                              </span>
+                            )}
+                          </td>
                           <td className="px-2 py-1 font-bold whitespace-nowrap truncate max-w-[110px]" style={{ color: row.statusColor }}>
                             {row.status}
                           </td>
@@ -887,24 +940,21 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               )}
 
               {activeNetTab === 'conn' && (
-                <table className="net-dense-table w-full text-left font-mono text-[11px] border-collapse">
-                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[10px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
+                <table className="net-dense-table w-full text-left font-mono text-[10.5px] border-collapse">
+                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[9.5px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
                     <tr>
-                      <th className="p-2">Timeshift</th>
-                      <th className="p-2">Protocol</th>
-                      <th className="p-2">Remote IP</th>
-                      <th className="p-2">Port</th>
-                      <th className="p-2">CN</th>
-                      <th className="p-2">Process name</th>
-                      <th className="p-2">PID</th>
-                      <th className="p-2">Bytes Sent / Recv</th>
-                      <th className="p-2 text-center w-12">Chef</th>
+                      <th className="px-2 py-1.5 w-16">Time</th>
+                      <th className="px-2 py-1.5 w-12">Proto</th>
+                      <th className="px-2 py-1.5">Endpoint</th>
+                      <th className="px-2 py-1.5 w-32">JA3 / SNI</th>
+                      <th className="px-2 py-1.5 w-24">Process</th>
+                      <th className="px-2 py-1.5 text-center w-14">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {connRows.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={6} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -919,25 +969,31 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               : 'hover:bg-[#142a42]'
                           }`}
                         >
-                          <td className="p-2 text-slate-400">{row.timeshift}</td>
-                          <td className="p-2 text-cyan-400 font-bold">{row.proto}</td>
-                          <td className="p-2 select-all font-bold text-white">{row.ip}</td>
-                          <td className="p-2 text-slate-300">{row.port}</td>
-                          <td className="p-2">{row.cn}</td>
-                          <td className="p-2 text-white font-medium">{row.process}</td>
-                          <td className="p-2 text-cyan-400">{row.pid}</td>
-                          <td className="p-2 text-slate-300">{row.bytes}</td>
-                          <td className="p-2 text-center">
+                          <td className="px-2 py-1 text-slate-400 whitespace-nowrap">{row.timeshift}</td>
+                          <td className="px-2 py-1 text-cyan-400 font-bold whitespace-nowrap">{row.proto}</td>
+                          <td className="px-2 py-1 select-all font-bold text-white truncate max-w-[180px]" title={row.endpoint}>
+                            {row.endpoint}
+                          </td>
+                          <td
+                            className="px-2 py-1 text-emerald-300 truncate max-w-[130px]"
+                            title={row.sink.ja3_string || row.sink.ja3 || row.sniOrJa3}
+                          >
+                            {row.sniOrJa3}
+                          </td>
+                          <td className="px-2 py-1 text-slate-200 font-medium truncate max-w-[100px]" title={`${row.process} (${row.bytes})`}>
+                            {row.process}
+                          </td>
+                          <td className="px-2 py-1 text-center whitespace-nowrap">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (onOpenCyberChef) onOpenCyberChef(`${row.ip}:${row.port}`);
+                                if (onOpenCyberChef) onOpenCyberChef(row.sink.ja3 || row.endpoint);
                               }}
-                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[10px] cursor-pointer transition-colors"
-                              title="Send socket target to CyberChef"
+                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[9.5px] cursor-pointer transition-colors whitespace-nowrap"
+                              title="Send socket / JA3 to CyberChef"
                             >
-                              🍳
+                              Chef
                             </button>
                           </td>
                         </tr>
@@ -948,22 +1004,21 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               )}
 
               {activeNetTab === 'dns' && (
-                <table className="net-dense-table w-full text-left font-mono text-[11px] border-collapse">
-                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[10px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
+                <table className="net-dense-table w-full text-left font-mono text-[10.5px] border-collapse">
+                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[9.5px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
                     <tr>
-                      <th className="p-2">Timeshift</th>
-                      <th className="p-2">Query Hostname</th>
-                      <th className="p-2">Type</th>
-                      <th className="p-2">Resolved IP / Answer</th>
-                      <th className="p-2">Status</th>
-                      <th className="p-2">Process name</th>
-                      <th className="p-2 text-center w-12">Chef</th>
+                      <th className="px-2 py-1.5 w-16">Time</th>
+                      <th className="px-2 py-1.5 w-12">Type</th>
+                      <th className="px-2 py-1.5">Query Domain</th>
+                      <th className="px-2 py-1.5 w-32">Answer</th>
+                      <th className="px-2 py-1.5 w-16">State</th>
+                      <th className="px-2 py-1.5 text-center w-14">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {dnsRows.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={6} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -978,23 +1033,26 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               : 'hover:bg-[#142a42]'
                           }`}
                         >
-                          <td className="p-2 text-slate-400">{row.timeshift}</td>
-                          <td className="p-2 font-bold text-cyan-300 select-all">{row.query}</td>
-                          <td className="p-2 text-slate-400">{row.type}</td>
-                          <td className="p-2 select-all text-white">{row.answer}</td>
-                          <td className="p-2 text-[#00d68f] font-bold">{row.status}</td>
-                          <td className="p-2 text-white">{row.process}</td>
-                          <td className="p-2 text-center">
+                          <td className="px-2 py-1 text-slate-400 whitespace-nowrap">{row.timeshift}</td>
+                          <td className="px-2 py-1 text-slate-300 font-semibold whitespace-nowrap">{row.type}</td>
+                          <td className="px-2 py-1 font-bold text-cyan-300 select-all truncate max-w-[190px]" title={row.query}>
+                            {row.query}
+                          </td>
+                          <td className="px-2 py-1 select-all text-white truncate max-w-[130px]" title={row.answer}>
+                            {row.answer}
+                          </td>
+                          <td className="px-2 py-1 text-[#00d68f] font-bold whitespace-nowrap">{row.status}</td>
+                          <td className="px-2 py-1 text-center whitespace-nowrap">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 if (onOpenCyberChef) onOpenCyberChef(row.query);
                               }}
-                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[10px] cursor-pointer transition-colors"
+                              className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[9.5px] cursor-pointer transition-colors whitespace-nowrap"
                               title="Send domain query to CyberChef"
                             >
-                              🍳
+                              Chef
                             </button>
                           </td>
                         </tr>
@@ -1005,14 +1063,14 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               )}
 
               {activeNetTab === 'threats' && (
-                <table className="net-dense-table w-full text-left font-mono text-[11px] border-collapse">
-                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[10px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
+                <table className="net-dense-table w-full text-left font-mono text-[10.5px] border-collapse">
+                  <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[9.5px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
                     <tr>
-                      <th className="p-2">Timeshift</th>
-                      <th className="p-2">Class</th>
-                      <th className="p-2">PID</th>
-                      <th className="p-2">Process name</th>
-                      <th className="p-2">Message</th>
+                      <th className="px-2 py-1.5 w-16">Time</th>
+                      <th className="px-2 py-1.5 w-24">Class</th>
+                      <th className="px-2 py-1.5 w-14">PID</th>
+                      <th className="px-2 py-1.5 w-24">Process</th>
+                      <th className="px-2 py-1.5">Alert / Message</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
@@ -1033,15 +1091,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               : 'hover:bg-[#142a42]'
                           }`}
                         >
-                          <td className="p-2 text-slate-400">{row.timeshift}</td>
-                          <td className="p-2">
-                            <span className="bg-[#e74c3c] text-white px-1.5 py-0.5 rounded text-[10px] font-bold">
+                          <td className="px-2 py-1 text-slate-400 whitespace-nowrap">{row.timeshift}</td>
+                          <td className="px-2 py-1 whitespace-nowrap">
+                            <span className="bg-[#e74c3c] text-white px-1.5 py-0.5 rounded text-[9.5px] font-bold">
                               {row.classification}
                             </span>
                           </td>
-                          <td className="p-2 text-cyan-400">{row.pid}</td>
-                          <td className="p-2 text-white">{row.process}</td>
-                          <td className="p-2 text-rose-300">{row.message}</td>
+                          <td className="px-2 py-1 text-cyan-400 whitespace-nowrap">{row.pid}</td>
+                          <td className="px-2 py-1 text-white truncate max-w-[96px]" title={row.process}>{row.process}</td>
+                          <td className="px-2 py-1 text-rose-300 truncate max-w-[260px]" title={row.message}>{row.message}</td>
                         </tr>
                       ))
                     )}
@@ -1796,23 +1854,21 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
               </button>
             </div>
 
-            <div className="net-table-container flex-1 overflow-y-auto">
-              <table className="w-full text-left font-mono text-xs border-collapse">
-                <thead className="bg-[#081422] text-[#799ab8] text-[10px] uppercase sticky top-0 z-10 border-b border-[#143554]">
+            <div className="net-table-container flex-1 overflow-y-auto overflow-x-hidden">
+              <table className="w-full text-left font-mono text-[11px] border-collapse">
+                <thead className="bg-[#081422] text-[#799ab8] text-[9.5px] uppercase sticky top-0 z-10 border-b border-[#143554]">
                   <tr>
-                    <th className="p-2.5 w-10">TYPE</th>
-                    <th className="p-2.5 w-44">FILE NAME</th>
-                    <th className="p-2.5">TARGET PATH</th>
-                    <th className="p-2.5 w-20">SIZE</th>
-                    <th className="p-2.5 w-28">SHA-256</th>
-                    <th className="p-2.5 w-36">THREAT VERDICT</th>
-                    <th className="p-2.5 w-72 text-right">ACTIONS</th>
+                    <th className="px-2 py-2">File & Size</th>
+                    <th className="px-2 py-2">Target Path</th>
+                    <th className="px-2 py-2 w-20">SHA-256</th>
+                    <th className="px-2 py-2 w-24">Verdict</th>
+                    <th className="px-2 py-2 w-40 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#143554] text-slate-300">
                   {droppedFiles.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-8 text-center text-xs text-slate-400 font-mono">
+                      <td colSpan={5} className="p-8 text-center text-xs text-slate-400 font-mono">
                         No dropped files or artifacts recorded
                       </td>
                     </tr>
@@ -1824,13 +1880,17 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                       );
                       return (
                         <tr key={i} className="hover:bg-[#142a42] transition-colors">
-                          <td className="p-2.5 text-base">{file.icon}</td>
-                          <td className="p-2.5 font-bold text-white">{file.name}</td>
-                          <td className="p-2.5 text-[#79a6cb] truncate max-w-xs" title={file.path}>
+                          <td className="px-2 py-1.5 max-w-[140px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="shrink-0 text-xs">{file.icon}</span>
+                              <span className="font-bold text-white truncate" title={file.name}>{file.name}</span>
+                            </div>
+                            <div className="text-[9.5px] text-slate-400 tabular-nums">{file.size}</div>
+                          </td>
+                          <td className="px-2 py-1.5 text-[#79a6cb] truncate max-w-[155px]" title={file.path}>
                             {file.path}
                           </td>
-                          <td className="p-2.5 text-slate-400 tabular-nums">{file.size}</td>
-                          <td className="p-2.5 font-mono text-[10px] text-slate-400">
+                          <td className="px-2 py-1.5 font-mono text-[10px] text-slate-400 whitespace-nowrap">
                             {file.sha256 && file.sha256 !== 'N/A' ? (
                               <span
                                 onClick={() => {
@@ -1840,15 +1900,15 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                                 className="hover:text-cyan-300 text-cyan-400/80 cursor-pointer underline tabular-nums"
                                 title={`Click to copy SHA-256: ${file.sha256}`}
                               >
-                                {file.sha256.slice(0, 8)}...
+                                {file.sha256.slice(0, 8)}…
                               </span>
                             ) : (
                               <span className="text-slate-600">N/A</span>
                             )}
                           </td>
-                          <td className="p-2.5">
+                          <td className="px-2 py-1.5 whitespace-nowrap">
                             <span
-                              className="px-2 py-0.5 rounded text-[10px] font-bold"
+                              className="px-1.5 py-0.5 rounded text-[9.5px] font-bold"
                               style={{
                                 background: `${file.threatColor}25`,
                                 color: file.threatColor,
@@ -1857,26 +1917,25 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               {file.threat}
                             </span>
                           </td>
-                          <td className="p-2.5 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end gap-1.5">
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1">
                               {isExec && (
                                 <button
                                   id={`btn-detonate-child-${i}`}
                                   onClick={() => handleDetonateChild(file.path, file.name)}
-                                  className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px] rounded cursor-pointer transition-colors shadow-sm flex items-center gap-1 shrink-0"
+                                  className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-[9.5px] rounded cursor-pointer transition-colors shadow-sm shrink-0"
                                   title={`Detonate ${file.name} in a new chained COW sandbox`}
                                 >
-                                  <span>🚀</span>
-                                  <span>Detonate Child</span>
+                                  Detonate
                                 </button>
                               )}
                               <button
                                 id={`btn-carve-defanged-${i}`}
                                 onClick={() => handleCarveDefanged(file.path, file.name)}
-                                className="px-2 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-cyan-200 text-[10px] font-mono rounded cursor-pointer transition-colors shrink-0"
+                                className="px-1.5 py-0.5 bg-[#143554] hover:bg-[#1c4a75] text-cyan-200 text-[9.5px] font-mono rounded cursor-pointer transition-colors shrink-0"
                                 title="Download defanged as .malware with execution bits stripped"
                               >
-                                ⬇ Carve Defanged
+                                Carve
                               </button>
                               <button
                                 id={`btn-cyberchef-artifact-${i}`}
@@ -1886,10 +1945,10 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                                   else if (sendPayloadToCyberChef) sendPayloadToCyberChef(targetPayload);
                                   showToast(`Sent ${file.name} to CyberChef`);
                                 }}
-                                className="px-1.5 py-0.5 bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/40 text-[#00b4d8] text-[10px] font-bold rounded cursor-pointer transition-colors shrink-0"
+                                className="px-1.5 py-0.5 bg-[#00b4d8]/20 hover:bg-[#00b4d8]/30 border border-[#00b4d8]/40 text-[#00b4d8] text-[9.5px] font-bold rounded cursor-pointer transition-colors shrink-0"
                                 title="Open payload/hash in CyberChef"
                               >
-                                ⚡ CyberChef
+                                Chef
                               </button>
                             </div>
                           </td>
@@ -1907,20 +1966,26 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
         {activeDeckTab === 'debug' && (
           <div id="deck-debug-panel" className="flex-1 flex flex-col overflow-hidden bg-[#071524]">
             <div className="net-tabs-bar h-8 bg-[#091522] border-b border-[#143554] px-3 flex items-center justify-between text-xs flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${events.length > 0 ? 'bg-[#2ecc71] animate-pulse' : 'bg-slate-500'}`}></span>
-                <span className="font-bold text-white text-xs">Hypervisor Serial & VirtIO Netlink Stream</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${events.length > 0 ? 'bg-[#2ecc71] animate-pulse' : 'bg-slate-500'}`}></span>
+                <span className="font-bold text-white text-xs truncate">Hypervisor Serial & VirtIO Netlink Stream</span>
               </div>
-              <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+              <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400 shrink-0">
                 <span className="text-[#00b4d8]">{session.id === 'standby' ? 'Standby' : `Session ${session.id}`}</span>
                 <span>·</span>
-                <span>{session.isAirGapped ? 'Air-Gapped Bridge' : 'Network Tap'}</span>
+                <span>
+                  {session.networkMode === 'controlled_egress'
+                    ? 'Controlled Egress'
+                    : session.isAirGapped
+                      ? 'Air-Gapped Bridge'
+                      : 'Network Tap'}
+                </span>
               </div>
             </div>
 
             <div
               ref={debugScrollRef}
-              className="flex-1 p-3 overflow-y-auto font-mono text-[11px] leading-relaxed text-slate-300 space-y-1 bg-[#040c16] select-text"
+              className="flex-1 p-3 overflow-y-auto overflow-x-hidden font-mono text-[11px] leading-relaxed text-slate-300 space-y-1 bg-[#040c16] select-text"
             >
               {events.length === 0 ? (
                 <div className="text-slate-400 py-4 text-center">
@@ -1930,11 +1995,11 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="text-emerald-400">
+                  <div className="text-emerald-400 break-words">
                     [KVM] Session {session.id} · {events.length} VirtIO telemetry event{events.length === 1 ? '' : 's'} · OS: {session.osProfile || 'unknown'}
                   </div>
                   {events.map((ev, idx) => (
-                    <div key={idx} className="text-slate-300">
+                    <div key={idx} className="text-slate-300 break-all">
                       <span className="text-cyan-400">
                         [+{ev.relative_sec.toFixed(2)}s{ev.timestamp_iso ? ` · ${ev.timestamp_iso.split('T')[1]?.slice(0, 8)}` : ''}]
                       </span>{' '}

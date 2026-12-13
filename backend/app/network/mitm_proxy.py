@@ -9,6 +9,7 @@ against the Suricata IDS engine, and emits rich telemetry.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import time
 import uuid
@@ -103,24 +104,93 @@ class HttpsMitmProxy:
                 except UnicodeDecodeError:
                     body_str = body_bytes.decode("iso-8859-1", errors="replace")
 
-            # Generate synthetic benign response in sink mode
-            resp_body_content = b'{"status":"ok","code":200,"sink":"malvim_https_decrypted"}\n'
-            response_body_str = '{"status":"ok","code":200,"sink":"malvim_https_decrypted"}'
-            resp_headers_dict = {
-                "server": "nginx/1.24.0",
-                "date": time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime()),
-                "content-type": "application/json",
-                "content-length": str(len(resp_body_content)),
-                "connection": "close",
-            }
+            # Check scriptable C2 responder
+            c2_match = None
+            try:
+                from .c2_responder import get_c2_responder
+                c2_match = get_c2_responder(self.session_id).match(
+                    protocol="https",
+                    method=method,
+                    path=path,
+                    headers=headers,
+                    body=body_bytes,
+                    client_ip=client_ip,
+                    start_time=self.start_time,
+                )
+            except Exception as resp_err:
+                logger.debug("HTTPS C2 responder match error: %s", resp_err)
+
+            c2_fp = None
+            try:
+                from .c2_fingerprint import fingerprint_c2_request
+                c2_fp = fingerprint_c2_request(method=method, path=path, headers=headers, body=body_bytes)
+            except Exception as fp_err:
+                logger.debug("HTTPS C2 fingerprint check error: %s", fp_err)
+
+            user_agent_l = headers.get("user-agent", "").lower()
+            accept_l = headers.get("accept", "").lower()
+            path_l = path.split("?", 1)[0].lower()
+            wants_html = method in ("GET", "HEAD") and (
+                "text/html" in accept_l
+                or path_l.endswith((".html", ".htm", ".php", ".asp", ".aspx"))
+                or "mozilla/" in user_agent_l
+            )
+            is_generic_mock = bool(
+                c2_match
+                and c2_match[0] == 200
+                and c2_match[2].strip().startswith(b'{"status":"ok"')
+            )
+
+            status_line = "HTTP/1.1 200 OK\r\n"
+            response_label = "200 OK"
+            if c2_match and not is_generic_mock:
+                status_code, resp_hdrs, resp_body_content, delay_ms = c2_match
+                if delay_ms > 0:
+                    await asyncio.sleep(delay_ms / 1000.0)
+                status_line = f"HTTP/1.1 {status_code} OK\r\n" if status_code == 200 else f"HTTP/1.1 {status_code} Response\r\n"
+                response_label = f"{status_code} OK" if status_code == 200 else f"{status_code} Response"
+                resp_headers_dict = {str(k).lower(): str(v) for k, v in resp_hdrs.items()}
+                resp_headers_dict.setdefault("server", "nginx/1.24.0")
+                resp_headers_dict.setdefault("date", time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime()))
+                resp_headers_dict["content-length"] = str(len(resp_body_content))
+                resp_headers_dict["connection"] = "close"
+                response_body_str = resp_body_content.decode("utf-8", errors="replace")
+            elif wants_html:
+                safe_sni = html.escape(sni)
+                safe_path = html.escape(path)
+                resp_body_content = (
+                    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                    "<title>OpenWare HTTPS MITM Sink</title></head>"
+                    "<body style=\"font-family:monospace;background:#0b1322;color:#e2e8f0;padding:24px;\">"
+                    "<h1>OpenWare Synthetic HTTPS MITM Sink</h1>"
+                    "<p>Status: <strong>200 OK (TLS Decrypted)</strong> &middot; Sink: <code>malvim_https_decrypted</code></p>"
+                    f"<p>Issuer: <code>MalVim Root CA</code> &middot; SNI: <code>{safe_sni}</code> &middot; Path: <code>{safe_path}</code></p>"
+                    "</body></html>\n"
+                ).encode("utf-8")
+                response_body_str = resp_body_content.decode("utf-8")
+                resp_headers_dict = {
+                    "server": "nginx/1.24.0",
+                    "date": time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime()),
+                    "content-type": "text/html; charset=utf-8",
+                    "content-length": str(len(resp_body_content)),
+                    "connection": "close",
+                }
+            else:
+                resp_body_content = b'{"status":"ok","code":200,"sink":"malvim_https_decrypted"}\n'
+                response_body_str = '{"status":"ok","code":200,"sink":"malvim_https_decrypted"}'
+                resp_headers_dict = {
+                    "server": "nginx/1.24.0",
+                    "date": time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime()),
+                    "content-type": "application/json",
+                    "content-length": str(len(resp_body_content)),
+                    "connection": "close",
+                }
+
             resp_headers = (
-                f"HTTP/1.1 200 OK\r\n"
-                f"Server: {resp_headers_dict['server']}\r\n"
-                f"Date: {resp_headers_dict['date']}\r\n"
-                f"Content-Type: {resp_headers_dict['content-type']}\r\n"
-                f"Content-Length: {resp_headers_dict['content-length']}\r\n"
-                f"Connection: {resp_headers_dict['connection']}\r\n\r\n"
-            ).encode("ascii")
+                status_line
+                + "".join(f"{k.title()}: {v}\r\n" for k, v in resp_headers_dict.items())
+                + "\r\n"
+            ).encode("ascii", errors="replace")
             response = resp_headers + resp_body_content
 
             writer.write(response)
@@ -138,7 +208,7 @@ class HttpsMitmProxy:
                 relative_sec=rel_sec,
                 type="https",
                 request=full_request_label,
-                response="200 OK",
+                response=f"200 OK ({c2_fp.framework})" if c2_fp else response_label,
                 bytes=total_bytes,
                 status="sinked",
                 tls_decrypted=True,
@@ -181,10 +251,16 @@ class HttpsMitmProxy:
                 logger.warning("Error checking honeytokens on HTTPS flow: %s", err)
 
             # Determine severity and tags
-            is_high_threat = any(a.get("severity") in ("critical", "high") for a in sink_entry.ids_alerts) or bool(honeytoken_events)
+            is_high_threat = (
+                any(a.get("severity") in ("critical", "high") for a in sink_entry.ids_alerts)
+                or bool(honeytoken_events)
+                or bool(c2_fp)
+            )
             severity = "malicious" if is_high_threat else "suspicious"
 
             tags = ["T1071.001", "tls_decrypted", "https-c2"]
+            if c2_fp:
+                tags.extend([c2_fp.technique_id, f"c2:{c2_fp.framework.lower().replace(' ', '_')}"])
             if sink_entry.ids_alerts:
                 tags.extend([f"IDS:{a.get('name')}" for a in sink_entry.ids_alerts])
             if honeytoken_events:

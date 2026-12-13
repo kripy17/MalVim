@@ -1228,6 +1228,177 @@ class FanotifyMonitor:
             self._fd = -1
 
 
+class UdpToTcpDnsRelay:
+    """Forwards guest UDP DNS queries (port 5353) over TCP to QEMU SLIRP 192.168.100.2:5353."""
+
+    def __init__(self, agent: "InGuestAgent", listen_port: int = 5353, upstream_host: str = "192.168.100.2", upstream_port: int = 5353) -> None:
+        self.agent = agent
+        self.listen_port = listen_port
+        self.upstream_host = upstream_host
+        self.upstream_port = upstream_port
+        self.sock: socket.socket | None = None
+        self.active = False
+        self._thread: threading.Thread | None = None
+
+    @staticmethod
+    def _is_controlled_egress() -> bool:
+        try:
+            cmdline = Path("/proc/cmdline").read_text(encoding="utf-8", errors="ignore")
+            if "malvim.net_mode=controlled_egress" in cmdline:
+                return True
+        except OSError:
+            pass
+        try:
+            fw = Path("/sys/firmware/qemu_fw_cfg/by_name/opt/malvim.net_mode/raw").read_text(encoding="utf-8", errors="ignore").strip()
+            if fw == "controlled_egress":
+                return True
+        except OSError:
+            pass
+        return False
+
+    def _ensure_resolv_and_ca(self) -> None:
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            return
+        resolv = Path("/etc/resolv.conf")
+        try:
+            cur = resolv.read_text(encoding="utf-8", errors="ignore") if resolv.exists() else ""
+            has_ns = any(line.strip().startswith("nameserver ") for line in cur.splitlines())
+            if not has_ns or "nameserver 127.0.0.53" in cur:
+                resolv.write_text("nameserver 192.168.100.2\n", encoding="utf-8")
+        except OSError:
+            pass
+
+        crt_src = Path("/usr/local/share/ca-certificates/malvim-ca.crt")
+        pem_dst = Path("/etc/ssl/certs/malvim-ca.pem")
+        try:
+            if crt_src.exists() and (not pem_dst.exists() or pem_dst.read_bytes() != crt_src.read_bytes()):
+                pem_dst.parent.mkdir(parents=True, exist_ok=True)
+                pem_dst.write_bytes(crt_src.read_bytes())
+        except OSError:
+            pass
+
+    def _install_iptables_redirect(self) -> None:
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            return
+        ipt = shutil.which("iptables")
+        if not ipt:
+            return
+        modprobe = shutil.which("modprobe")
+        if modprobe:
+            subprocess.run([modprobe, "xt_REDIRECT"], capture_output=True, timeout=2.0)
+        try:
+            # Remove stale direct UDP/TCP DNAT to 192.168.100.2:53 so relay & TCP 5353 sink receive all DNS traffic
+            subprocess.run(
+                [ipt, "-t", "nat", "-D", "OUTPUT", "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", f"{self.upstream_host}:53"],
+                capture_output=True,
+                timeout=2.0,
+            )
+            subprocess.run(
+                [ipt, "-t", "nat", "-D", "OUTPUT", "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", f"{self.upstream_host}:53"],
+                capture_output=True,
+                timeout=2.0,
+            )
+            check = subprocess.run([ipt, "-t", "nat", "-S", "OUTPUT"], capture_output=True, text=True, timeout=2.0)
+            out_rules = check.stdout or ""
+            if f"{self.upstream_host}:{self.upstream_port}" not in out_rules:
+                subprocess.run(
+                    [ipt, "-t", "nat", "-I", "OUTPUT", "1", "-p", "tcp", "--dport", "53", "!", "-d", "127.0.0.0/8", "-j", "DNAT", "--to-destination", f"{self.upstream_host}:{self.upstream_port}"],
+                    capture_output=True,
+                    timeout=2.0,
+                )
+            if f"--to-ports {self.listen_port}" in out_rules or f"127.0.0.1:{self.listen_port}" in out_rules:
+                return
+            res = subprocess.run(
+                [ipt, "-t", "nat", "-I", "OUTPUT", "1", "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", str(self.listen_port)],
+                capture_output=True,
+                timeout=2.0,
+            )
+            if res.returncode != 0:
+                subprocess.run(["sysctl", "-w", "net.ipv4.conf.all.route_localnet=1"], capture_output=True, timeout=2.0)
+                subprocess.run(
+                    [ipt, "-t", "nat", "-I", "OUTPUT", "1", "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", f"127.0.0.1:{self.listen_port}"],
+                    capture_output=True,
+                    timeout=2.0,
+                )
+        except Exception as err:
+            logger.debug("UDP DNS iptables setup error: %s", err)
+
+    def _forward_query(self, payload: bytes, client_addr: tuple[str, int]) -> None:
+        sock_ref = self.sock
+        if not sock_ref or len(payload) < 12:
+            return
+        try:
+            with socket.create_connection((self.upstream_host, self.upstream_port), timeout=3.0) as tcp_sock:
+                tcp_sock.sendall(struct.pack(">H", len(payload)) + payload)
+                hdr = b""
+                while len(hdr) < 2:
+                    chunk = tcp_sock.recv(2 - len(hdr))
+                    if not chunk:
+                        return
+                    hdr += chunk
+                resp_len = struct.unpack(">H", hdr)[0]
+                if resp_len == 0 or resp_len > 4096:
+                    return
+                resp = b""
+                while len(resp) < resp_len:
+                    chunk = tcp_sock.recv(resp_len - len(resp))
+                    if not chunk:
+                        break
+                    resp += chunk
+                if len(resp) == resp_len and self.sock:
+                    self.sock.sendto(resp, client_addr)
+        except Exception as err:
+            logger.debug("UDP->TCP DNS relay query failed: %s", err)
+
+    def start(self) -> None:
+        if self._is_controlled_egress():
+            return
+        self._ensure_resolv_and_ca()
+        if self.active:
+            return
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", self.listen_port))
+            sock.settimeout(0.5)
+            self.sock = sock
+            self._install_iptables_redirect()
+            self.active = True
+            self._thread = threading.Thread(target=self._run, name="malvim-dns-relay", daemon=True)
+            self._thread.start()
+        except OSError as err:
+            logger.debug("UdpToTcpDnsRelay unavailable: %s", err)
+            if self.sock:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                self.sock = None
+
+    def _run(self) -> None:
+        while self.agent.running and self.sock:
+            try:
+                data, addr = self.sock.recvfrom(4096)
+                if data:
+                    t = threading.Thread(target=self._forward_query, args=(data, addr), daemon=True)
+                    t.start()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            except Exception:
+                time.sleep(0.05)
+
+    def stop(self) -> None:
+        self.active = False
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+
 def _is_gui_browser_target(target_path: Path, display_name: str) -> bool:
     """Return True if target launches a GUI browser / X11 app that should not be covered by a log xterm."""
     name_low = target_path.name.lower()
@@ -1271,6 +1442,7 @@ class InGuestAgent:
         self._recent_pid_meta: dict[int, dict[str, Any]] = {}
         self.proc_connector = ProcConnectorMonitor(self)
         self.fanotify = FanotifyMonitor(self)
+        self.dns_relay = UdpToTcpDnsRelay(self)
 
     def _detect_transparent_nat(self) -> bool:
         """Check whether guest OUTPUT NAT redirection to 192.168.100.2 is active."""
@@ -2664,6 +2836,7 @@ class InGuestAgent:
             self._snapshot_known_files()
             self.proc_connector.start()
             self.fanotify.start()
+            self.dns_relay.start()
         self.send_handshake()
 
         if self.auto_detonate:
@@ -2680,6 +2853,7 @@ class InGuestAgent:
         self.running = False
         self.proc_connector.stop()
         self.fanotify.stop()
+        self.dns_relay.stop()
         self.channel.emit({
             "category": "system",
             "action": "stopping",

@@ -59,13 +59,13 @@ flowchart TD
 ## 2. The 12 Architectural Pillars & Subsystem Deep Dives
 
 ### Pillar 1: Sub-50ms RFB Canvas & Multi-Monitor Layout Engine
-* **Remote Framebuffer (RFB) Engine**: Uses native RFB protocol over WebSockets connected directly to QEMU's internal VNC server with hardware cursor support and sub-50ms local loopback latency.
+* **Remote Framebuffer (RFB) Engine**: Connects via an authenticated backend WebSocket RFB proxy (`/api/v1/sessions/{id}/vnc`) to QEMU's internal VNC server with `ResizeObserver` dynamic Fit / 1:1 viewport scaling, hardware cursor tracking, and symbol-aware clipboard paste.
 * **4 Flexible Layout Modes**:
-  * `[ ⊞ Split 55/45 ]`: Side-by-side view balancing desktop execution with live process causality.
+  * `[ ⊞ Split 55/45 ]`: Side-by-side view balancing desktop execution with live process causality and compact 6-column telemetry tables (`HTTP Requests`, `Connections`, `DNS Requests`, `Network Threats`, 5-column `Files`, wrapped `Debug` stream).
   * `[ 🖥️ Max VM (100%) ]`: Maximizes the VM display to 100% width and height for hands-on interactive malware interaction.
   * `[ 📊 Max Data (100%) ]`: Expands telemetry, memory forensics, decrypted HTTP inspector, and disassembly views to 100% width.
   * `[ 🪟 Pop-Out Dual Screen ]`: Detaches the VM into an independent pop-out window using the HTML5 `BroadcastChannel` API (`<5ms` sync latency) across dual-monitor and triple-monitor SOC stations.
-* **Detonation Console Streaming**: Detonation output is captured via VirtIO and piped into the interactive Guest Shell with full ANSI color decoding and 1-click forensic triage toolbars (`ls /tmp`, `ps aux`, `netstat`, `tasklist`, `schtasks`).
+* **X11 Console & Detonation Streaming**: Openbox desktop sessions render on `:0` (Alpine `vt1`, Ubuntu `vt7`). Detonation output streams over VirtIO into the interactive Guest Shell and mirrors into an on-screen `Live Detonation Log` `xterm` window (bypassed cleanly during GUI URL browser launches).
 
 ### Pillar 2: Copy-on-Write (COW) Hypervisor Manager & 400ms Micro-Checkpoints
 * **Rootless Userspace Operation**: QEMU runs completely in unprivileged userspace using direct KVM hardware acceleration (`/dev/kvm`) alongside host `socat` for SLIRP `guestfwd` transparent all-IP C2 interception. The FastAPI gateway runs as a **single Uvicorn worker** (`--workers 1`) because `SessionManager._sessions`, QMP control sockets, and dynamic port allocations are managed in-process.
@@ -89,7 +89,7 @@ flowchart TD
 * **Linux Shell SSH Bridge**: Guest port 22 forwarded to host loopback `127.0.0.1:{ssh_port}` (default 2200) with 1-click `[ 🔑 Copy SSH Command ]` for direct CLI terminal interaction.
 
 ### Pillar 5: "Ghost C2 / Mirage Engine" (Autonomous C2 Responder)
-* **Dead Malware Resurrection**: When malicious samples connect to decommissioned, sinkholed, or offline C2 infrastructure, execution stalls. The Mirage Engine intercepts DNS and TCP/TLS handshakes, synthesizing valid HTTP 200/TLS responses.
+* **Dead Malware Resurrection**: When malicious samples connect to decommissioned, sinkholed, or offline C2 infrastructure, execution stalls. The Mirage Engine intercepts DNS (via per-session TCP+UDP `DnsSink` + guest `UdpToTcpDnsRelay`) and TCP/TLS handshakes (`HttpsMitmProxy` with live CA leaf+chain minting and `capture.pcap` JA3 correlation), synthesizing valid HTTP 200/TLS responses without guest CA trust errors.
 * **Selective Sinkhole Routing**: Allows analysts to selectively sinkhole or release specific destination domains and IPs via `POST /api/v1/sessions/{id}/c2/sinkhole`.
 * **Interactive Socket Injection**: Analysts can craft custom JSON, text, or binary C2 tasking packets in the Mock C2 drawer and dispatch them directly into live in-flight guest sockets.
 
@@ -235,7 +235,7 @@ stateDiagram-v2
 
 1. **Rootless Userspace KVM & Single-Worker Orchestration**: The hypervisor orchestrator, virtual machine processes, and single-worker Uvicorn API gateway (`--workers 1`) execute as an unprivileged host user with zero setuid/root daemons.
 2. **Enforced SOC Authentication & Credential Hygiene**: With `MALVIM_AUTH_ENABLED=true`, `/api/v1/sessions` and `/api/v1/intel` require `X-API-Key`, `Authorization: Bearer <jwt>`, or signed `HttpOnly` cookie `openware_access_token` (minted by `POST /api/v1/system/token`). Browser exports use authenticated `fetch()` Blob downloads, `?api_key=` query parameters are rejected (`401`), and `?token=<jwt>` is restricted to read-only `GET` `/events`, `/screenshot`, and `/report.html`.
-3. **Virtual Network Isolation**: SLIRP `guestfwd` (`socat` TCP relay) + guest `iptables` NAT cleanly trap all outbound VM DNS/HTTP/raw-TCP egress into the host Ghost C2 Mirage Engine and Suricata IDS sinks with zero physical Internet routing.
+3. **Virtual Network Isolation**: SLIRP `guestfwd` (`socat` TCP relay) + guest `iptables` NAT cleanly trap all outbound VM DNS/HTTP/HTTPS/raw-TCP egress into the host `DnsSink`, `HttpsMitmProxy`, Ghost C2 Mirage Engine, and Suricata IDS sinks with zero physical Internet routing.
 4. **Out-of-Band VirtIO Separation**: Control commands, `strace -f` streams, and `/proc/<pid>/mem` memory dumps travel exclusively over dedicated VirtIO serial devices and host UNIX domain sockets.
 5. **Zero-Leakage Guarantee**: Samples, memory dumps, decrypted C2 payloads, and telemetry never leave the analyst's local host or air-gapped network.
 

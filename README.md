@@ -111,14 +111,16 @@ flowchart TD
   * `[ 🖥️ Max VM (100%) ]`: Dedicated high-resolution desktop view for hands-on human-in-the-loop triage.
   * `[ 📊 Max Data (100%) ]`: Full-width display for complex causality DAGs, decrypted network streams, and reverse engineering.
   * `[ 🪟 Pop-Out Dual Screen ]`: Detaches the VM into an independent browser window synchronized via `BroadcastChannel` ($<5\text{ms}$ IPC latency) across multi-monitor setups.
-* **Detonation Output Streaming**: Real-time console output streamed over VirtIO directly into the Guest Terminal deck with rich ANSI colors and 1-click forensic triage toolbars (Linux: `ls /tmp`, `ps aux`, `netstat`; Windows: `tasklist`, `netstat -ano`, `schtasks`).
+* **Interactive X11 Console & Detonation Streaming**: `Screen (noVNC)` connects via an authenticated WebSocket RFB proxy (`/api/v1/sessions/{id}/vnc`) with `ResizeObserver` Fit / 1:1 scaling and symbol-aware clipboard paste into Openbox `:0` consoles. Active detonations mirror live output into both the VirtIO Guest Terminal and an on-screen `Live Detonation Log` `xterm` window (while keeping GUI browser windows visible on URL detonations).
+* **Compact Telemetry Sub-Views**: Streamlined 6-column tables for `HTTP Requests`, `Connections` (with JA3/SNI), `DNS Requests`, `Network Threats`, and 5-column `Files` plus word-wrapped `Debug` stream prevent horizontal clipping inside split viewports (`1440x900`).
 
 ### 2. Direct Guest Access Bridges (Loopback RDP & SSH)
 * **Windows Native RDP Bridge**: Port 3389 forwarded to host loopback `127.0.0.1:{rdp_port}` (default `33890`). Provides a 1-click `[ 🖥️ Download .RDP Profile ]` action for native 60 FPS remote desktop via `mstsc.exe` or Remmina.
 * **Linux Shell SSH Bridge**: Port 22 forwarded to host loopback `127.0.0.1:{ssh_port}` (default `2200`) with 1-click `[ 🔑 Copy SSH Command ]`.
 
-### 3. "Ghost C2 / Mirage Engine" (Autonomous C2 Responder)
+### 3. "Ghost C2 / Mirage Engine" (Autonomous C2 Responder & HTTPS MITM)
 * **Dead Malware Resurrection**: Resurrects dormant malware whose external C2 infrastructure is offline, dead, or returning `NXDOMAIN`.
+* **Dynamic CA Trust & DNS Sinkhole**: Syncs only the public `MalVim Root CA` cert into Linux guests (`update-ca-certificates` + Chromium SPKI pinning) alongside a per-session TCP/UDP `DnsSink` (`198.51.100.2` via SLIRP `guestfwd` + guest `UdpToTcpDnsRelay`), decrypting TLS in `HttpsMitmProxy` and correlating `capture.pcap` JA3 hashes onto live HTTPS flows.
 * **Dynamic Sinkhole Routing**: 1-click domain and IP sinkholing that reroutes guest traffic into synthetic HTTP 200/TLS responders.
 * **Interactive Mock C2 Responder**: Slide-out drawer to craft custom text, JSON, or base64 C2 command responses injected straight into active guest TCP sockets.
 

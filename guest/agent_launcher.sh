@@ -174,7 +174,8 @@ if grep -q " /mnt/guest " /proc/mounts 2>/dev/null; then
         if [ -d /usr/local/share/ca-certificates ]; then
             cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt 2>/dev/null || true
             update-ca-certificates 2>/dev/null || true
-        elif [ -d /etc/ssl/certs ]; then
+        fi
+        if [ -d /etc/ssl/certs ]; then
             cp -f /mnt/guest/ca.crt /etc/ssl/certs/malvim-ca.pem 2>/dev/null || true
         fi
     fi
@@ -216,7 +217,10 @@ fi
 if [ "$GUEST_NET_MODE" = "controlled_egress" ]; then
     echo "[malvim_agent] Network mode: controlled_egress (skipping total external DNAT)"
 else
-    for _m in ip_tables iptable_nat nf_nat xt_tcpudp xt_multiport nft_compat nft_nat; do
+    if [ ! -f /etc/resolv.conf ] || ! grep -qE '^[[:space:]]*nameserver[[:space:]]+[0-9]+\.' /etc/resolv.conf 2>/dev/null || grep -q "127.0.0.53" /etc/resolv.conf 2>/dev/null; then
+        printf "nameserver 192.168.100.2\n" > /etc/resolv.conf 2>/dev/null || true
+    fi
+    for _m in ip_tables iptable_nat nf_nat xt_tcpudp xt_multiport xt_REDIRECT nft_compat nft_nat; do
         modprobe "$_m" 2>/dev/null || true
     done
     if command -v iptables >/dev/null 2>&1 && ! iptables -t nat -S OUTPUT 2>/dev/null | grep -q "192.168.100.2:4444"; then
@@ -231,8 +235,7 @@ else
         iptables -t nat -A OUTPUT -p tcp --dport 21 -j DNAT --to-destination 192.168.100.2:21 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp --dport 6667 -j DNAT --to-destination 192.168.100.2:6667 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp --dport 445 -j DNAT --to-destination 192.168.100.2:445 2>/dev/null || true
-        iptables -t nat -A OUTPUT -p udp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
-        iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination 192.168.100.2:53 2>/dev/null || true
+        iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination 192.168.100.2:5353 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp ! -d 192.168.100.0/24 -j DNAT --to-destination 192.168.100.2:4444 2>/dev/null || true
     fi
 fi

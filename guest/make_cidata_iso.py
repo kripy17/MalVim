@@ -215,7 +215,7 @@ write_files:
       done
       if mountpoint -q /mnt/guest 2>/dev/null; then
           [ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true
-          [ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates 2>/dev/null || true
+          [ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && cp -f /mnt/guest/ca.crt /etc/ssl/certs/malvim-ca.pem && update-ca-certificates 2>/dev/null || true
           if [ -s /mnt/guest/agent_launcher.sh ] && ! cmp -s /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh 2>/dev/null; then
               cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
                   chmod 0755 /usr/local/bin/agent_launcher.sh.next 2>/dev/null && \
@@ -248,7 +248,7 @@ runcmd:
   - mount -t 9p -o trans=virtio,version=9p2000.L guest_share /mnt/guest || true
   - "[ -s /mnt/guest/agent.py ] && cp -f /mnt/guest/agent.py /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py || true"
   - "[ -s /mnt/guest/agent_launcher.sh ] && cp -f /mnt/guest/agent_launcher.sh /usr/local/bin/agent_launcher.sh && chmod 0755 /usr/local/bin/agent_launcher.sh || true"
-  - "[ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && update-ca-certificates || true"
+  - "[ -f /mnt/guest/ca.crt ] && cp -f /mnt/guest/ca.crt /usr/local/share/ca-certificates/malvim-ca.crt && cp -f /mnt/guest/ca.crt /etc/ssl/certs/malvim-ca.pem && update-ca-certificates || true"
   - umount /mnt/guest 2>/dev/null || umount -l /mnt/guest 2>/dev/null || true
   - rmdir /mnt/guest 2>/dev/null || true
   - systemctl daemon-reload

@@ -7,9 +7,12 @@ to enable transparent in-flight TLS termination and cleartext C2 inspection.
 
 from __future__ import annotations
 
+import base64
 import datetime
+import hashlib
 import ipaddress
 import logging
+import os
 import re
 import ssl
 from pathlib import Path
@@ -208,12 +211,15 @@ class CaManager:
         now = datetime.datetime.now(datetime.timezone.utc)
 
         # Subject Alternative Name handling (IP address vs DNS name)
-        san_item: x509.GeneralName
+        san_items: list[x509.GeneralName] = []
         try:
             ip_obj = ipaddress.ip_address(domain_clean)
-            san_item = x509.IPAddress(ip_obj)
+            san_items.append(x509.IPAddress(ip_obj))
         except ValueError:
-            san_item = x509.DNSName(domain_clean)
+            san_items.append(x509.DNSName(domain_clean))
+            if domain_clean == self.default_domain:
+                san_items.append(x509.IPAddress(ipaddress.ip_address("192.168.100.2")))
+                san_items.append(x509.IPAddress(ipaddress.ip_address("127.0.0.1")))
 
         cert = (
             x509.CertificateBuilder()
@@ -224,7 +230,7 @@ class CaManager:
             .not_valid_before(now - datetime.timedelta(days=1))
             .not_valid_after(now + datetime.timedelta(days=365))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.SubjectAlternativeName([san_item]), critical=False)
+            .add_extension(x509.SubjectAlternativeName(san_items), critical=False)
             .add_extension(
                 x509.ExtendedKeyUsage([
                     ExtendedKeyUsageOID.SERVER_AUTH,
@@ -236,7 +242,8 @@ class CaManager:
         )
 
         cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
-        cert_path.write_bytes(cert_bytes)
+        ca_bytes = self.ca_cert.public_bytes(serialization.Encoding.PEM)
+        cert_path.write_bytes(cert_bytes + b"\n" + ca_bytes)
 
         # Construct SSLContext loaded with leaf cert and key
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -271,6 +278,28 @@ class CaManager:
 
         base_ctx.sni_callback = sni_callback
         return base_ctx
+
+    def get_ca_spki_pin(self) -> str:
+        """Compute base64-encoded SHA-256 SubjectPublicKeyInfo pin of the MalVim Root CA."""
+        spki_der = self.ca_cert.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        return base64.b64encode(hashlib.sha256(spki_der).digest()).decode("ascii")
+
+    def sync_guest_ca_cert(self, dest_path: Path | str | None = None) -> Path:
+        """Sync ONLY the public Root CA certificate (never ca.key) into guest share with 0644 perms."""
+        target = Path(dest_path) if dest_path else (Path(__file__).resolve().parents[3] / "guest" / "ca.crt")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cert_bytes = self.ca_cert_path.read_bytes()
+        if not target.exists() or target.read_bytes() != cert_bytes:
+            tmp_target = target.with_suffix(".crt.tmp")
+            tmp_target.write_bytes(cert_bytes)
+            os.chmod(tmp_target, 0o644)
+            tmp_target.replace(target)
+        else:
+            os.chmod(target, 0o644)
+        return target
 
 
 _GLOBAL_CA_MANAGER: CaManager | None = None

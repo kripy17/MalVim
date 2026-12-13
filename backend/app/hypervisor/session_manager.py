@@ -37,6 +37,8 @@ from ..analysis.reporter import generate_forensic_report
 from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
 from ..analysis.verdict import VerdictSummary, calculate_verdict
 from ..core.config import settings
+from ..network.ca_manager import get_ca_manager
+from ..network.dns_sink import DnsSink
 from ..network.http_sink import HttpSink
 from ..network.mitm_proxy import HttpsMitmProxy
 from ..network.pcap_parser import parse_pcap_file
@@ -273,14 +275,17 @@ class HypervisorSession:
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
         self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
+        self.dns_sink_port = 22000 + (vnc_display % 200)
         self.agent_tcp_port = 25000 + (vnc_display % 200)
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
+        self._dns_sink: DnsSink | None = None
         self._fake_services: Any | None = None
         self._botnet_harness: Any | None = None
         self._pcap_poller_task: asyncio.Task[None] | None = None
         self._last_pcap_size = 0
         self._seen_sink_signatures: set[str] = set()
+        self._ja3_by_target: dict[str, tuple[str, str]] = {}
 
         self.static_result: StaticAnalysisResult | None = None
         self.sample_name: str | None = None
@@ -357,6 +362,7 @@ class HypervisorSession:
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
         self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
+        self.dns_sink_port = 22000 + (vnc_display % 200)
         self.agent_tcp_port = 25000 + (vnc_display % 200)
 
         self.status.vnc_display = vnc_display
@@ -533,6 +539,7 @@ class HypervisorSession:
                     + _guestfwd_rule(21, self.ftp_sink_port)
                     + _guestfwd_rule(6667, self.irc_sink_port)
                     + _guestfwd_rule(445, self.smb_sink_port)
+                    + _guestfwd_rule(5353, self.dns_sink_port)
                     + _guestfwd_rule(4444, self.raw_c2_port)
                 )
                 netdev_str = (
@@ -676,6 +683,13 @@ class HypervisorSession:
                     )
                     await self._http_sink.start()
 
+                    guest_dir = settings.PROJECT_ROOT / "guest"
+                    if guest_dir.exists():
+                        try:
+                            get_ca_manager().sync_guest_ca_cert(guest_dir / "ca.crt")
+                        except Exception as ca_err:
+                            logger.debug("Failed syncing guest Root CA cert: %s", ca_err)
+
                     self._https_mitm_proxy = HttpsMitmProxy(
                         host="127.0.0.1",
                         port=self.https_mitm_port,
@@ -684,6 +698,24 @@ class HypervisorSession:
                         on_event=_on_http_sink_event,
                     )
                     await self._https_mitm_proxy.start()
+
+                    def _on_dns_sink_event(ev: GuestEvent, sink: NetworkSinkEntry) -> None:
+                        sig = f"{sink.type}:{sink.request}"
+                        if sig not in self._seen_sink_signatures:
+                            self.record_network_sink(sink)
+                        self.events_history.append(ev)
+                        self.events_queue.put_nowait(ev)
+
+                    self._dns_sink = DnsSink(
+                        host="127.0.0.1",
+                        port=None,
+                        tcp_port=self.dns_sink_port,
+                        sink_ip="198.51.100.2",
+                        sink_ipv6="",
+                        session_id=self.session_id,
+                        on_event=_on_dns_sink_event,
+                    )
+                    await self._dns_sink.start()
 
                     from ..network.fake_services import FakeServicesManager
 
@@ -790,9 +822,9 @@ class HypervisorSession:
             )
 
         except Exception as err:
+            await self.terminate(reason=f"Spawn failure: {err}")
             self.status.state = SessionState.FAILED
             self.status.error_message = str(err)
-            await self.terminate(reason=f"Spawn failure: {err}")
             raise HypervisorError(f"Failed to spawn QEMU for session {self.session_id}: {err}") from err
 
     def extend_time(self, seconds: int = 60) -> int:
@@ -1817,6 +1849,15 @@ class HypervisorSession:
                         )
                         self.record_network_sink(sink)
 
+    def _extract_ja3_target_key(self, sink: NetworkSinkEntry) -> str:
+        if sink.sni and sink.sni not in ("unknown", "malvim.local"):
+            return sink.sni.strip().lower().rstrip(".")
+        req = (sink.request or "").strip()
+        if req.startswith(("TLS ClientHello ->", "TLS handshake ->")):
+            endpoint = req.split("->", 1)[1].split("(", 1)[0].strip()
+            return endpoint.rsplit(":", 1)[0].strip().lower()
+        return ""
+
     def record_network_sink(self, sink: NetworkSinkEntry) -> None:
         """Inspect network transaction with Suricata IDS engine and record to session sinks."""
         self.last_activity_epoch = time.time()
@@ -1825,6 +1866,23 @@ class HypervisorSession:
         if not sink.ids_alerts:
             alerts = get_ids_engine().inspect_flow(sink)
             sink.ids_alerts = [a.to_dict() for a in alerts]
+
+        target_key = self._extract_ja3_target_key(sink)
+        if sink.ja3:
+            ja3_pair = (sink.ja3, sink.ja3_string or "")
+            if target_key:
+                self._ja3_by_target[target_key] = ja3_pair
+            self._ja3_by_target["*"] = ja3_pair
+            for existing in self.network_sinks:
+                if existing.tls_decrypted and not existing.ja3:
+                    ex_key = self._extract_ja3_target_key(existing)
+                    if (target_key and ex_key == target_key) or (not ex_key):
+                        existing.ja3 = sink.ja3
+                        existing.ja3_string = sink.ja3_string
+        elif sink.tls_decrypted and not sink.ja3:
+            match_ja3 = (target_key and self._ja3_by_target.get(target_key)) or self._ja3_by_target.get("*")
+            if match_ja3:
+                sink.ja3, sink.ja3_string = match_ja3[0], match_ja3[1]
 
         sig = f"{sink.type}:{sink.request}"
         if sig not in self._seen_sink_signatures:
@@ -2090,6 +2148,12 @@ class HypervisorSession:
             except Exception as err:
                 logger.warning("Error stopping HttpsMitmProxy: %s", err)
 
+        if self._dns_sink:
+            try:
+                await self._dns_sink.stop()
+            except Exception as err:
+                logger.warning("Error stopping DnsSink: %s", err)
+
         if self._fake_services:
             try:
                 await self._fake_services.stop_all()
@@ -2188,6 +2252,8 @@ class HypervisorSession:
             asyncio.create_task(self._http_sink.stop())
         if self._https_mitm_proxy:
             asyncio.create_task(self._https_mitm_proxy.stop())
+        if self._dns_sink:
+            asyncio.create_task(self._dns_sink.stop())
         if self._virtio_reader:
             asyncio.create_task(self._virtio_reader.close())
 
