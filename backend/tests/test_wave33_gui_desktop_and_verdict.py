@@ -81,7 +81,7 @@ def test_guest_scripts_provision_x11_openbox_and_chromium() -> None:
     for pkg in ("xorg-server", "openbox", "xterm", "chromium", "eudev"):
         assert pkg in build_sh
     assert "truncate -s 1536M" in build_sh
-    assert "openbox-session" in build_sh
+    assert "openbox" in build_sh
     assert "tty2::respawn:/sbin/getty" in build_sh
     assert "startx /root/.xinitrc" in build_sh or "xinit /root/.xinitrc" in build_sh
     assert "xinit /root/.xinitrc" in launcher_sh

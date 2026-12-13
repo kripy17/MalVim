@@ -80,6 +80,7 @@ INFRA_VOLATILE_EXACT_NAMES = {
 
 INFRA_VOLATILE_PREFIXES = (
     "/tmp/.malvim_trace_",
+    "/tmp/.malvim_exec",
     "/tmp/.X11-unix",
     "/tmp/.ICE-unix",
     "/tmp/.font-unix",
@@ -1227,6 +1228,25 @@ class FanotifyMonitor:
             self._fd = -1
 
 
+def _is_gui_browser_target(target_path: Path, display_name: str) -> bool:
+    """Return True if target launches a GUI browser / X11 app that should not be covered by a log xterm."""
+    name_low = target_path.name.lower()
+    disp_low = display_name.lower()
+    if (
+        name_low in ("url_launcher.sh", "url_target.sh")
+        or "url_launcher" in disp_low
+        or "url_target" in disp_low
+    ):
+        return True
+    try:
+        head = target_path.read_text(encoding="utf-8", errors="ignore")[:1500]
+        if "DISPLAY=:0" in head or "chromium" in head or "OPENWARE_URL_DETONATION" in head:
+            return True
+    except OSError:
+        pass
+    return False
+
+
 class InGuestAgent:
     """Main in-guest sensor and execution runner."""
 
@@ -1525,8 +1545,9 @@ class InGuestAgent:
         target_path: Path,
         tty_out: Any,
         command_name: str,
+        exec_log: Any = None,
     ) -> None:
-        """Stream sample stdout/stderr to tty_out and emit terminal:output over VirtIO."""
+        """Stream sample stdout/stderr to tty_out, X11 mirror log, and VirtIO terminal:output."""
         try:
             if proc.stdout:
                 while True:
@@ -1538,6 +1559,12 @@ class InGuestAgent:
                         try:
                             tty_out.write(text)
                             tty_out.flush()
+                        except Exception:
+                            pass
+                    if exec_log:
+                        try:
+                            exec_log.write(text)
+                            exec_log.flush()
                         except Exception:
                             pass
                     self.channel.emit({
@@ -1563,6 +1590,13 @@ class InGuestAgent:
                 exit_code = proc.returncode if proc.returncode is not None else 0
             except Exception:
                 exit_code = 0
+            if exec_log:
+                try:
+                    exec_log.write(f"\n[+] Execution exited (code={exit_code})\n")
+                    exec_log.flush()
+                    exec_log.close()
+                except Exception:
+                    pass
             self.channel.emit({
                 "category": "terminal",
                 "action": "output",
@@ -1664,6 +1698,49 @@ class InGuestAgent:
             except Exception:
                 pass
 
+        exec_log = None
+        try:
+            exec_log = open("/tmp/.malvim_exec.log", "a", encoding="utf-8", errors="replace")
+            exec_log.write(banner)
+            exec_log.flush()
+        except Exception:
+            exec_log = None
+
+        if not _is_gui_browser_target(target_path, display_name) and shutil.which("xterm"):
+            def _open_x11_console() -> None:
+                deadline = time.monotonic() + 10.0
+                while self.running and time.monotonic() < deadline:
+                    if Path("/tmp/.X11-unix/X0").exists():
+                        time.sleep(0.7)
+                        try:
+                            subprocess.Popen(
+                                [
+                                    "xterm",
+                                    "-title",
+                                    f"Live Detonation: {display_name}",
+                                    "-geometry",
+                                    "116x32+24+24",
+                                    "-e",
+                                    "/bin/sh",
+                                    "-c",
+                                    "tail -n +1 -f /tmp/.malvim_exec.log",
+                                ],
+                                env={**os.environ, "DISPLAY": ":0", "HOME": "/root"},
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True,
+                            )
+                        except Exception:
+                            pass
+                        return
+                    time.sleep(0.2)
+
+            threading.Thread(
+                target=_open_x11_console,
+                daemon=True,
+                name="x11_exec_console",
+            ).start()
+
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -1702,7 +1779,7 @@ class InGuestAgent:
 
         stream_thread = threading.Thread(
             target=self._stream_process_output,
-            args=(proc, target_path, tty_out, display_name),
+            args=(proc, target_path, tty_out, display_name, exec_log),
             daemon=True,
             name="term_streamer",
         )

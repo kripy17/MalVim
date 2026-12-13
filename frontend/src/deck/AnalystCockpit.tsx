@@ -947,90 +947,6 @@ export const AnalystCockpit: React.FC = () => {
         />
       )}
 
-      {/* Honey-Vault Critical Breach Alert Banner */}
-      {showHoneyVaultBanner && (
-        <div
-          id="banner-honey-vault-alert"
-          className="w-full bg-rose-950/95 border-b border-rose-500/80 px-4 py-2 flex items-center justify-between text-xs font-mono text-rose-100 shadow-[0_0_20px_rgba(244,63,94,0.35)] shrink-0 z-30 animate-pulse"
-        >
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-900 border border-rose-500 text-rose-200 font-bold text-[11px]">
-              <Skull className="w-4 h-4 text-rose-300" />
-              <span>🚨 HONEY-VAULT TRAP TRIGGERED</span>
-            </div>
-            <span className="font-sans font-medium text-white">
-              Sample accessed decoy credentials: <strong className="text-rose-300 underline font-mono">{activeBreachTarget}</strong> ({activeBreachTechnique})!
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-rose-900/60 border border-rose-500/40 text-rose-200 text-[10px] font-bold">
-              Verdict: 100/100 MALICIOUS
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-black/60 border border-rose-500/40 text-emerald-400 text-[10px] font-bold">
-              ZERO FALSE POSITIVE
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              id="btn-honey-vault-view-evidence"
-              onClick={() => {
-                setActiveCausalityTab('events');
-                setSearchQuery(activeBreachTarget);
-              }}
-              className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] cursor-pointer transition-colors shadow flex items-center gap-1"
-            >
-              <span>🔍 View Evidence</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDismissedHoneyVaultBanner(true)}
-              className="p-1 text-rose-400 hover:text-white rounded hover:bg-rose-900/50 cursor-pointer"
-              title="Dismiss alert"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Anti-Analysis Evasion Thwarted Alert Banner */}
-      {showEvasionBanner && (
-        <div
-          id="banner-evasion-thwarted-alert"
-          className="w-full bg-amber-950/95 border-b border-amber-500/80 px-4 py-2 flex items-center justify-between text-xs font-mono text-amber-100 shadow-[0_0_20px_rgba(245,158,11,0.3)] shrink-0 z-30"
-        >
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-900 border border-amber-500 text-amber-200 font-bold text-[11px]">
-              <ShieldAlert className="w-4 h-4 text-amber-300" />
-              <span>🛡️ ANTI-ANALYSIS DEFENSE</span>
-            </div>
-            <span className="font-sans font-medium text-white">
-              Hypervisor bypassed {evasionThwartedCount} evasion trick{evasionThwartedCount > 1 ? 's' : ''}: <strong className="text-amber-300 font-mono">{activeEvasionDetails}</strong>
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-amber-900/60 border border-amber-500/40 text-amber-200 text-[10px] font-bold">
-              HYPERVISOR CLOAKED
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              id="btn-evasion-view-radar"
-              onClick={() => setShowEvasionModal(true)}
-              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-[11px] cursor-pointer transition-colors shadow flex items-center gap-1"
-            >
-              <span>🛡️ View Evasion Radar</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDismissedEvasionBanner(true)}
-              className="p-1 text-amber-400 hover:text-white rounded hover:bg-amber-900/50 cursor-pointer"
-              title="Dismiss alert"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Main Dual-Deck Operational Cockpit with Draggable Resizable Splitter */}
       <main
         ref={containerRef}
@@ -1306,382 +1222,357 @@ export const AnalystCockpit: React.FC = () => {
             layoutMode === 'max_vm' ? '!hidden' : 'max-md:!w-full'
           } ${isDragging || isVerticalDragging ? 'pointer-events-none select-none' : ''}`}
         >
-          {/* Streamlined 2-Row Cockpit Header */}
-          <div className="bg-[#091726] border-b border-[#1a3654] px-3 py-1.5 flex flex-col gap-1.5 text-xs flex-shrink-0 z-20">
-            {/* Row 1: Identity (Sample + Verdict + Status) + Layout Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {/* OS Icon */}
-                <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
-                  {osMeta.kind === 'alpine' ? (
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
-                      <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
-                      <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
-                    </svg>
-                  ) : osMeta.kind === 'ubuntu' ? (
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="12" r="10" fill="#e95420" />
-                      <circle cx="12" cy="12" r="4" fill="#ffffff" />
-                    </svg>
-                  ) : osMeta.kind === 'standby' ? (
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
-                      <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
-                    </svg>
-                  ) : (
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 88 88" fill="#00a2e8">
-                      <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
-                    </svg>
-                  )}
-                </div>
-
-                {/* Sample Name */}
-                <span
-                  onClick={() => setIsFinishModalOpen(true)}
-                  className="font-bold text-white text-xs truncate min-w-[70px] max-w-[180px] cursor-pointer hover:text-cyan-300 transition-colors"
-                  title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
-                >
-                  {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
-                </span>
-
-                {/* Fork badge and Parent return breadcrumb */}
-                {(session.parent_session_id || (session as any).parentSessionId) ? (
-                  <button
-                    type="button"
-                    id="btn-return-parent-session"
-                    onClick={() => {
-                      const parentId = session.parent_session_id || (session as any).parentSessionId;
-                      if (parentId) {
-                        switchSession(parentId);
-                      }
-                    }}
-                    className="px-2 py-0.5 rounded bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 hover:border-purple-400 text-purple-200 font-mono text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
-                    title={`Forked from ${session.parent_session_id || (session as any).parentSessionId}. Click to return to parent session.`}
-                  >
-                    <span>🔱 Forked from:</span>
-                    <span className="underline">
-                      {(session.parent_session_id || (session as any).parentSessionId).slice(0, 10)}...
-                    </span>
-                  </button>
-                ) : (session.id.includes('_fork_') || session.id.includes('_branch_')) ? (
-                  <span className="px-1 py-0.2 rounded bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-[9px] font-semibold shrink-0">
-                    🔱 Fork
-                  </span>
-                ) : null}
-
-                {/* Threat Verdict Pill (Clickable for Score Provenance) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
-                  }}
-                  className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition-all border whitespace-nowrap ${
-                    session.id === 'standby'
-                      ? 'bg-slate-800 text-slate-300 border-slate-700'
-                      : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)] hover:bg-rose-500/30'
-                      : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.2)] hover:bg-amber-500/30'
-                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.2)] hover:bg-emerald-500/30'
-                  }`}
-                  title={session.id !== 'standby' ? 'Click to inspect mathematical score provenance' : undefined}
-                >
-                  <span>{session.id === 'standby' ? '🛡️' : '☢'}</span>
-                  <span>
-                    {session.id === 'standby'
-                      ? 'STANDBY'
-                      : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
-                  </span>
-                </button>
-
-                {/* Persistent Manual Stop Badge */}
-                {(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby')) && (
-                  <span
-                    id="badge-cockpit-manual-stop"
-                    className="px-2 py-0.5 rounded text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-800 flex items-center gap-1 select-none animate-pulse shrink-0 whitespace-nowrap"
-                    title="Manual Stop Mode: Countdown auto-termination is disabled. VM runs until manually terminated."
-                  >
-                    <span id="topbar-badge-manual-stop" className="flex items-center gap-1">
-                      <span>♾️</span>
-                      <span>MANUAL STOP</span>
-                    </span>
-                  </span>
+          {/* Single Slim Forensic Deck Header (Consolidated Sample + Verdict + Layout + Tools) */}
+          <div className="h-10 bg-[#081321] border-b border-[#1a3654] px-2.5 flex items-center justify-between gap-2 text-xs shrink-0 z-20 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {/* OS Icon */}
+              <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
+                {osMeta.kind === 'alpine' ? (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
+                    <polygon points="12,3 22,19 2,19" fill="#0d597f" stroke="#38bdf8" strokeWidth="1.5" />
+                    <polygon points="12,3 17,12 12,10 7,12" fill="#e0f2fe" />
+                  </svg>
+                ) : osMeta.kind === 'ubuntu' ? (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="10" fill="#e95420" />
+                    <circle cx="12" cy="12" r="4" fill="#ffffff" />
+                  </svg>
+                ) : osMeta.kind === 'standby' ? (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#00b4d8" strokeWidth="1.8">
+                    <path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z" fill="rgba(0,180,216,0.12)" />
+                  </svg>
+                ) : (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 88 88" fill="#00a2e8">
+                    <path d="M0,12.4 L35.6,7.5 L35.6,42.4 L0,42.4 Z M0,46.5 L35.6,46.5 L35.6,81.4 L0,76.5 Z M39.7,6.9 L88,0 L88,42.4 L39.7,42.4 Z M39.7,46.5 L88,46.5 L88,88 L39.7,81.1 Z" />
+                  </svg>
                 )}
               </div>
 
-              {/* Right: Layout Switcher + ATT&CK Matrix Toggle */}
-              <div className="flex items-center gap-0.5 bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] font-mono shrink-0">
+              {/* Sample Name */}
+              <span
+                onClick={() => setIsFinishModalOpen(true)}
+                className="font-semibold text-white text-xs truncate min-w-[60px] max-w-[160px] cursor-pointer hover:text-cyan-300 transition-colors"
+                title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
+              >
+                {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
+              </span>
+
+              {/* Threat Verdict Pill (Clickable for Score Provenance) */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
+                }}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 cursor-pointer transition-colors border whitespace-nowrap ${
+                  session.id === 'standby'
+                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                    : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 hover:bg-rose-500/30'
+                    : verdict.score >= 30 || verdict.verdict === 'SUSPICIOUS'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/30'
+                }`}
+                title={session.id !== 'standby' ? 'Click to inspect mathematical score provenance' : undefined}
+              >
+                <span>
+                  {session.id === 'standby'
+                    ? 'STANDBY'
+                    : `${verdict.verdict || (verdict.score >= 60 ? 'MALICIOUS' : 'SUSPICIOUS')} ${verdict.score}/100`}
+                </span>
+              </button>
+
+              {/* Fork return breadcrumb */}
+              {(session.parent_session_id || (session as any).parentSessionId) && (
+                <button
+                  type="button"
+                  id="btn-return-parent-session"
+                  onClick={() => {
+                    const parentId = session.parent_session_id || (session as any).parentSessionId;
+                    if (parentId) switchSession(parentId);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 text-purple-200 font-mono text-[9.5px] font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                  title={`Forked from ${session.parent_session_id || (session as any).parentSessionId}. Click to return.`}
+                >
+                  Parent
+                </button>
+              )}
+
+              {/* Persistent Manual Stop Badge */}
+              {(session.isManualStop || (session.timeRemainingSec <= 0 && session.id !== 'standby')) && (
+                <span
+                  id="badge-cockpit-manual-stop"
+                  className="hidden xl:inline-flex px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-800 shrink-0 whitespace-nowrap"
+                  title="Manual Stop Mode: VM runs until manually terminated."
+                >
+                  <span id="topbar-badge-manual-stop">MANUAL</span>
+                </span>
+              )}
+
+              {/* Compact Evasion Counter Badge */}
+              {evasionThwartedCount > 0 && (
+                <button
+                  type="button"
+                  id="btn-evasion-radar"
+                  onClick={() => setShowEvasionModal(true)}
+                  className="px-1.5 py-0.5 rounded bg-amber-950/70 hover:bg-amber-900 border border-amber-500/50 text-amber-300 font-mono font-bold text-[9.5px] cursor-pointer whitespace-nowrap shrink-0"
+                  title={`Anti-Analysis Defense: ${activeEvasionDetails}`}
+                >
+                  Evasion {evasionThwartedCount}
+                </button>
+              )}
+            </div>
+
+            {/* Right: Layout Switcher + Quick-Bake + Report + Consolidated Tools Dropdown */}
+            <div className="flex items-center gap-1.5 font-mono text-[10px] shrink-0">
+              <div className="flex items-center bg-[#071524] border border-[#143554] p-0.5 rounded text-[9.5px] shrink-0">
                 <button
                   type="button"
                   id="btn-layout-split"
                   onClick={() => setLayoutMode('split')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
                     layoutMode === 'split'
-                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      ? 'bg-cyan-600 text-white font-bold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Split Screen (55/45 balanced view) [Shortcut: 1]"
+                  title="Split Screen [1]"
                 >
-                  <span>⊞ Split</span>
-                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">1</span>
+                  Split
                 </button>
                 <button
                   type="button"
                   id="btn-layout-max-vm"
                   onClick={() => setLayoutMode('max_vm')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
                     layoutMode === 'max_vm'
-                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      ? 'bg-cyan-600 text-white font-bold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Maximize VM (100% viewport) [Shortcut: 2]"
+                  title="Maximize VM [2]"
                 >
-                  <span>🖥️ Max VM</span>
-                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">2</span>
+                  Screen
                 </button>
                 <button
                   type="button"
                   id="btn-layout-max-data"
                   onClick={() => setLayoutMode('max_data')}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
                     layoutMode === 'max_data'
-                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
+                      ? 'bg-cyan-600 text-white font-bold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="Maximize Telemetry Data (100% width) [Shortcut: 3]"
+                  title="Focus Telemetry Data [3]"
                 >
-                  <span>📊 Data</span>
-                  <span className="text-[8.5px] opacity-70 bg-black/30 px-1 py-0.2 rounded font-mono">3</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-layout-popout"
-                  onClick={handlePopOutScreen}
-                  className="px-1.5 py-0.5 rounded text-slate-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  title="Pop-Out VM to separate secondary monitor window"
-                >
-                  <span>🪟 Pop-Out</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-toggle-mitre-grid"
-                  onClick={() => setShowMitreGridCard((prev) => !prev)}
-                  className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                    showMitreGridCard
-                      ? 'bg-rose-950/80 text-rose-300 border border-rose-500/50 font-bold'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Toggle Visual MITRE ATT&CK Matrix Grid Card [Shortcut: 6]"
-                >
-                  <Crosshair className="w-3 h-3 text-rose-400" />
-                  <span>ATT&amp;CK</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Row 2: Core Analyst Actions + Consolidated Actions Dropdown */}
-            <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] min-w-0">
-              <div className="flex flex-wrap items-center gap-1 min-w-0">
-                <button
-                  type="button"
-                  id="btn-open-yara-generator"
-                  onClick={() => setShowYaraGeneratorModal(true)}
-                  className="px-2 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(6,182,212,0.4)] whitespace-nowrap shrink-0"
-                  title="Synthesize Production-Grade YARA Rule from Forensic Artifacts"
-                >
-                  <Shield className="w-3 h-3 text-cyan-400" />
-                  <span>YARA</span>
-                </button>
-                {isLiveStreaming && session.id !== 'standby' && (
-                  <button
-                    type="button"
-                    id="btn-drop-payload-modal"
-                    onClick={() => setShowDropPayloadModal(true)}
-                    className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-300 font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm hover:shadow-[0_0_10px_rgba(16,185,129,0.4)] whitespace-nowrap shrink-0"
-                    title="Drop & optionally detonate a payload inside the running microVM"
-                  >
-                    <span>📤 Drop Sample</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  id="btn-toggle-quickbake"
-                  onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
-                  className={`px-2 py-0.5 rounded border font-mono font-bold text-[10px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
-                    showQuickBakeDrawer
-                      ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
-                      : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300 hover:text-white'
-                  }`}
-                  title="In-Cockpit CyberChef Quick-Bake Drawer (Base64, XOR, Defang, URL, Hex)"
-                >
-                  <Zap className="w-3 h-3 text-emerald-400" />
-                  <span>Quick-Bake</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-cockpit-report"
-                  onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
-                  className="px-2 py-0.5 rounded bg-[#143554] hover:bg-[#1c4a75] border border-[#1c4a75] text-white font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
-                  title="Comprehensive Forensic Report"
-                >
-                  <span>📑 Report</span>
-                </button>
-                {(session.status === 'completed' || session.timeRemainingSec <= 0) && session.id !== 'standby' && (
-                  <button
-                    type="button"
-                    id="btn-view-wrap-up"
-                    onClick={() => setIsFinishModalOpen(true)}
-                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-amber-300 hover:text-amber-200 font-bold font-mono transition-all cursor-pointer flex items-center gap-1 shadow-[0_0_10px_rgba(245,158,11,0.3)] animate-pulse whitespace-nowrap shrink-0"
-                    title="Detonation complete: Review forensic dossier wrap-up & triage decisions"
-                  >
-                    <span>🏁 Wrap-Up Dossier</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  id="btn-evasion-radar"
-                  onClick={() => setShowEvasionModal(true)}
-                  className={`px-2 py-0.5 rounded border font-mono font-bold text-[10px] flex items-center gap-1 transition-all cursor-pointer shadow-sm whitespace-nowrap shrink-0 ${
-                    (evasionRadar?.thwarted_count || 0) > 0
-                      ? 'bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)] animate-pulse'
-                      : 'bg-[#143554] hover:bg-[#1c4a75] border-[#1c4a75] text-slate-300'
-                  }`}
-                  title="Anti-Analysis Evasion Radar Scorecard & Countermeasures"
-                >
-                  <span>🛡️ Evasion: {evasionRadar?.thwarted_count || 0}</span>
+                  Data
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Compact Telemetry Strip (in Max Data mode) */}
-                <div className={`items-center gap-2 text-[10.5px] font-mono text-slate-400 shrink-0 ${layoutMode === 'max_data' ? 'flex' : 'hidden'}`}>
-                  {session.sample?.md5 && session.sample.md5 !== 'N/A' && (
-                    <span className="truncate max-w-[110px]" title={`MD5: ${session.sample.md5}`}>
-                      MD5: <span className="text-slate-300">{session.sample.md5.slice(0, 8)}...</span>
-                    </span>
-                  )}
-                  <span className="text-slate-600">·</span>
-                  <span><strong className="text-cyan-300">{events.length}</strong> Evs</span>
-                  <span className="text-slate-600">·</span>
-                  <span><strong className="text-cyan-300">{processTree.length}</strong> Procs</span>
-                  <span className="text-slate-600">·</span>
-                  <span className={`text-[10px] font-bold ${session.id === 'standby' ? 'text-slate-500' : 'text-emerald-400'}`}>
-                    {session.id === 'standby' ? 'Idle' : 'KVM Tap'}
-                  </span>
-                </div>
+              {(session.status === 'completed' || session.timeRemainingSec <= 0) && session.id !== 'standby' && (
+                <button
+                  type="button"
+                  id="btn-view-wrap-up"
+                  onClick={() => setIsFinishModalOpen(true)}
+                  className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-amber-300 font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="Review forensic dossier wrap-up"
+                >
+                  Wrap-Up
+                </button>
+              )}
 
-                {/* Consolidated Actions Dropdown Menu */}
-                <div className="relative" ref={moreActionsRef}>
-                  <button
-                    type="button"
-                    id="btn-cockpit-more-actions"
-                    onClick={() => setShowMoreActions((prev) => !prev)}
-                    className={`flex items-center gap-1 px-2 py-0.5 rounded border font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      showMoreActions
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                        : 'bg-[#143554] hover:bg-[#1c4a75] border-cyan-500/30 text-slate-100'
-                    }`}
-                    title="Secondary Analyst Tools (SOC Ticket, Export, Rules, Vault, Sample, Fork, Restart)"
+              <button
+                type="button"
+                id="btn-toggle-quickbake"
+                onClick={() => setShowQuickBakeDrawer((prev) => !prev)}
+                className={`hidden sm:flex px-2 py-1 rounded border font-bold items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  showQuickBakeDrawer
+                    ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300'
+                    : 'bg-[#0c1d31] hover:bg-[#143554] border-[#1c4a75] text-slate-200'
+                }`}
+                title="CyberChef Quick-Bake Drawer"
+              >
+                <Zap className="w-3 h-3 text-emerald-400" />
+                <span>Quick-Bake</span>
+              </button>
+
+              <button
+                type="button"
+                id="btn-cockpit-report"
+                onClick={() => navigate(session.id && session.id !== 'standby' ? `/report?session=${session.id}` : '/report')}
+                className="px-2 py-1 rounded bg-[#0c1d31] hover:bg-[#143554] border border-[#1c4a75] text-slate-100 font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Comprehensive Forensic Report"
+              >
+                Report
+              </button>
+
+              <div className="relative" ref={moreActionsRef}>
+                <button
+                  type="button"
+                  id="btn-cockpit-more-actions"
+                  onClick={() => setShowMoreActions((prev) => !prev)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded border font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    showMoreActions
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : 'bg-[#143554] hover:bg-[#1c4a75] border-cyan-500/30 text-slate-100'
+                  }`}
+                  title="Analyst Tools, Rules, Drop Sample, Exports & Session Actions"
+                >
+                  <span>Tools</span>
+                  <ChevronDown className={`w-3 h-3 text-cyan-400 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
+                </button>
+                {showMoreActions && (
+                  <div
+                    id="menu-cockpit-actions"
+                    className="absolute right-0 top-full mt-1 w-56 bg-[#030712] border border-cyan-500/40 rounded-xl shadow-2xl shadow-black/80 py-1.5 z-50 flex flex-col font-mono text-[11px]"
                   >
-                    <span>Actions</span>
-                    <ChevronDown className={`w-3 h-3 text-cyan-400 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
-                  </button>
-                  {showMoreActions && (
-                    <div
-                      id="menu-cockpit-actions"
-                      className="absolute right-0 top-full mt-1 w-56 bg-[#030712] border border-cyan-500/40 rounded-xl shadow-2xl shadow-black/80 py-1.5 z-50 flex flex-col font-mono text-[11px]"
+                    {isLiveStreaming && session.id !== 'standby' && (
+                      <button
+                        type="button"
+                        id="btn-drop-payload-modal"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          setShowDropPayloadModal(true);
+                        }}
+                        className="px-3 py-1.5 text-left text-emerald-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>Drop &amp; Run Sample</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      id="btn-open-yara-generator"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowYaraGeneratorModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-cyan-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
                     >
-                      <button
-                        type="button"
-                        id="btn-copy-soc-ticket"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          handleCopySocTicket();
-                        }}
-                        className="px-3 py-1.5 text-left text-cyan-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>📋 Copy SOC Ticket</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-export"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowExportModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>📦 Export Artifacts</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-rules"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowRuleModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-[#00d2ff] hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>⚡ Synthesized Rules</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-vault"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowVaultModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>🗄️ Threat Vault</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-iocs"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowIocModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center justify-between cursor-pointer"
-                      >
-                        <span>🎯 Forensic IOCs</span>
-                        <span className="text-[10px] text-cyan-400 font-bold">({iocCount})</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-download-sample"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowDownloadModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>⬇ Download Sample</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-fork-session"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowForkModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-purple-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer border-t border-slate-800/80 mt-1 pt-1.5"
-                      >
-                        <span>🔱 Fork VM</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-cockpit-restart"
-                        onClick={() => {
-                          setShowMoreActions(false);
-                          setShowRestartModal(true);
-                        }}
-                        className="px-3 py-1.5 text-left text-slate-300 hover:bg-[#0c1f33] hover:text-white flex items-center gap-2 cursor-pointer"
-                      >
-                        <span>🔄 Restart Task</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                      <span>YARA Generator</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-toggle-mitre-grid"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowMitreGridCard((prev) => !prev);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center justify-between cursor-pointer"
+                    >
+                      <span>MITRE ATT&amp;CK Matrix</span>
+                      <span className="text-[9.5px] text-rose-400">{showMitreGridCard ? 'ON' : 'OFF'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-layout-popout"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handlePopOutScreen();
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Pop-Out Screen Window</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-evasion-radar-menu"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowEvasionModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center justify-between cursor-pointer border-b border-slate-800/80 mb-1 pb-1.5"
+                    >
+                      <span>Anti-Analysis Evasion Radar</span>
+                      <span className="text-[10px] text-amber-300">{evasionThwartedCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-copy-soc-ticket"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handleCopySocTicket();
+                      }}
+                      className="px-3 py-1.5 text-left text-cyan-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Copy SOC Ticket</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-export"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowExportModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Export Artifacts</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-rules"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowRuleModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-[#00d2ff] hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Synthesized Rules</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-vault"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowVaultModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Threat Vault</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-iocs"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowIocModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center justify-between cursor-pointer"
+                    >
+                      <span>Forensic IOCs</span>
+                      <span className="text-[10px] text-cyan-400 font-bold">({iocCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-download-sample"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowDownloadModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Download Sample</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-fork-session"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowForkModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-purple-300 hover:bg-[#0c1f33] flex items-center gap-2 cursor-pointer border-t border-slate-800/80 mt-1 pt-1.5"
+                    >
+                      <span>Fork VM</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-cockpit-restart"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowRestartModal(true);
+                      }}
+                      className="px-3 py-1.5 text-left text-slate-300 hover:bg-[#0c1f33] hover:text-white flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Restart Task</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1777,41 +1668,48 @@ export const AnalystCockpit: React.FC = () => {
               </div>
             )}
 
-            {/* Phase P4: Honey-Vault Canary Decoy Alert */}
-            {honeyVault?.breached && honeyVault.breaches.length > 0 && (
+            {/* Compact Single-Line Honey-Vault Breach Strip (Dismissible, Zero Pulsing Duplicate) */}
+            {honeyVault?.breached && honeyVault.breaches.length > 0 && !dismissedHoneyVaultBanner && (
               <div
                 id="honey-vault-alert"
-                className="mx-3 my-2 p-3 rounded-xl bg-gradient-to-r from-rose-950/90 via-red-950/80 to-rose-950/90 border-2 border-rose-500/80 shadow-[0_0_20px_rgba(244,63,94,0.35)] animate-pulse flex flex-col gap-2 z-10 font-mono"
+                className="mx-2.5 mt-1.5 mb-0.5 px-3 py-1.5 rounded-lg bg-rose-950/75 border border-rose-500/60 flex items-center justify-between gap-2 shrink-0 z-10 font-mono text-[11px]"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                    <span className="text-xs font-black text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
-                      🚨 HONEY-VAULT CANARY BREACH DETECTED (CANARY TRAP TRIPPED)
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full bg-rose-500 text-black text-[10px] font-black uppercase tracking-wider shadow-sm">
-                    100/100 MALICIOUS
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                  <span className="text-rose-200 font-bold uppercase tracking-wide shrink-0">
+                    Canary Trap
+                  </span>
+                  <span className="text-slate-400 shrink-0">PID {honeyVault.breaches[0].pid}</span>
+                  <span
+                    className="text-cyan-300 truncate"
+                    title={honeyVault.breaches[0].target_file}
+                  >
+                    {honeyVault.breaches[0].target_file}
+                  </span>
+                  <span className="hidden lg:inline text-[10px] text-rose-300/90 shrink-0">
+                    ({honeyVault.breaches[0].mitre_technique})
                   </span>
                 </div>
-
-                <div className="text-xs text-rose-200 leading-relaxed">
-                  Infostealer accessed decoy canary credentials:
-                  <span className="font-bold text-white underline ml-1">
-                    {honeyVault.breaches[0].decoy_name}
-                  </span>
-                  {' '}({honeyVault.breaches[0].mitre_technique})
-                </div>
-
-                <div className="p-2 rounded bg-black/60 border border-rose-500/40 text-[11px] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className="text-slate-400">PID: <strong className="text-white">{honeyVault.breaches[0].pid}</strong></span>
-                    <span className="text-slate-400">Process: <strong className="text-rose-400">{honeyVault.breaches[0].process_name}</strong></span>
-                    <span className="text-slate-400">Target: <strong className="text-cyan-300 truncate max-w-[240px]" title={honeyVault.breaches[0].target_file}>{honeyVault.breaches[0].target_file}</strong></span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded bg-rose-900/60 text-rose-200 text-[10px] uppercase font-bold border border-rose-500/30">
-                    ZERO FALSE POSITIVE
-                  </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    id="btn-honey-vault-view-evidence"
+                    onClick={() => {
+                      setActiveCausalityTab('events');
+                      setSearchQuery(activeBreachTarget);
+                    }}
+                    className="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-bold text-[10px] cursor-pointer transition-colors"
+                  >
+                    Evidence
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedHoneyVaultBanner(true)}
+                    className="p-0.5 text-rose-300 hover:text-white cursor-pointer"
+                    title="Dismiss alert"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}
@@ -1870,8 +1768,8 @@ export const AnalystCockpit: React.FC = () => {
       </main>
 
       {/* Global Persistent Bottom Bar: OpenWare Autonomous Engine Telemetry */}
-      <footer className="cockpit-bottom-bar h-7 z-35 bg-[#060b13] border-t border-[#1a3654] flex items-center justify-between px-4 text-[11px] font-mono flex-shrink-0 select-none">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <footer className="cockpit-bottom-bar h-7 z-35 bg-[#060b13] border-t border-[#1a3654] flex items-center justify-between px-3 text-[10.5px] font-mono flex-shrink-0 select-none gap-3">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => setShowLicenseModal(true)}
             className="cursor-pointer bg-[#00b4d8] hover:bg-[#3bc8f4] text-black font-extrabold text-[10px] px-1.5 py-0.5 rounded transition-colors shrink-0"
@@ -1881,11 +1779,11 @@ export const AnalystCockpit: React.FC = () => {
           </button>
           <span className="text-[#a4c4e0] truncate">
             {session.id === 'standby'
-              ? '[KVM] Hypervisor Standby · Select Sample or Open Vault Session'
-              : `[KVM] Session ${session.id} (${osMeta.label}) · Events: ${rawEvents.length} · Network Sinks: ${rawNetworkSinks.length}`}
+              ? 'Hypervisor Standby'
+              : `${session.id} · ${osMeta.label} · ${rawEvents.length} ev · ${rawNetworkSinks.length} sinks`}
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
           {hostResources && (
             <div
               className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10px] font-mono transition-colors ${
@@ -1895,11 +1793,10 @@ export const AnalystCockpit: React.FC = () => {
                   ? 'bg-amber-950/60 border-amber-500/50 text-amber-300'
                   : 'bg-[#091522] border-[#183a5e] text-slate-300'
               }`}
-              title={`CPU: ${hostResources.cpu_percent}% (${hostResources.cpu_count} Cores) · Free RAM: ${hostResources.ram_available_mb}MB / ${hostResources.ram_total_mb}MB · Min Buffer: ${hostResources.min_free_buffer_mb}MB`}
+              title={`CPU: ${hostResources.cpu_percent}% (${hostResources.cpu_count} Cores) · Free RAM: ${hostResources.ram_available_mb}MB / ${hostResources.ram_total_mb}MB`}
             >
-              <span className="text-cyan-400">💻</span>
               <span>
-                Host RAM:{' '}
+                RAM:{' '}
                 <strong
                   className={
                     hostResources.ram_percent_available < 15
@@ -1909,12 +1806,12 @@ export const AnalystCockpit: React.FC = () => {
                       : 'text-emerald-400 font-bold'
                   }
                 >
-                  {hostResources.ram_percent_available}% Available
+                  {hostResources.ram_percent_available}%
                 </strong>
               </span>
               <span className="text-slate-600">|</span>
               <span>
-                Active VMs:{' '}
+                VMs:{' '}
                 <strong className="text-cyan-400 font-bold">
                   {hostResources.active_sessions}/{hostResources.max_concurrent_sessions}
                 </strong>
@@ -1922,14 +1819,11 @@ export const AnalystCockpit: React.FC = () => {
               {hostResources.queued_sessions > 0 && (
                 <>
                   <span className="text-slate-600">|</span>
-                  <span className="text-amber-400 font-bold animate-pulse">
-                    Queue: {hostResources.queued_sessions}
-                  </span>
+                  <span className="text-amber-400 font-bold">Q: {hostResources.queued_sessions}</span>
                 </>
               )}
             </div>
           )}
-          <span className="text-[#557899]">|</span>
           <span
             className={
               isVmPaused && isLiveStreaming
@@ -1942,22 +1836,20 @@ export const AnalystCockpit: React.FC = () => {
             }
           >
             {isVmPaused && isLiveStreaming
-              ? '⏸ VM EXECUTION PAUSED'
+              ? 'PAUSED'
               : wsConnected
-              ? '● LIVE KVM TAP ACTIVE'
+              ? 'LIVE KVM'
               : session.id === 'standby'
-              ? '○ STANDBY ENGINE READY'
-              : '● VAULT REHYDRATED'}
+              ? 'STANDBY'
+              : 'VAULT'}
           </span>
-          <span className="text-[#557899]">|</span>
-          <span className="text-[#799ab8]">SQLite: vault.db</span>
           <span className="text-[#557899]">|</span>
           <button
             onClick={() => setShowScoreProvenance(true)}
             className="text-[#00b4d8] hover:underline cursor-pointer transition-colors"
             title="Open Mathematical Threat Score Provenance"
           >
-            Threat Provenance: {session.id === 'standby' ? 0 : verdict.score}/100 ⓘ
+            Score: {session.id === 'standby' ? 0 : verdict.score}/100
           </button>
         </div>
       </footer>

@@ -310,6 +310,7 @@ INFRA_RUNTIME_PATH_PREFIXES = (
     "/tmp/browser.log",
     "/tmp/xdg_cache",
     "/tmp/.malvim_trace_",
+    "/tmp/.malvim_exec",
     "/tmp/chromium_profile",
     "/tmp/systemd-private-",
     "/tmp/snap-private-tmp",

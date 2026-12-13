@@ -245,13 +245,14 @@ mkdir -p /etc/X11 /root/.config/openbox 2>/dev/null || true
 if [ ! -s /etc/X11/Xwrapper.config ] || ! grep -q "needs_root_rights=yes" /etc/X11/Xwrapper.config 2>/dev/null; then
     printf "allowed_users=anybody\nneeds_root_rights=yes\n" > /etc/X11/Xwrapper.config 2>/dev/null || true
 fi
-if [ ! -s /root/.Xresources ]; then
+if [ ! -s /root/.Xresources ] || ! grep -q "faceSize: 13" /root/.Xresources 2>/dev/null; then
     cat << 'XRESEOF' > /root/.Xresources 2>/dev/null || true
 XTerm*background: #07101c
 XTerm*foreground: #e2e8f0
 XTerm*cursorColor: #22d3ee
 XTerm*faceName: DejaVu Sans Mono
-XTerm*faceSize: 10
+XTerm*faceSize: 13
+XTerm*internalBorder: 10
 XTerm*scrollBar: false
 XRESEOF
 fi
@@ -285,7 +286,21 @@ if [ ! -s /root/.config/openbox/rc.xml ] || ! grep -q 'application class="Surf"'
 </openbox_config>
 OBEOF
 fi
-if [ ! -s /root/.xinitrc ]; then
+if [ ! -s /root/.config/openbox/menu.xml ]; then
+    cat << 'OBMENU' > /root/.config/openbox/menu.xml 2>/dev/null || true
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+  <menu id="root-menu" label="Workstation">
+    <item label="Terminal Shell"><action name="Execute"><command>xterm -geometry 116x32 -e /bin/sh -l</command></action></item>
+    <item label="Live Detonation Log"><action name="Execute"><command>xterm -title "Detonation Stream" -geometry 116x32 -e sh -c "touch /tmp/.malvim_exec.log; tail -n +1 -f /tmp/.malvim_exec.log"</command></action></item>
+    <item label="Process Monitor (top)"><action name="Execute"><command>xterm -title "Processes" -geometry 116x32 -e top</command></action></item>
+    <separator />
+    <item label="Reconfigure Desktop"><action name="Reconfigure" /></item>
+  </menu>
+</openbox_menu>
+OBMENU
+fi
+if [ ! -s /root/.xinitrc ] || ! grep -q "116x32" /root/.xinitrc 2>/dev/null; then
     cat << 'XINITEOF' > /root/.xinitrc 2>/dev/null || true
 #!/bin/sh
 export HOME=/root
@@ -295,14 +310,14 @@ if command -v xrandr >/dev/null 2>&1; then
     xrandr -s 1280x800 2>/dev/null || xrandr -s 1024x768 2>/dev/null || true
 fi
 xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
-openbox-session &
+openbox &
 OB_PID=$!
 sleep 0.5
 TERM_TITLE="OpenWare Alpine Sandbox Console"
 if grep -qi "ubuntu" /etc/os-release 2>/dev/null; then
     TERM_TITLE="OpenWare Ubuntu Sandbox Console"
 fi
-xterm -title "$TERM_TITLE" -geometry 92x24+28+28 -e /bin/sh -l &
+xterm -title "$TERM_TITLE" -geometry 116x32+24+24 -e /bin/sh -l &
 wait $OB_PID
 XINITEOF
     chmod 0755 /root/.xinitrc 2>/dev/null || true

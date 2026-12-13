@@ -1172,7 +1172,7 @@
 
     .proc-tabs-left {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       gap: 4px;
       width: 100%;

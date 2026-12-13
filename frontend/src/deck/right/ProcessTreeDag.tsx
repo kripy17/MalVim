@@ -768,15 +768,15 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                 type="button"
                 id="btn-tree-malware-only"
                 onClick={() => setTreeMode('malware')}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
+                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
                   treeMode === 'malware'
-                    ? 'bg-red-500/20 text-red-300 border-red-500/50 shadow-[0_0_8px_rgba(239,68,68,0.3)]'
+                    ? 'bg-red-500/20 text-red-300 border-red-500/50'
                     : 'bg-slate-900/60 text-slate-400 border-slate-700/60 hover:text-slate-200 hover:bg-slate-800'
                 }`}
                 title="Filter strictly to sample root process and its recursive descendants"
               >
-                <span>🎯 Malware Tree Only</span>
-                <span className="px-1 py-0.1 rounded bg-black/40 text-[9px] font-mono">
+                <span>Malware Tree</span>
+                <span className="px-1 rounded bg-black/40 text-[9px] font-mono">
                   {flattenedMalwareList.length}
                 </span>
               </button>
@@ -784,15 +784,15 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                 type="button"
                 id="btn-tree-all-procs"
                 onClick={() => setTreeMode('all')}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
+                className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold tracking-wide transition-colors cursor-pointer border ${
                   treeMode === 'all'
-                    ? 'bg-[#00b4d8]/20 text-cyan-300 border-[#00b4d8]/50 shadow-[0_0_8px_rgba(0,180,216,0.3)]'
+                    ? 'bg-[#00b4d8]/20 text-cyan-300 border-[#00b4d8]/50'
                     : 'bg-slate-900/60 text-slate-400 border-slate-700/60 hover:text-slate-200 hover:bg-slate-800'
                 }`}
                 title="Show all tracked processes including background daemons"
               >
-                <span>🌐 All Processes</span>
-                <span className="px-1 py-0.1 rounded bg-black/40 text-[9px] font-mono">
+                <span>All Processes</span>
+                <span className="px-1 rounded bg-black/40 text-[9px] font-mono">
                   {flattenProcessTree(effectiveTree).length}
                 </span>
               </button>
@@ -907,29 +907,29 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   )}
                   {isSampleRoot && (
                     <>
-                      <span className="px-1.5 py-0.2 rounded bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-[9px] tracking-wider uppercase border border-rose-400 shrink-0 mr-1 shadow-[0_0_8px_rgba(244,63,94,0.6)]">
-                        🚀 SAMPLE ROOT
+                      <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white font-bold text-[9px] tracking-wider uppercase shrink-0 mr-1">
+                        ROOT
                       </span>
                       {(node.risk === 'malicious' || node.risk === 'suspicious') && (
-                        <span className="px-1.5 py-0.2 rounded bg-red-500/25 text-red-300 border border-red-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                          {node.risk === 'malicious' ? 'MALICIOUS 100' : 'SUSPICIOUS 60'}
+                        <span className="px-1 py-0.2 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold text-[9px] font-mono shrink-0 mr-1">
+                          {node.risk === 'malicious' ? 'MALICIOUS' : 'SUSPICIOUS'}
                         </span>
                       )}
                     </>
                   )}
                   {isRecentlySpawned && (
-                    <span className="px-1 py-0.2 rounded bg-emerald-500/30 text-emerald-300 font-mono text-[8.5px] font-bold border border-emerald-400/50 animate-pulse shrink-0 mr-1">
+                    <span className="px-1 py-0.2 rounded bg-emerald-500/25 text-emerald-300 font-mono text-[8.5px] font-bold border border-emerald-400/40 shrink-0 mr-1">
                       NEW
                     </span>
                   )}
                   {isSuspended && (
-                    <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                      ⏸️ FROZEN
+                    <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold text-[9px] font-mono shrink-0 mr-1">
+                      PAUSED
                     </span>
                   )}
                   {isTerminated && (
-                    <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                      🛑 TERMINATED
+                    <span className="px-1 py-0.2 rounded bg-slate-800 text-rose-300 border border-rose-500/40 font-bold text-[9px] font-mono shrink-0 mr-1">
+                      EXITED
                     </span>
                   )}
                   <span className="tree-pid-badge bg-slate-800 text-slate-300 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
@@ -957,12 +957,12 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                   </span>
                 </div>
 
-                {/* Right: Artifact & Telemetry counters */}
-                <div className="tree-counters flex items-center gap-2 font-mono text-[10px] shrink-0 ml-2">
-                  <span className="text-emerald-400" title="Intercepted Telemetry Events Count">⚡ {procEventsCount}</span>
-                  <span className="text-cyan-400" title="File Artifacts">📁 {counts.files}</span>
-                  <span className="text-amber-400" title="Registry Artifacts">🔑 {counts.reg}</span>
-                  <span className="text-rose-400" title="Network/API Sinks">🌐 {counts.net}</span>
+                {/* Right: Compact Artifact & Event Counters */}
+                <div className="tree-counters flex items-center gap-2 font-mono text-[9.5px] shrink-0 ml-2 text-slate-400">
+                  <span title="Telemetry Events">{procEventsCount}ev</span>
+                  {counts.files > 0 && <span className="text-cyan-300" title="File Artifacts">{counts.files}f</span>}
+                  {counts.reg > 0 && <span className="text-amber-300" title="Registry Artifacts">{counts.reg}r</span>}
+                  {counts.net > 0 && <span className="text-rose-300 font-bold" title="Network Sinks">{counts.net}n</span>}
                 </div>
               </div>
             );
@@ -978,7 +978,7 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                 className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-mono font-semibold text-slate-400 hover:text-slate-200 bg-slate-900/60 hover:bg-slate-800/80 border border-slate-800 rounded transition-colors w-full cursor-pointer"
               >
                 <ChevronRight className={`w-3 h-3 transition-transform ${showSystemDaemons ? 'rotate-90 text-cyan-400' : 'text-slate-500'}`} />
-                <span>⚙️ Background System Daemons ({flattenedSystemList.length})</span>
+                <span>System Daemons ({flattenedSystemList.length})</span>
               </button>
               {showSystemDaemons && (
                 <div className="mt-1 flex flex-col gap-1 pl-2 opacity-80">
@@ -1014,13 +1014,13 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                             </span>
                           )}
                           {isSuspended && (
-                            <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                              ⏸️ FROZEN
+                            <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold text-[9px] font-mono shrink-0 mr-1">
+                              PAUSED
                             </span>
                           )}
                           {isTerminated && (
-                            <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-bold text-[9px] tracking-wider font-mono shrink-0 mr-1">
-                              🛑 TERMINATED
+                            <span className="px-1 py-0.2 rounded bg-slate-800 text-rose-300 border border-rose-500/40 font-bold text-[9px] font-mono shrink-0 mr-1">
+                              EXITED
                             </span>
                           )}
                           <span className="tree-pid-badge bg-slate-800 text-slate-400 font-mono px-1 py-0.5 rounded text-[10px] shrink-0 mr-1">
@@ -1039,10 +1039,10 @@ export const ProcessTreeDag: React.FC<ProcessTreeDagProps> = ({
                             {node.cmdline || node.exe}
                           </span>
                         </div>
-                        <div className="tree-counters flex items-center gap-2 font-mono text-[10px] shrink-0 ml-2">
-                          <span className="text-cyan-400/70" title="File Artifacts">📁 {counts.files}</span>
-                          <span className="text-amber-400/70" title="Registry Artifacts">🔑 {counts.reg}</span>
-                          <span className="text-rose-400/70" title="Network/API Sinks">⚙️ {counts.net}</span>
+                        <div className="tree-counters flex items-center gap-2 font-mono text-[9.5px] shrink-0 ml-2 text-slate-500">
+                          {counts.files > 0 && <span className="text-cyan-400/75" title="File Artifacts">{counts.files}f</span>}
+                          {counts.reg > 0 && <span className="text-amber-400/75" title="Registry Artifacts">{counts.reg}r</span>}
+                          {counts.net > 0 && <span className="text-rose-400/75" title="Network Sinks">{counts.net}n</span>}
                         </div>
                       </div>
                     );

@@ -408,7 +408,8 @@ XTerm*background: #07101c
 XTerm*foreground: #e2e8f0
 XTerm*cursorColor: #22d3ee
 XTerm*faceName: DejaVu Sans Mono
-XTerm*faceSize: 10
+XTerm*faceSize: 13
+XTerm*internalBorder: 10
 XTerm*scrollBar: false
 EOF
   cat << 'EOF' > "${TMP_DIR}/dot_xinitrc"
@@ -417,10 +418,10 @@ export HOME=/root
 export DISPLAY=:0
 [ -f /root/.Xresources ] && xrdb -merge /root/.Xresources 2>/dev/null || true
 xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
-openbox-session &
+openbox &
 OB_PID=$!
 sleep 0.5
-xterm -title "OpenWare Alpine Sandbox Console" -geometry 92x24+28+28 -e /bin/sh -l &
+xterm -title "OpenWare Alpine Sandbox Console" -geometry 116x32+24+24 -e /bin/sh -l &
 wait $OB_PID
 EOF
   cat << 'EOF' > "${TMP_DIR}/openbox_rc.xml"

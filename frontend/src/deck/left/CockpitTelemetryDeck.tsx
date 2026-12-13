@@ -829,22 +829,18 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                 <table className="net-dense-table w-full text-left font-mono text-[10.5px] border-collapse">
                   <thead className="bg-[#0a1b2d] text-[#5a7d9f] text-[9.5px] uppercase font-semibold sticky top-0 z-10 border-b border-[#143554]">
                     <tr>
-                      <th className="px-1.5 py-1.5">Time</th>
-                      <th className="px-1.5 py-1.5">Method</th>
-                      <th className="px-1.5 py-1.5">Status</th>
-                      <th className="px-1.5 py-1.5">Rep</th>
-                      <th className="px-1.5 py-1.5">PID</th>
-                      <th className="px-1.5 py-1.5">Process</th>
-                      <th className="px-1.5 py-1.5">CN</th>
-                      <th className="px-1.5 py-1.5">URL</th>
-                      <th className="px-1.5 py-1.5">Content</th>
-                      <th className="px-1.5 py-1.5 text-center w-12">Chef</th>
+                      <th className="px-2 py-1.5 w-16">Time</th>
+                      <th className="px-2 py-1.5 w-14">Method</th>
+                      <th className="px-2 py-1.5 w-24">Status</th>
+                      <th className="px-2 py-1.5">URL / Target</th>
+                      <th className="px-2 py-1.5 w-28">Process</th>
+                      <th className="px-2 py-1.5 text-center w-14">Chef</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-[#c0d8ef]">
                     {httpRows.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="p-8 text-center text-xs text-slate-400 font-mono">
+                        <td colSpan={6} className="p-8 text-center text-xs text-slate-400 font-mono">
                           No network connections recorded for this sample
                         </td>
                       </tr>
@@ -859,32 +855,18 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               : 'hover:bg-[#142a42]'
                           }`}
                         >
-                          <td className="px-1.5 py-1 text-slate-400">{row.timeshift}</td>
-                          <td className="px-1.5 py-1 text-slate-300">{row.headers}</td>
-                          <td className="px-1.5 py-1 font-bold" style={{ color: row.statusColor }}>
+                          <td className="px-2 py-1 text-slate-400 whitespace-nowrap">{row.timeshift}</td>
+                          <td className="px-2 py-1 text-slate-300 font-semibold whitespace-nowrap">{row.headers}</td>
+                          <td className="px-2 py-1 font-bold whitespace-nowrap truncate max-w-[110px]" style={{ color: row.statusColor }}>
                             {row.status}
                           </td>
-                          <td className="px-1.5 py-1">{row.rep}</td>
-                          <td
-                            className="px-1.5 py-1 text-cyan-400 hover:underline cursor-pointer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (onSelectPid) onSelectPid(row.pid);
-                            }}
-                          >
-                            {row.pid}
-                          </td>
-                          <td className="px-1.5 py-1 text-white font-medium truncate max-w-[90px]" title={row.process}>
-                            {row.process}
-                          </td>
-                          <td className="px-1.5 py-1">{row.cn}</td>
-                          <td className="px-1.5 py-1 text-cyan-300 truncate max-w-[165px]" title={row.url}>
+                          <td className="px-2 py-1 text-cyan-300 truncate max-w-[260px]" title={row.url}>
                             {row.url}
                           </td>
-                          <td className="px-1.5 py-1 truncate max-w-[85px]" style={{ color: row.contentColor }} title={row.content}>
-                            {row.content}
+                          <td className="px-2 py-1 text-white font-medium truncate max-w-[110px]" title={`${row.process} (PID ${row.pid})`}>
+                            {row.process}
                           </td>
-                          <td className="px-1.5 py-1 text-center whitespace-nowrap">
+                          <td className="px-2 py-1 text-center whitespace-nowrap">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -894,7 +876,7 @@ export const CockpitTelemetryDeck: React.FC<CockpitTelemetryDeckProps> = ({
                               className="px-1.5 py-0.5 rounded bg-[#173352] hover:bg-cyan-600/40 text-cyan-300 hover:text-white border border-[#234c77] text-[9.5px] cursor-pointer transition-colors whitespace-nowrap"
                               title="Send raw payload / URL to CyberChef"
                             >
-                              🍳 Chef
+                              Chef
                             </button>
                           </td>
                         </tr>

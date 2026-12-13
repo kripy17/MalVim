@@ -125,7 +125,8 @@ write_files:
       XTerm*foreground: #e2e8f0
       XTerm*cursorColor: #22d3ee
       XTerm*faceName: DejaVu Sans Mono
-      XTerm*faceSize: 10
+      XTerm*faceSize: 13
+      XTerm*internalBorder: 10
       XTerm*scrollBar: false
   - path: /root/.config/openbox/rc.xml
     permissions: '0644'
@@ -167,10 +168,10 @@ write_files:
           xrandr -s 1280x800 2>/dev/null || xrandr -s 1024x768 2>/dev/null || true
       fi
       xsetroot -solid "#0b1322" -cursor_name left_ptr 2>/dev/null || true
-      openbox-session &
+      openbox &
       OB_PID=$!
       sleep 0.5
-      xterm -title "OpenWare Ubuntu Sandbox Console" -geometry 92x24+28+28 -e /bin/sh -l &
+      xterm -title "OpenWare Ubuntu Sandbox Console" -geometry 116x32+24+24 -e /bin/sh -l &
       wait $OB_PID
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |

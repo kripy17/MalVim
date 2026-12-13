@@ -126,6 +126,107 @@ function renderAnsiText(rawText: string): React.ReactNode {
   return result;
 }
 
+const SHIFTED_SYMBOL_MAP: Record<string, { keysym: number; code: string }> = {
+  '!': { keysym: 0x0021, code: 'Digit1' },
+  '@': { keysym: 0x0040, code: 'Digit2' },
+  '#': { keysym: 0x0023, code: 'Digit3' },
+  '$': { keysym: 0x0024, code: 'Digit4' },
+  '%': { keysym: 0x0025, code: 'Digit5' },
+  '^': { keysym: 0x005e, code: 'Digit6' },
+  '&': { keysym: 0x0026, code: 'Digit7' },
+  '*': { keysym: 0x002a, code: 'Digit8' },
+  '(': { keysym: 0x0028, code: 'Digit9' },
+  ')': { keysym: 0x0029, code: 'Digit0' },
+  '_': { keysym: 0x005f, code: 'Minus' },
+  '+': { keysym: 0x002b, code: 'Equal' },
+  '{': { keysym: 0x007b, code: 'BracketLeft' },
+  '}': { keysym: 0x007d, code: 'BracketRight' },
+  '|': { keysym: 0x007c, code: 'Backslash' },
+  ':': { keysym: 0x003a, code: 'Semicolon' },
+  '"': { keysym: 0x0022, code: 'Quote' },
+  '<': { keysym: 0x003c, code: 'Comma' },
+  '>': { keysym: 0x003e, code: 'Period' },
+  '?': { keysym: 0x003f, code: 'Slash' },
+  '~': { keysym: 0x007e, code: 'Backquote' },
+};
+
+const UNSHIFTED_SYMBOL_MAP: Record<string, { keysym: number; code: string }> = {
+  ' ': { keysym: 0x0020, code: 'Space' },
+  '-': { keysym: 0x002d, code: 'Minus' },
+  '=': { keysym: 0x003d, code: 'Equal' },
+  '[': { keysym: 0x005b, code: 'BracketLeft' },
+  ']': { keysym: 0x005d, code: 'BracketRight' },
+  '\\': { keysym: 0x005c, code: 'Backslash' },
+  ';': { keysym: 0x003b, code: 'Semicolon' },
+  "'": { keysym: 0x0027, code: 'Quote' },
+  ',': { keysym: 0x002c, code: 'Comma' },
+  '.': { keysym: 0x002e, code: 'Period' },
+  '/': { keysym: 0x002f, code: 'Slash' },
+  '`': { keysym: 0x0060, code: 'Backquote' },
+};
+
+function typeTextIntoRfb(rfb: any, text: string): void {
+  if (!rfb || !text) return;
+  try {
+    if (typeof rfb.clipboardPasteFrom === 'function') {
+      rfb.clipboardPasteFrom(text);
+    }
+  } catch {
+    // ignore clipboard sync errors; key injection still types into active X11/Windows control
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') continue;
+      rfb.sendKey(0xff0d, 'Enter', true);
+      rfb.sendKey(0xff0d, 'Enter', false);
+      continue;
+    }
+    if (ch === '\t') {
+      rfb.sendKey(0xff09, 'Tab', true);
+      rfb.sendKey(0xff09, 'Tab', false);
+      continue;
+    }
+    if (ch >= 'a' && ch <= 'z') {
+      const code = `Key${ch.toUpperCase()}`;
+      rfb.sendKey(ch.charCodeAt(0), code, true);
+      rfb.sendKey(ch.charCodeAt(0), code, false);
+      continue;
+    }
+    if (ch >= 'A' && ch <= 'Z') {
+      const code = `Key${ch}`;
+      rfb.sendKey(0xffe1, 'ShiftLeft', true);
+      rfb.sendKey(ch.charCodeAt(0), code, true);
+      rfb.sendKey(ch.charCodeAt(0), code, false);
+      rfb.sendKey(0xffe1, 'ShiftLeft', false);
+      continue;
+    }
+    if (ch >= '0' && ch <= '9') {
+      const code = `Digit${ch}`;
+      rfb.sendKey(ch.charCodeAt(0), code, true);
+      rfb.sendKey(ch.charCodeAt(0), code, false);
+      continue;
+    }
+    const shifted = SHIFTED_SYMBOL_MAP[ch];
+    if (shifted) {
+      rfb.sendKey(0xffe1, 'ShiftLeft', true);
+      rfb.sendKey(shifted.keysym, shifted.code, true);
+      rfb.sendKey(shifted.keysym, shifted.code, false);
+      rfb.sendKey(0xffe1, 'ShiftLeft', false);
+      continue;
+    }
+    const unshifted = UNSHIFTED_SYMBOL_MAP[ch];
+    if (unshifted) {
+      rfb.sendKey(unshifted.keysym, unshifted.code, true);
+      rfb.sendKey(unshifted.keysym, unshifted.code, false);
+      continue;
+    }
+    const keysym = ch.charCodeAt(0);
+    rfb.sendKey(keysym, undefined, true);
+    rfb.sendKey(keysym, undefined, false);
+  }
+}
+
 export const VncDeck: React.FC<VncDeckProps> = ({
   vncUrl,
   isAirGapped,
@@ -201,6 +302,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
   const [isHumanSimActive, setIsHumanSimActive] = useState<boolean>(false);
   const [showQuickCmdDrawer, setShowQuickCmdDrawer] = useState<boolean>(false);
+  const [showPastePopover, setShowPastePopover] = useState<boolean>(false);
+  const [pasteText, setPasteText] = useState<string>('');
+  const [showVmMoreMenu, setShowVmMoreMenu] = useState<boolean>(false);
   const [isDirectAccessOpen, setIsDirectAccessOpen] = useState<boolean>(false);
   const [copiedSsh, setCopiedSsh] = useState<boolean>(false);
   const [bridgeStatus, setBridgeStatus] = useState<{
@@ -213,6 +317,12 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   } | null>(null);
   const [bridgeLoading, setBridgeLoading] = useState<boolean>(false);
   const directAccessRef = useRef<HTMLDivElement>(null);
+  const pastePopoverRef = useRef<HTMLDivElement>(null);
+  const vmMoreMenuRef = useRef<HTMLDivElement>(null);
+  const scaleModeRef = useRef<'fit' | 'native'>(scaleMode);
+  useEffect(() => {
+    scaleModeRef.current = scaleMode;
+  }, [scaleMode]);
 
   const isWindowsGuest = useMemo(
     () => String(osProfile || '').toLowerCase().includes('win'),
@@ -524,7 +634,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         wsProtocols: ['binary'],
       });
 
-      rfb.scaleViewport = scaleMode === 'fit';
+      rfb.scaleViewport = scaleModeRef.current === 'fit';
       rfb.resizeSession = false;
       rfb.clipViewport = false;
       rfb.focusOnClick = true;
@@ -533,6 +643,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         setConnectionStatus('connected');
         setErrorMessage(null);
         setRetryAttempt(0);
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new Event('resize'));
+        });
       });
 
       rfb.addEventListener('disconnect', (e: any) => {
@@ -567,7 +680,42 @@ export const VncDeck: React.FC<VncDeckProps> = ({
       setConnectionStatus('disconnected');
       setErrorMessage(err?.message || 'Failed to initialize RFB client.');
     }
-  }, [resolvedWsUrl, scaleMode]);
+  }, [resolvedWsUrl]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (pastePopoverRef.current && !pastePopoverRef.current.contains(e.target as Node)) {
+        setShowPastePopover(false);
+      }
+      if (vmMoreMenuRef.current && !vmMoreMenuRef.current.contains(e.target as Node)) {
+        setShowVmMoreMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (rfbRef.current && viewMode === 'screen') {
+        rfbRef.current.scaleViewport = scaleModeRef.current === 'fit';
+        window.dispatchEvent(new Event('resize'));
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (viewMode === 'screen' && rfbRef.current) {
+      rfbRef.current.scaleViewport = scaleMode === 'fit';
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+    }
+  }, [viewMode, scaleMode]);
 
   useEffect(() => {
     if (
@@ -679,7 +827,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     drawerTerminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalEntries, viewMode, showQuickCmdDrawer]);
 
-  // Smart default: Vault Replay, Windows, and URL/GUI Browser sessions default to Screen (noVNC); live CLI Linux defaults to Guest Shell
+  // Default to Screen (noVNC) for all sessions so the live guest desktop is visible immediately
   useEffect(() => {
     if (!sessionId || sessionId === 'standby') return;
     const isUrlDetonation =
@@ -690,25 +838,8 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     const switchKey = `${sessionId}:${connectionMode}:${isUrlDetonation ? 'url' : 'file'}`;
     if (hasAutoSwitchedRef.current === switchKey) return;
     hasAutoSwitchedRef.current = switchKey;
-
-    if (connectionMode !== 'live_ws' || isUrlDetonation) {
-      setViewMode('screen');
-      return;
-    }
-
-    const lowerProfile = (osProfile || '').toLowerCase();
-    if (lowerProfile.includes('win')) {
-      setViewMode('screen');
-    } else if (
-      lowerProfile.includes('linux') ||
-      lowerProfile.includes('arm') ||
-      lowerProfile.includes('mips') ||
-      lowerProfile.includes('alpine') ||
-      lowerProfile.includes('ubuntu')
-    ) {
-      setViewMode('terminal');
-    }
-  }, [sessionId, osProfile, connectionMode, session?.sample?.mimeType, session?.sample?.name]);
+    setViewMode('screen');
+  }, [sessionId, connectionMode, session?.sample?.mimeType, session?.sample?.name]);
 
   // Ingest real-time terminal:output telemetry stream
   useEffect(() => {
@@ -988,13 +1119,13 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Deck Header */}
-      <div className="py-1.5 px-3 border-b border-slate-800 flex items-center justify-between gap-2 bg-[#080C14]/90">
+      <div className="h-9 px-2.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-[#080C14]/95 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="p-1 rounded bg-indigo-500/10 text-indigo-400 shrink-0">
             {viewMode === 'screen' ? <Monitor className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
           </div>
-          <span className="font-semibold text-[11px] tracking-tight text-primary truncate">
-            GUEST DESKTOP
+          <span className="hidden xl:inline font-semibold text-[11px] tracking-tight text-primary shrink-0">
+            VM VIEWPORT
           </span>
           <div
             role="tablist"
@@ -1006,7 +1137,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               role="tab"
               aria-selected={viewMode === 'screen'}
               onClick={() => setViewMode('screen')}
-              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer ${
+              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'screen'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -1019,7 +1150,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               role="tab"
               aria-selected={viewMode === 'terminal'}
               onClick={() => setViewMode('terminal')}
-              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer ${
+              className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'terminal'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -1028,16 +1159,9 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               Terminal (Guest Shell)
             </button>
           </div>
-          <span className="hidden lg:inline-block text-[9.5px] px-1.5 py-0.5 rounded font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
-            {isLiveMode
-              ? 'Real noVNC RFB'
-              : sessionId === 'standby' || !sessionId
-              ? 'STANDBY READY'
-              : 'VAULT ARCHIVE'}
-          </span>
           {(networkMode === 'controlled_egress' || (!isAirGapped && networkMode !== 'offline')) && (
             <span
-              className="hidden sm:inline-flex items-center gap-1 text-[9.5px] px-1.5 py-0.5 rounded font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/50 shrink-0"
+              className="hidden sm:inline-flex items-center gap-1 text-[9.5px] px-1.5 py-0.5 rounded font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/50 shrink-0 whitespace-nowrap"
               title="Controlled Egress Enabled"
             >
               CONTROLLED EGRESS
@@ -1046,7 +1170,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         </div>
 
         {/* Viewport Meta & Status */}
-        <div className="flex items-center gap-2 text-xs font-mono min-w-0 overflow-hidden">
+        <div className="flex items-center gap-2 text-xs font-mono shrink-0">
           {viewMode === 'screen' && isLiveMode && (
             <button
               type="button"
@@ -1062,7 +1186,10 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               <span>Quick Command</span>
             </button>
           )}
-          <div className="flex items-center gap-1.5 text-faint shrink-0 whitespace-nowrap">
+          <div
+            className="flex items-center gap-1.5 text-faint shrink-0 whitespace-nowrap"
+            title={displayVncUrl ? `RFB Endpoint: ${displayVncUrl}` : undefined}
+          >
             <span
               className={`w-2 h-2 rounded-full ${
                 timeTravelTime !== null
@@ -1092,13 +1219,6 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 : 'STANDBY'}
             </span>
           </div>
-          {connectionStatus === 'connected' && viewMode === 'screen' && (
-            <div className="hidden xl:flex items-center gap-1 text-[10.5px] text-faint min-w-0 max-w-[170px]">
-              <span className="text-cyan-400 font-bold truncate" title={displayVncUrl}>
-                {displayVncUrl}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -1277,12 +1397,17 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         </div>
       )}
 
-      {/* Main Canvas Viewport Area */}
+      {/* Main Canvas Viewport Area (kept mounted with real geometry even when Terminal tab active) */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
       <div
         className={
           viewMode === 'screen'
-            ? 'relative flex-1 bg-black overflow-hidden flex items-center justify-center cursor-default select-none'
-            : 'hidden'
+            ? `relative flex-1 bg-black select-none cursor-default ${
+                scaleMode === 'fit'
+                  ? 'overflow-hidden flex items-center justify-center'
+                  : 'overflow-auto flex items-start justify-start custom-scrollbar'
+              }`
+            : 'absolute inset-0 opacity-0 pointer-events-none -z-10 overflow-hidden'
         }
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -1325,7 +1450,11 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         {/* Real noVNC mount container */}
         <div
           ref={containerRef}
-          className="w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:object-contain"
+          className={
+            scaleMode === 'fit'
+              ? 'w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:object-contain'
+              : 'min-w-full min-h-full flex items-center justify-center [&>canvas]:max-w-none [&>canvas]:max-h-none [&>canvas]:shrink-0'
+          }
         />
 
         {/* Archived Session Replay & Keyframe Replay Overlay */}
@@ -1506,36 +1635,14 @@ export const VncDeck: React.FC<VncDeckProps> = ({
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-center p-6 z-10 font-mono">
             <div className="inline-block animate-spin rounded-full h-9 w-9 border-t-2 border-b-2 border-cyan-400 mb-4" />
             <div className="text-xs text-cyan-300 font-mono font-semibold">
-              [i] QEMU KVM initializing... Connecting to VNC {displayVncUrl}...
+              QEMU KVM initializing... Connecting guest display
             </div>
             <div className="text-[11px] text-faint mt-1.5">
               {retryAttempt > 0
-                ? `Awaiting framebuffer listener (attempt ${retryAttempt}/6)...`
+                ? `Awaiting framebuffer listener (attempt ${retryAttempt}/15)...`
                 : 'Establishing VirtIO RFB framebuffer pipe...'}
             </div>
           </div>
-        )}
-
-        {/* Overlays on active connection */}
-        {connectionStatus === 'connected' && (
-          <>
-            {/* Air-gap Badge */}
-            <div className="absolute bottom-3 left-3 bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 shadow-xl flex items-center gap-2.5 z-20">
-              <div className="flex items-center gap-1 text-cyan-400">
-                <Wifi className="h-3.5 w-3.5" />
-                <span>192.168.100.15 (Restricted)</span>
-              </div>
-              <span className="w-px h-3 bg-slate-800" />
-              <button
-                onClick={() => onExtendTime(60)}
-                className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
-                title="Add 60 seconds to detonation timeout"
-              >
-                <PlusCircle className="h-3 w-3" />
-                <span>+60s</span>
-              </button>
-            </div>
-          </>
         )}
 
         {/* In-Screen Quick Command Drawer (bottom 38% overlay in screen mode) */}
@@ -1654,89 +1761,137 @@ export const VncDeck: React.FC<VncDeckProps> = ({
         )}
       </div>
 
-      {/* VM In-Guest Quick-Action Bar */}
-      <div className="vm-guest-toolbar flex flex-wrap items-center justify-between gap-1 px-2 py-1 min-h-8 bg-[#071524] border-t border-[#143554]">
-        <div className="vm-guest-btn-group flex items-center gap-1 flex-wrap">
+      </div>
+
+      {/* VM In-Guest Quick-Action Bar (Compact 1-Row) */}
+      <div className="vm-guest-toolbar flex items-center justify-between gap-1 px-2 py-1 h-8 bg-[#071524] border-t border-[#143554] shrink-0">
+        <div className="vm-guest-btn-group flex items-center gap-1">
           <button
             type="button"
             disabled={!isLiveMode}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={handleCtrlAltDel}
             title={isLiveMode ? 'Send Ctrl+Alt+Del interrupt to VM' : 'Available only during live VM detonation'}
           >
-            ⌨️ Ctrl+Alt+Del
+            Ctrl+Alt+Del
           </button>
           <button
             type="button"
             disabled={!isLiveMode}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => sendKeyCombo(0xffeb, 'MetaLeft')}
-            title={isLiveMode ? 'Toggle Windows Start menu' : 'Available only during live VM detonation'}
+            title={isLiveMode ? 'Toggle Start / Super menu' : 'Available only during live VM detonation'}
           >
-            🪟 Win
+            Win
+          </button>
+          <div className="relative" ref={pastePopoverRef}>
+            <button
+              type="button"
+              id="btn-vnc-paste"
+              disabled={!isLiveMode}
+              className={`vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed ${
+                showPastePopover ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : ''
+              }`}
+              onClick={() => setShowPastePopover((v) => !v)}
+              title={isLiveMode ? 'Type or paste text/URL into guest VM' : 'Available only during live VM detonation'}
+            >
+              Paste
+            </button>
+            {showPastePopover && (
+              <form
+                id="popover-vnc-paste"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pasteText && rfbRef.current && connectionStatus === 'connected') {
+                    rfbRef.current.focus();
+                    typeTextIntoRfb(rfbRef.current, pasteText);
+                    showToast(`Sent "${pasteText.slice(0, 24)}" to guest VM`);
+                    setPasteText('');
+                    setShowPastePopover(false);
+                  } else {
+                    showToast('Wait for RFB LIVE before sending keystrokes');
+                  }
+                }}
+                className="absolute bottom-full left-0 mb-2 w-80 bg-[#030712] border border-cyan-500/40 rounded-lg shadow-2xl p-2 z-50 flex flex-col gap-1.5 font-mono text-xs"
+              >
+                <textarea
+                  rows={2}
+                  autoFocus
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (pasteText && rfbRef.current && connectionStatus === 'connected') {
+                        rfbRef.current.focus();
+                        typeTextIntoRfb(rfbRef.current, `${pasteText}\n`);
+                        showToast(`Sent & executed "${pasteText.slice(0, 24)}"`);
+                        setPasteText('');
+                        setShowPastePopover(false);
+                      }
+                    }
+                  }}
+                  placeholder="Type text or command for guest (Enter to run)..."
+                  className="w-full min-w-0 bg-[#071524] border border-[#1a3654] focus:border-cyan-500 rounded px-2 py-1 text-[11px] text-slate-100 outline-none resize-none"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded bg-[#143554] hover:bg-[#1c4a75] text-slate-200 text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Type Only
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-vnc-paste-run"
+                    onClick={() => {
+                      if (pasteText && rfbRef.current && connectionStatus === 'connected') {
+                        rfbRef.current.focus();
+                        const payload = pasteText.endsWith('\n') ? pasteText : `${pasteText}\n`;
+                        typeTextIntoRfb(rfbRef.current, payload);
+                        showToast(`Sent & executed "${pasteText.slice(0, 24)}"`);
+                        setPasteText('');
+                        setShowPastePopover(false);
+                      } else {
+                        showToast('Wait for RFB LIVE before sending keystrokes');
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Send &amp; Enter
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+          <button
+            type="button"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5"
+            onClick={toggleScaleMode}
+            title={scaleMode === 'fit' ? 'Switch to 1:1 Native Resolution' : 'Switch to Fit to Screen'}
+          >
+            {scaleMode === 'fit' ? 'Fit' : '1:1'}
           </button>
           <button
             type="button"
-            disabled={!isLiveMode}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={() => {
-              const text = prompt('Type text or URL to paste into guest:');
-              if (text && rfbRef.current && connectionStatus === 'connected') {
-                for (let i = 0; i < text.length; i++) {
-                  rfbRef.current.sendKey(text.charCodeAt(i), 'Key' + text[i].toUpperCase());
-                }
-                showToast(`Pasted "${text.slice(0, 20)}..." to VM`);
-              }
-            }}
-            title={isLiveMode ? 'Inject clipboard text into VM' : 'Available only during live VM detonation'}
-          >
-            📋 Paste
-          </button>
-          <button
-            type="button"
-            disabled={!isLiveMode}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={() => {
-              if (!isLiveMode) return;
-              if (onFastForward) {
-                onFastForward();
-              } else if (sessionId && sessionId !== 'standby') {
-                postSessionControl('fast_forward', { seconds: 60 }).catch(() => {});
-                onExtendTime();
-              }
-              showToast('Fast-forwarded 60 seconds (anti-evasion skip sleep)');
-            }}
-            title={isLiveMode ? 'Fast-forward active sleep delays (+60s)' : 'Available only during live VM detonation'}
-          >
-            ⚡ Skip
-          </button>
-          <button
-            type="button"
-            disabled={!isLiveMode}
-            className={`vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-              isHumanSimActive && isLiveMode
-                ? 'border-emerald-500/60 text-emerald-300 bg-emerald-500/20 shadow-sm shadow-emerald-500/30 font-bold'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-            onClick={handleToggleHumanSimulation}
+            disabled={!isLiveMode && connectionStatus !== 'connected'}
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            onClick={handleCaptureScreenshot}
             title={
-              !isLiveMode
-                ? 'Available only during live VM detonation'
-                : isHumanSimActive
-                ? 'Disable automated anti-evasion human activity simulation'
-                : 'Enable automated anti-evasion human activity simulation (mouse jitter & clicks via QMP)'
+              isLiveMode || connectionStatus === 'connected'
+                ? 'Capture instant full-res screenshot'
+                : 'Available only during active framebuffer stream'
             }
           >
-            <span className={isHumanSimActive && isLiveMode ? 'animate-pulse text-emerald-400' : ''}>🤖</span>{' '}
-            Sim: {isHumanSimActive && isLiveMode ? 'ON' : 'OFF'}
+            Shot
           </button>
         </div>
 
-        <div className="vm-guest-btn-group flex items-center gap-1 flex-wrap">
+        <div className="vm-guest-btn-group flex items-center gap-1">
           <button
             type="button"
             disabled={!isLiveMode || isControlBusy}
-            className={`vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed ${
+            className={`vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed ${
               isPaused && isLiveMode ? 'border-amber-500/60 text-amber-300 bg-amber-500/15' : ''
             }`}
             onClick={handleTogglePause}
@@ -1748,23 +1903,23 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 : 'Pause live VM execution (QMP stop)'
             }
           >
-            {isPaused && isLiveMode ? '▶ Resume' : '⏸ Pause'}
+            {isPaused && isLiveMode ? 'Resume' : 'Pause'}
           </button>
           <button
             id="btn-create-checkpoint"
             type="button"
             disabled={!isLiveMode || isControlBusy}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             onClick={handleSaveCheckpoint}
             title={isLiveMode ? 'Create instant Copy-on-Write micro-checkpoint (<500ms)' : 'Available only during live VM detonation'}
           >
-            📸 Snapshot
+            Snap
           </button>
           <button
             id="btn-revert-checkpoint"
             type="button"
             disabled={!isLiveMode || isControlBusy || checkpoints.length === 0}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             onClick={handleRevertCheckpoint}
             title={
               !isLiveMode
@@ -1774,50 +1929,87 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 : `Revert VM state to latest COW snapshot "${checkpoints[checkpoints.length - 1]?.tag || 'snap_1'}" in <500ms`
             }
           >
-            ⏪ Revert ({checkpoints.length})
+            Revert ({checkpoints.length})
           </button>
-          <button
-            type="button"
-            disabled={!isLiveMode || isControlBusy}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={handleRebootVm}
-            title={isLiveMode ? 'Reboot live virtual machine (QMP system_reset)' : 'Available only during live VM detonation'}
-          >
-            🔄 Reboot
-          </button>
-          <button
-            type="button"
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5"
-            onClick={toggleScaleMode}
-            title={scaleMode === 'fit' ? 'Switch to 1:1 Native Resolution' : 'Switch to Fit to Screen'}
-          >
-            {scaleMode === 'fit' ? '📐 Fit' : '🔍 1:1'}
-          </button>
-          <button
-            type="button"
-            disabled={!isLiveMode && connectionStatus !== 'connected'}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={handleCaptureScreenshot}
-            title={
-              isLiveMode || connectionStatus === 'connected'
-                ? 'Capture instant full-res screenshot'
-                : 'Available only during active framebuffer stream'
-            }
-          >
-            📸 Shot
-          </button>
+
+          {/* Secondary VM Controls Popover (Skip +60s, Human Sim, Reboot) */}
+          <div className="relative" ref={vmMoreMenuRef}>
+            <button
+              type="button"
+              id="btn-vm-more-controls"
+              disabled={!isLiveMode}
+              onClick={() => setShowVmMoreMenu((v) => !v)}
+              className={`vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 disabled:opacity-40 disabled:cursor-not-allowed ${
+                isHumanSimActive && isLiveMode ? 'border-emerald-500/60 text-emerald-300 bg-emerald-500/15' : ''
+              }`}
+              title="Skip Sleep, Human Sim & VM Reboot"
+            >
+              <span>Controls</span>
+              <ChevronDown className={`w-2.5 h-2.5 transition-transform ${showVmMoreMenu ? 'rotate-180' : ''}`} />
+            </button>
+            {showVmMoreMenu && (
+              <div
+                id="popover-vm-more-controls"
+                className="absolute bottom-full right-0 mb-2 w-44 bg-[#030712] border border-cyan-500/40 rounded-lg shadow-2xl p-1 z-50 flex flex-col gap-0.5 font-mono text-[10.5px]"
+              >
+                <button
+                  type="button"
+                  disabled={!isLiveMode}
+                  className="px-2.5 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] rounded cursor-pointer flex items-center justify-between"
+                  onClick={() => {
+                    if (!isLiveMode) return;
+                    if (onFastForward) {
+                      onFastForward();
+                    } else if (sessionId && sessionId !== 'standby') {
+                      postSessionControl('fast_forward', { seconds: 60 }).catch(() => {});
+                      onExtendTime();
+                    }
+                    setShowVmMoreMenu(false);
+                    showToast('Fast-forwarded 60 seconds (anti-evasion skip sleep)');
+                  }}
+                >
+                  <span>Fast-Forward +60s</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isLiveMode}
+                  className="px-2.5 py-1.5 text-left text-slate-200 hover:bg-[#0c1f33] rounded cursor-pointer flex items-center justify-between"
+                  onClick={() => {
+                    handleToggleHumanSimulation();
+                    setShowVmMoreMenu(false);
+                  }}
+                >
+                  <span>Human Sim</span>
+                  <span className={isHumanSimActive ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                    {isHumanSimActive ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isLiveMode || isControlBusy}
+                  className="px-2.5 py-1.5 text-left text-amber-300 hover:bg-[#0c1f33] rounded cursor-pointer"
+                  onClick={() => {
+                    setShowVmMoreMenu(false);
+                    handleRebootVm();
+                  }}
+                >
+                  Reboot Guest
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Direct Guest Access Bridge (SSH & RDP) */}
           <div className="relative" ref={directAccessRef}>
             <button
               type="button"
-              className={`vm-guest-btn whitespace-nowrap text-[9.5px] px-2 py-0.5 flex items-center gap-1 font-mono transition-colors ${
+              className={`vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 flex items-center gap-1 font-mono transition-colors ${
                 isDirectAccessOpen ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : ''
               }`}
               onClick={() => setIsDirectAccessOpen(!isDirectAccessOpen)}
               title="Direct Guest Access Bridge (Native SSH 22 & RDP 3389 over 127.0.0.1)"
             >
-              <span>💻 Direct Access</span>
+              <span>SSH/RDP</span>
               <ChevronDown className={`w-2.5 h-2.5 transition-transform ${isDirectAccessOpen ? 'rotate-180' : ''}`} />
             </button>
 
@@ -1947,7 +2139,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
             type="button"
             id="btn-panic-kill"
             disabled={!isLiveMode}
-            className="vm-guest-btn whitespace-nowrap text-[9.5px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/50 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+            className="vm-guest-btn whitespace-nowrap text-[10px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/50 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={() => {
               if (!isLiveMode) return;
               setShowPanicKillModal(true);
@@ -1958,7 +2150,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
                 : 'Available only during live VM detonation'
             }
           >
-            ☠️ Kill
+            Kill
           </button>
         </div>
       </div>
