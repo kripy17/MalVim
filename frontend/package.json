@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
-    "@types/node": "^22.13.4",
+    "@types/node": "^26.6.12",
     "@types/novnc__novnc": "^1.6.0",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
