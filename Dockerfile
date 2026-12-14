@@ -22,7 +22,7 @@ RUN npm run build
 # ------------------------------------------------------------------------------
 # Stage 2: Production runtime with hardware virtualization & emulation
 # ------------------------------------------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM python:3.13-slim AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
