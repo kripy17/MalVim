@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/kripy17/MalVim/security/policy
+    about: Please report security issues privately using SECURITY.md guidelines.

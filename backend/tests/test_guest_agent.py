@@ -86,11 +86,17 @@ def test_agent_sample_push_protocol(temp_agent_env):
         r_file = conn.makefile("r", encoding="utf-8")
         w_file = conn.makefile("w", encoding="utf-8")
 
-        # 1. Read handshake
-        line1 = r_file.readline().strip()
-        assert line1
-        ev1 = json.loads(line1)
-        assert ev1["action"] == "ready"
+        # 1. Read handshake (drain any early async proc events if host sensor fired first)
+        ev1 = None
+        for _ in range(25):
+            line1 = r_file.readline().strip()
+            if not line1:
+                continue
+            cand = json.loads(line1)
+            if cand.get("action") == "ready":
+                ev1 = cand
+                break
+        assert ev1 is not None and ev1["action"] == "ready"
 
         # 2. Push sample payload (a benign echo shell script)
         script_content = b"#!/bin/sh\necho 'payload running'\n"

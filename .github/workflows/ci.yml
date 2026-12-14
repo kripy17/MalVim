@@ -1,4 +1,4 @@
-name: OpenWare CI
+name: MalVim CI
 
 on:
   push:
@@ -6,10 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-test:
     name: Backend Test Suite (Pytest)
     runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      MALVIM_TEST_AUTH_BYPASS: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,16 +30,28 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-utils
+          sudo apt-get install -y --no-install-recommends qemu-utils socat genisoimage e2fsprogs
+
+      - name: Provision ephemeral read-only stub qcow2 images for headless CI tests
+        run: |
+          mkdir -p guest/images
+          for img in base_linux.qcow2 base_ubuntu.qcow2 base_win10.qcow2; do
+            qemu-img create -f qcow2 "guest/images/${img}" 64M
+            chmod 0444 "guest/images/${img}"
+          done
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify Host Doctor & CLI Info Smoke Check
+        run: |
+          PYTHONPATH=backend python -m app.cli.doctor --json >/tmp/doctor.json
+          python -c "import json; d = json.load(open('/tmp/doctor.json')); assert 'checks' in d and d['total_checks'] >= 7"
+          ./scripts/malvim info samples/credential_stealer.sh >/dev/null
+
       - name: Run Backend Pytest Suite
-        env:
-          MALVIM_TEST_AUTH_BYPASS: "1"
         run: |
           PYTHONPATH=backend pytest backend/tests -q
 

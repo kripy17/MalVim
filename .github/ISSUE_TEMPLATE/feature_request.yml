@@ -1,0 +1,31 @@
+name: Feature Request
+description: Propose a new analyzer, guest sensor, decoder, or SOC integration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Analyst Workflow Gap
+      description: Describe the malware analysis use case or SOC workflow that needs improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Outline the backend, guest, or Cockpit UI changes cleanly.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary Component
+      options:
+        - Hypervisor / Guest Agent
+        - Network / Ghost C2 / HTTPS MITM
+        - Static / Memory / RAT Analyzers
+        - Frontend Analyst Cockpit
+        - CLI / Packaging / SIEM Integrations
+    validations:
+      required: true
