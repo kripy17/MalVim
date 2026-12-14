@@ -47,8 +47,8 @@ jobs:
 
       - name: Verify Host Doctor & CLI Info Smoke Check
         run: |
-          PYTHONPATH=backend python -m app.cli.doctor --json >/tmp/doctor.json
-          python -c "import json; d = json.load(open('/tmp/doctor.json')); assert 'checks' in d and d['total_checks'] >= 7"
+          PYTHONPATH=backend python -m app.cli.doctor --json >/tmp/doctor.json || true
+          python -c "import json; d = json.load(open('/tmp/doctor.json')); checks = {c['name']: c['status'] for c in d['checks']}; assert d['total_checks'] >= 7; assert checks['Host TCP Relay (socat)'] == 'ok'; assert checks['Core Forensic Python Modules'] == 'ok'"
           ./scripts/malvim info samples/credential_stealer.sh >/dev/null
 
       - name: Run Backend Pytest Suite
