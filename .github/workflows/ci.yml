@@ -51,7 +51,7 @@ jobs:
             chmod 0444 "guest/images/${img}"
           done
           python guest/make_cidata_iso.py
-          genisoimage -o guest/images/unattend.iso -V OEMDRV -r -J guest/windows >/dev/null 2>&1 || true
+          python guest/make_unattend_iso.py
 
       - name: Install Python dependencies
         run: |

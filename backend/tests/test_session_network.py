@@ -59,7 +59,8 @@ def test_qemu_network_args_isolated_vs_none(temp_network_env):
     assert "-netdev" in args_net
     assert "restrict=on" in args_str
     assert "net=192.168.100.0/24" in args_str
-    assert "dns=192.168.100.2" in args_str
+    assert "dns=192.168.100.3" in args_str
+    assert "192.168.100.2:" in args_str
     assert "virtio-net-pci" in args_str
     assert "filter-dump" in args_str
     assert str(session_net.pcap_path.resolve()) in args_str

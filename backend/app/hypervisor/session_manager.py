@@ -520,9 +520,10 @@ class HypervisorSession:
 
             if self.network_mode == "controlled_egress":
                 guestfwd_rules = f",guestfwd=tcp:192.168.100.2:8888-tcp:127.0.0.1:{self.agent_tcp_port}"
+                # Keep SLIRP built-in DNS on .3 so libslirp <= 4.7 allows guestfwd rules on .2
                 netdev_str = (
                     "user,id=net0,net=192.168.100.0/24,host=192.168.100.1,"
-                    f"dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}"
+                    f"dhcpstart=192.168.100.15,dns=192.168.100.3{guestfwd_rules}{direct_bridge_rule}"
                 )
                 args.extend([
                     "-fw_cfg",
@@ -544,7 +545,7 @@ class HypervisorSession:
                 )
                 netdev_str = (
                     "user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,"
-                    f"dhcpstart=192.168.100.15,dns=192.168.100.2{guestfwd_rules}{direct_bridge_rule}"
+                    f"dhcpstart=192.168.100.15,dns=192.168.100.3{guestfwd_rules}{direct_bridge_rule}"
                 )
 
             args.extend([
