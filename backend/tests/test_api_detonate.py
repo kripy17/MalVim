@@ -125,11 +125,12 @@ async def test_detonate_multi_os_selection(temp_detonate_env, monkeypatch):
         await alp_sess.terminate()
 
 
-def test_windows_qemu_args_composition(temp_detonate_env):
+def test_windows_qemu_args_composition(temp_detonate_env, monkeypatch):
     """Verify Windows 10 QEMU arguments use q35 and Hyper-V enlightenments without direct kernel boot."""
     from app.hypervisor.models import OSProfile, SessionConfig
     from app.hypervisor.session_manager import HypervisorSession
 
+    monkeypatch.setattr(HypervisorSession, "is_kvm_available", property(lambda self: True))
     tmpdir, base_img, _ = temp_detonate_env
     win_config = SessionConfig(
         session_id="win10_test_args",

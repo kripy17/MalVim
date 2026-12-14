@@ -63,8 +63,8 @@ async def test_session_initialization(temp_env):
     assert session.status.state == SessionState.COMPLETED
 
 
-def test_build_qemu_args_composition(temp_env):
-    """Verify QEMU command-line argument composition."""
+def test_build_qemu_args_composition(temp_env, monkeypatch):
+    """Verify QEMU command-line argument composition under KVM and TCG fallback."""
     tmpdir, base_img = temp_env
     config = SessionConfig(
         session_id="sess_args_test",
@@ -76,6 +76,7 @@ def test_build_qemu_args_composition(temp_env):
         enable_virtio=True,
     )
 
+    monkeypatch.setattr(HypervisorSession, "is_kvm_available", property(lambda self: True))
     session = HypervisorSession(config=config, vnc_display=15, ws_port=6085)
     args = session.build_qemu_args()
 
@@ -99,6 +100,11 @@ def test_build_qemu_args_composition(temp_env):
     assert any(v in args_str for v in ("American Megatrends Inc.", "LENOVO", "HP"))
     assert any(b in args_str for b in ("0XG59M", "313B", "870C"))
     assert "kvm=off" in args_str
+
+    # Verify clean TCG fallback when /dev/kvm is absent (e.g., headless CI)
+    monkeypatch.setattr(HypervisorSession, "is_kvm_available", property(lambda self: False))
+    tcg_args = " ".join(session.build_qemu_args())
+    assert "qemu64" in tcg_args
 
 
 @pytest.mark.asyncio
