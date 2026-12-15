@@ -1,0 +1,11 @@
+version: 2
+
+# Exclude disposable QEMU guest provisioning scripts and Honey-Vault canary traps
+# from secret-scanner alerts while keeping host, backend, frontend, and CI code scanned.
+secret:
+  ignored_paths:
+    - "guest/make_cidata_iso.py"
+    - "guest/build_ubuntu.sh"
+    - "guest/agent_launcher.sh"
+    - "guest/provision_windows/**"
+    - "samples/**"

@@ -95,20 +95,20 @@ flowchart TD
 
 ### Pillar 6: In-Flight PE Memory Un-Hollower ("Carve-to-EXE")
 * **The Process Hollowing Bottleneck**: Injected or hollowed PE payloads dumped directly from RAM cannot be analyzed in Ghidra or IDA Pro because virtual section addresses (`VirtualAddress`) do not match raw physical file alignments (`PointerToRawData`).
-* **Header Parsing & Alignment Repair** ([`backend/app/forensics/pe_unhollower.py`](file:///home/kripy/Projects/MalVim/backend/app/forensics/pe_unhollower.py)):
+* **Header Parsing & Alignment Repair** ([`backend/app/forensics/pe_unhollower.py`](../backend/app/forensics/pe_unhollower.py)):
   * Parses DOS header (`e_lfanew`) and NT Optional Headers (PE32 / PE32+).
   * Iterates section headers: maps memory buffers at `VirtualAddress` to target offsets at `PointerToRawData`.
   * Recalculates section alignments, fixes Import Address Tables (IAT), and recalculates standard PE checksums.
   * Emits 100% valid, runnable, uncorrupted `.exe` binaries ready for decompilation.
 
 ### Pillar 7: Automated RAT & Stealer Configuration Buster
-* **Signature & Heuristic Extraction** ([`backend/app/analysis/rat_config.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/rat_config.py)):
+* **Signature & Heuristic Extraction** ([`backend/app/analysis/rat_config.py`](../backend/app/analysis/rat_config.py)):
   * Automatically inspects static buffers and memory strings for top malware families: *AsyncRAT*, *AgentTesla*, *Remcos*, *Lumma*, *RedLine*, *Cobalt Strike*, and *Mirai*.
   * Extracts C2 IP addresses, domain hostnames, port arrays, AES/RC4 encryption keys, initialization vectors, salts, mutexes, install names, campaign IDs, and version strings.
   * Pinned glowing card `#rat-config-card` above the Process Tree with 1-click JSON export and auto-defanged indicator copying.
 
 ### Pillar 8: "Honey-Vault" (Canary Credential & Decoy Trap)
-* **Pre-Seeded Canary Secrets** ([`backend/app/analysis/honey_vault.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/honey_vault.py)):
+* **Pre-Seeded Canary Secrets** ([`backend/app/analysis/honey_vault.py`](../backend/app/analysis/honey_vault.py)):
   * Guest sandboxes are pre-loaded with realistic decoy credentials across cloud, browser, password manager, and crypto domains.
   * Monitored canary paths:
     * AWS IAM Keys: `AppData\Roaming\.aws\credentials` & `~/.aws/credentials` (`T1552.001`)
@@ -120,7 +120,7 @@ flowchart TD
 * **Instant 100/100 Malicious Assertion**: Canary breaches immediately tag events with `honey_vault:breached`, set session verdict to **100/100 MALICIOUS**, and display the glowing `#honey-vault-alert` banner.
 
 ### Pillar 9: Anti-Analysis Evasion Radar
-* **Real-Time Evasion Detection** ([`backend/app/analysis/evasion_radar.py`](file:///home/kripy/Projects/MalVim/backend/app/analysis/evasion_radar.py)):
+* **Real-Time Evasion Detection** ([`backend/app/analysis/evasion_radar.py`](../backend/app/analysis/evasion_radar.py)):
   * Real-time scorecard detecting malware's anti-analysis tricks:
     * Extended Sleep Delays $\rightarrow$ Neutralized by Hypervisor Time-Warp & Fast-Forward
     * Debugger / PEB Checks $\rightarrow$ Neutralized by Zero-Spoofed PEB
@@ -130,19 +130,19 @@ flowchart TD
 * **Topbar Pill & Scorecard**: In-topbar pill `[ 🛡️ Evasion Radar: N Thwarted ]` (`#btn-evasion-radar`) opening modal `#evasion-radar-modal` with green checkmarks confirming hypervisor mitigations.
 
 ### Pillar 10: Persistent SQLite ThreatVault & Firewall Blocklist Feed (`/intel`)
-* **Thread-Safe SQLite Engine** ([`backend/app/db/vault.py`](file:///home/kripy/Projects/MalVim/backend/app/db/vault.py)):
+* **Thread-Safe SQLite Engine** ([`backend/app/db/vault.py`](../backend/app/db/vault.py)):
   * Stores session metadata, similarity hashes (imphash, ssdeep, attack sequence hashes), and indexed IOCs in `vault.db`.
-* **Palo Alto / Fortinet / pfSense EDL Feed** ([`backend/app/api/intel.py`](file:///home/kripy/Projects/MalVim/backend/app/api/intel.py)):
+* **Palo Alto / Fortinet / pfSense EDL Feed** ([`backend/app/api/intel.py`](../backend/app/api/intel.py)):
   * `GET /api/v1/intel/blocklist.txt` serves an External Dynamic List (EDL) in plain text (`text/plain; charset=utf-8`).
   * Deduplicates refanged malicious C2 IPs and domain hostnames, filters RFC1918 private IP ranges, and formats output with standard firewall comment headers.
-* **Threat Intel Hub** ([`frontend/src/views/ThreatIntelView.tsx`](file:///home/kripy/Projects/MalVim/frontend/src/views/ThreatIntelView.tsx)): Dedicated `/intel` view with live search, distribution charts, and 1-click blocklist downloads.
+* **Threat Intel Hub** ([`frontend/src/views/ThreatIntelView.tsx`](../frontend/src/views/ThreatIntelView.tsx)): Dedicated `/intel` view with live search, distribution charts, and 1-click blocklist downloads.
 
 ### Pillar 11: Official GCHQ CyberChef Studio (v11.6.0)
 * **350+ Cryptographic Operations**: Complete client-side GCHQ CyberChef integrated with zero internet dependencies.
 * **Slide-Out Cockpit Drawer**: Access via dedicated route `/tools/cyberchef` or slide-out drawer (`CyberChefDrawer.tsx`) with 1-click data forwarding from decrypted HTTP streams, memory dumps, and base64 payloads.
 
 ### Pillar 12: Cryptographic Forensic Packaging (`.openware`) & SIEM/SOAR Dispatch
-* **Signed Case Bundles** ([`backend/app/reporting/case_bundle.py`](file:///home/kripy/Projects/MalVim/backend/app/reporting/case_bundle.py)):
+* **Signed Case Bundles** ([`backend/app/reporting/case_bundle.py`](../backend/app/reporting/case_bundle.py)):
   * Packages full SQLite telemetry, PCAP captures, memory dumps, carved PEs, and a cryptographic SHA256 integrity manifest into verifiable `.openware` tarball archives.
 * **Outbound SIEM/SOAR Normalization**:
   * Formats telemetry into OCSF and ECS JSON/NDJSON.
