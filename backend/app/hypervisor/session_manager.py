@@ -1299,15 +1299,16 @@ class HypervisorSession:
                 if pid in self.process_memory_maps and self.process_memory_maps[pid]:
                     return self.process_memory_maps[pid]
 
-        # Container / local fallback if running directly or in test environment
-        try:
-            from guest.agent import get_process_memory_map as parse_maps
-            segments = parse_maps(pid)
-            if segments:
-                self.process_memory_maps[pid] = segments
-                return segments
-        except Exception:
-            pass
+        # Explicit local container self-inspection only (never leak or collide with unrelated host PIDs)
+        if not self._virtio_reader and pid == os.getpid():
+            try:
+                from guest.agent import get_process_memory_map as parse_maps
+                segments = parse_maps(pid)
+                if segments:
+                    self.process_memory_maps[pid] = segments
+                    return segments
+            except Exception:
+                pass
 
         # Fallback baseline virtual memory layout for emulated / test / isolated processes
         if pid > 0:
@@ -1485,8 +1486,8 @@ class HypervisorSession:
                             dump_source = str(cached_d.get("source") or "guest_proc_mem")
                     break
 
-        # 3. Local container fallback ONLY when VirtIO guest agent is not attached
-        if not raw_bytes and not self._virtio_reader:
+        # 3. Explicit local container self-inspection ONLY when VirtIO guest agent is not attached
+        if not raw_bytes and not self._virtio_reader and pid == os.getpid():
             mem_path = Path(f"/proc/{pid}/mem")
             if mem_path.exists():
                 try:

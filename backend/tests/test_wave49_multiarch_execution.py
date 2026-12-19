@@ -236,3 +236,20 @@ async def test_api_detonate_accepts_multiarch_profile_via_alpine_fallback(
         assert sess._uses_usermode_multiarch is True
         assert sess.overlay_path.exists()
         await mgr.terminate_session(sess_id)
+
+
+@pytest.mark.asyncio
+async def test_session_memory_map_does_not_read_unrelated_host_pid(tmp_path: Path) -> None:
+    """HypervisorSession must never read unrelated host OS /proc/<pid>/maps (e.g. PID 1 or ppid)."""
+    import os
+
+    cfg = SessionConfig(
+        session_id="sess_w49_pid_isolation",
+        os_profile=OSProfile.LINUX_ALPINE,
+        custom_sessions_dir=tmp_path,
+    )
+    sess = HypervisorSession(cfg, vnc_display=48, ws_port=6148, base_sessions_dir=tmp_path)
+    host_pid = os.getppid()
+    segs = await sess.get_process_memory_map(host_pid)
+    # Must resolve baseline sandbox segments (with synthetic 0x7F8C4000 RWX), not host ppid's real /proc maps
+    assert any(s.get("start") == "0x7F8C4000" and s.get("is_rwx") is True for s in segs)
