@@ -20,7 +20,7 @@ from ..analysis.static_pipeline import analyze_sample
 from ..core.auth import User, authenticate_websocket, require_analyst
 from ..core.config import settings
 from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
-from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager
+from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager, resolve_os_base_image
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 from ..telemetry.duckdb_engine import DuckDBAnalyticsEngine, SQL_PRESETS, export_session_to_parquet
@@ -189,9 +189,9 @@ async def create_session(
             detail=f"Invalid os_profile '{req.os_profile}'. Allowed: {[p.value for p in OSProfile]}",
         )
 
-    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    target_img, _ = resolve_os_base_image(profile_enum)
     if not target_img.exists():
-        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_image.sh"
         raise HTTPException(
             status_code=400,
             detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
@@ -305,9 +305,9 @@ async def detonate_sample(
         )
 
     # Check if target OS image exists
-    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    target_img, _ = resolve_os_base_image(profile_enum)
     if not target_img.exists():
-        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_image.sh"
         raise HTTPException(
             status_code=400,
             detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
@@ -532,9 +532,9 @@ async def detonate_url_endpoint(
             detail=f"Invalid os_profile '{os_profile}'. Allowed: {[p.value for p in OSProfile]}",
         )
 
-    target_img = OS_BASE_IMAGES.get(profile_enum, settings.base_image_path)
+    target_img, _ = resolve_os_base_image(profile_enum)
     if not target_img.exists():
-        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_ubuntu.sh"
+        setup_cmd = "./guest/build_windows.sh" if "win" in profile_enum.value else "./guest/build_image.sh"
         raise HTTPException(
             status_code=400,
             detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",

@@ -330,7 +330,7 @@ apt-get update -qq
 apt-get install -y --no-install-recommends \\
   xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa \\
   xserver-xorg-input-libinput xinit openbox xterm dbus-x11 fonts-dejavu-core \\
-  x11-xserver-utils surf ca-certificates strace inotify-tools curl iptables
+  x11-xserver-utils surf ca-certificates strace inotify-tools curl iptables qemu-user
 
 mkdir -p /etc/X11 /root/.config/openbox /usr/local/bin
 printf "%s" "{agent_b64}" | base64 -d > /usr/local/bin/agent.py && chmod 0755 /usr/local/bin/agent.py

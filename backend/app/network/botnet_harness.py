@@ -290,6 +290,14 @@ class TelnetTrapServer:
                     if url not in self.stage2_urls:
                         self.stage2_urls.append(url)
                         logger.info("Carved IoT Stage-2 downloader URL: %s", url)
+                        if self.on_event:
+                            self.on_event({
+                                "category": "botnet",
+                                "action": "telnet_stage2_url",
+                                "url": url,
+                                "command": cmd_str,
+                                "username": username,
+                            })
 
                 # Simulated response
                 if "wget" in cmd_str or "curl" in cmd_str:
@@ -436,6 +444,14 @@ class MiraiCncServer:
                 }
                 self.bot_checkins.append(checkin)
                 logger.info("Mirai bot check-in received from %s:%d: %s", source_ip, source_port, handshake.hex())
+                if self.on_event:
+                    self.on_event({
+                        "category": "botnet",
+                        "action": "mirai_checkin",
+                        "handshake_hex": handshake.hex(),
+                        "source_ip": source_ip,
+                        "source_port": source_port,
+                    })
 
                 # Acknowledge check-in
                 writer.write(b"\x00")
@@ -552,11 +568,13 @@ class BotnetHarnessManager:
         mirai_port: int = 0,
         irc_port: int = 0,
         dht_port: int = 0,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.host = host
         self.session_id = session_id
-        self.telnet_trap = TelnetTrapServer(host=host, port=telnet_port, session_id=session_id)
-        self.mirai_cnc = MiraiCncServer(host=host, port=mirai_port, session_id=session_id)
+        self.on_event = on_event
+        self.telnet_trap = TelnetTrapServer(host=host, port=telnet_port, session_id=session_id, on_event=on_event)
+        self.mirai_cnc = MiraiCncServer(host=host, port=mirai_port, session_id=session_id, on_event=on_event)
         self.gafgyt_irc = GafgytIrcServer(host=host, port=irc_port, session_id=session_id)
         self.ports: dict[str, int] = {}
 

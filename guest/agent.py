@@ -1399,6 +1399,61 @@ class UdpToTcpDnsRelay:
             self.sock = None
 
 
+def _detect_elf_qemu_user(target_path: Path) -> tuple[str | None, dict[str, Any] | None]:
+    """Inspect ELF e_machine/EI_DATA and return matching qemu-user emulator binary + metadata for foreign ELFs."""
+    try:
+        with open(target_path, "rb") as fh:
+            hdr = fh.read(20)
+    except OSError:
+        return None, None
+
+    if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+        return None, None
+
+    ei_class = hdr[4]
+    ei_data = hdr[5]
+    bitness = 64 if ei_class == 2 else 32
+    endian = "big" if ei_data == 2 else "little"
+    fmt = ">" if endian == "big" else "<"
+    e_machine = struct.unpack_from(f"{fmt}H", hdr, 18)[0]
+
+    host_machine = (os.uname().machine or "").lower()
+    if e_machine == 0x28:
+        return "qemu-arm", {"arch": "arm", "bitness": bitness, "endianness": endian, "emulator": "qemu-arm"}
+    if e_machine == 0xB7:
+        if host_machine in ("aarch64", "arm64"):
+            return None, {"arch": "arm64", "bitness": 64, "endianness": endian, "emulator": None}
+        return "qemu-aarch64", {"arch": "arm64", "bitness": 64, "endianness": endian, "emulator": "qemu-aarch64"}
+    if e_machine == 0x08:
+        emu = "qemu-mips" if endian == "big" else "qemu-mipsel"
+        return emu, {"arch": "mips" if endian == "big" else "mipsel", "bitness": bitness, "endianness": endian, "emulator": emu}
+    if e_machine == 0x03:
+        return "qemu-i386", {"arch": "x86", "bitness": 32, "endianness": endian, "emulator": "qemu-i386"}
+    if e_machine == 0x3E:
+        return None, {"arch": "x86_64", "bitness": 64, "endianness": endian, "emulator": None}
+    return None, None
+
+
+def _list_available_qemu_user_emulators() -> dict[str, str]:
+    """Return map of installed cross-architecture qemu-user binaries inside guest."""
+    avail: dict[str, str] = {}
+    for arch, binary in (
+        ("arm", "qemu-arm"),
+        ("arm64", "qemu-aarch64"),
+        ("mips", "qemu-mips"),
+        ("mipsel", "qemu-mipsel"),
+        ("x86", "qemu-i386"),
+    ):
+        found = shutil.which(binary)
+        if not found:
+            cand = Path("/usr/bin") / binary
+            if cand.exists() and os.access(cand, os.X_OK):
+                found = str(cand)
+        if found:
+            avail[arch] = found
+    return avail
+
+
 def _is_gui_browser_target(target_path: Path, display_name: str) -> bool:
     """Return True if target launches a GUI browser / X11 app that should not be covered by a log xterm."""
     name_low = target_path.name.lower()
@@ -1469,6 +1524,7 @@ class InGuestAgent:
             "proc_connector": bool(self.proc_connector.active),
             "fanotify": bool(self.fanotify.active),
         }
+        qemu_emulators = _list_available_qemu_user_emulators()
         event = {
             "category": "system",
             "action": "ready",
@@ -1488,6 +1544,7 @@ class InGuestAgent:
                     "proc_connector": sensors_state["proc_connector"],
                     "fanotify": sensors_state["fanotify"],
                     "sensors": sensors_state,
+                    "qemu_user_emulators": qemu_emulators,
                     "sysname": uname.sysname,
                     "release": uname.release,
                     "version": uname.version,
@@ -1517,6 +1574,7 @@ class InGuestAgent:
                         "proc_connector": sensors_state["proc_connector"],
                         "fanotify": sensors_state["fanotify"],
                         "sensors": sensors_state,
+                        "qemu_user_emulators": qemu_emulators,
                     },
                 },
                 "tags": ["agent:status", "transparent_nat:active" if nat_active else "transparent_nat:inactive"],
@@ -1790,7 +1848,7 @@ class InGuestAgent:
         target_path: Path,
         trace_mode: str | None = None,
     ) -> tuple[list[str], str, Path | None, bool]:
-        """Build shell execution command wrapped with strace unless trace_mode=='tracerless'."""
+        """Build shell execution command wrapped with qemu-user (if foreign ELF) and strace unless tracerless."""
         sh_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
         ext = target_path.suffix.lower()
         quoted_target = shlex.quote(str(target_path))
@@ -1799,7 +1857,16 @@ class InGuestAgent:
         elif ext == ".py":
             exec_part = f"{sys.executable} {quoted_target}"
         else:
-            exec_part = quoted_target
+            qemu_bin_name, _arch_meta = _detect_elf_qemu_user(target_path)
+            qemu_bin = shutil.which(qemu_bin_name) if qemu_bin_name else None
+            if not qemu_bin and qemu_bin_name:
+                cand_q = Path("/usr/bin") / qemu_bin_name
+                if cand_q.exists() and os.access(cand_q, os.X_OK):
+                    qemu_bin = str(cand_q)
+            if qemu_bin:
+                exec_part = f"{shlex.quote(qemu_bin)} {quoted_target}"
+            else:
+                exec_part = quoted_target
 
         resolved_mode = (trace_mode or self.trace_mode or "strace").lower().strip()
         trace_log: Path | None = None
@@ -1957,6 +2024,15 @@ class InGuestAgent:
         )
         stream_thread.start()
 
+        _qemu_name, arch_meta = _detect_elf_qemu_user(target_path)
+        tags = ["sample_root", "execution:entry"]
+        target_payload: dict[str, Any] = {"type": "process", "path": str(target_path)}
+        if arch_meta:
+            target_payload["details"] = arch_meta
+            if arch_meta.get("emulator"):
+                tags.append(f"arch:{arch_meta['arch']}")
+                tags.append("emulation:qemu_user")
+
         self.channel.emit({
             "category": "process",
             "action": "execve",
@@ -1967,8 +2043,8 @@ class InGuestAgent:
                 "exe": str(target_path),
                 "cmdline": exec_part,
             },
-            "target": {"type": "process", "path": str(target_path)},
-            "tags": ["sample_root", "execution:entry"],
+            "target": target_payload,
+            "tags": tags,
             "severity": "malicious",
             "source": "virtio_serial",
         })

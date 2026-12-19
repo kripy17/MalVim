@@ -26,6 +26,7 @@ import socket
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,40 @@ OS_BASE_IMAGES: dict[OSProfile, Path] = {
     OSProfile.WINDOWS_10: settings.GUEST_IMAGE_DIR / "base_win10.qcow2",
     OSProfile.WINDOWS_11: settings.GUEST_IMAGE_DIR / "base_win11.qcow2",
 }
+
+MULTIARCH_USERMODE_PROFILES: frozenset[OSProfile] = frozenset({
+    OSProfile.LINUX_ARM64,
+    OSProfile.LINUX_ARM,
+    OSProfile.LINUX_MIPS,
+    OSProfile.LINUX_MIPSEL,
+    OSProfile.LINUX_X86,
+})
+
+
+def resolve_os_base_image(
+    profile: OSProfile,
+    custom_base_image: Path | None = None,
+) -> tuple[Path, bool]:
+    """Resolve golden disk path for an OS profile, falling back to Linux user-mode emulation when arch disk absent.
+
+    Returns ``(base_image_path, is_usermode_multiarch)``.
+    """
+    if custom_base_image is not None:
+        return custom_base_image, False
+
+    direct = OS_BASE_IMAGES.get(profile, settings.base_image_path)
+    if direct.exists():
+        return direct, False
+
+    if profile in MULTIARCH_USERMODE_PROFILES:
+        for fallback_prof in (OSProfile.LINUX_ALPINE, OSProfile.LINUX_UBUNTU):
+            cand = OS_BASE_IMAGES.get(fallback_prof)
+            if cand is not None and cand.exists():
+                return cand, True
+        if settings.base_image_path.exists():
+            return settings.base_image_path, True
+
+    return direct, False
 
 
 OS_PROFILE_RAM_MB: dict[OSProfile, int] = {
@@ -275,8 +310,14 @@ class HypervisorSession:
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
         self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
+        self.telnet_sink_port = 20000 + (vnc_display % 200) * 10 + 6
+        self.mirai_sink_port = 20000 + (vnc_display % 200) * 10 + 7
         self.dns_sink_port = 22000 + (vnc_display % 200)
         self.agent_tcp_port = 25000 + (vnc_display % 200)
+        self._resolved_base_image, self._uses_usermode_multiarch = resolve_os_base_image(
+            self.os_profile,
+            self.config.custom_base_image,
+        )
         self._http_sink: HttpSink | None = None
         self._https_mitm_proxy: HttpsMitmProxy | None = None
         self._dns_sink: DnsSink | None = None
@@ -362,8 +403,14 @@ class HypervisorSession:
         self.ftp_sink_port = 20000 + (vnc_display % 200) * 10 + 3
         self.smb_sink_port = 20000 + (vnc_display % 200) * 10 + 4
         self.raw_c2_port = 20000 + (vnc_display % 200) * 10 + 5
+        self.telnet_sink_port = 20000 + (vnc_display % 200) * 10 + 6
+        self.mirai_sink_port = 20000 + (vnc_display % 200) * 10 + 7
         self.dns_sink_port = 22000 + (vnc_display % 200)
         self.agent_tcp_port = 25000 + (vnc_display % 200)
+        self._resolved_base_image, self._uses_usermode_multiarch = resolve_os_base_image(
+            self.os_profile,
+            self.config.custom_base_image,
+        )
 
         self.status.vnc_display = vnc_display
         self.status.vnc_port = self.vnc_port
@@ -404,8 +451,26 @@ class HypervisorSession:
             f"unix:{self.qmp_socket_path.resolve()},server=on,wait=off",
         ]
 
-        # Fast direct kernel boot only for Alpine Linux when guest kernel & initramfs exist
-        if self.config.os_profile == OSProfile.LINUX_ALPINE:
+        resolved_base = getattr(self, "_resolved_base_image", None)
+        is_alpine_backing = (
+            self.config.os_profile == OSProfile.LINUX_ALPINE
+            or (
+                getattr(self, "_uses_usermode_multiarch", False)
+                and resolved_base is not None
+                and resolved_base.name == OS_BASE_IMAGES[OSProfile.LINUX_ALPINE].name
+            )
+        )
+        is_ubuntu_backing = (
+            self.config.os_profile == OSProfile.LINUX_UBUNTU
+            or (
+                getattr(self, "_uses_usermode_multiarch", False)
+                and resolved_base is not None
+                and resolved_base.name == OS_BASE_IMAGES[OSProfile.LINUX_UBUNTU].name
+            )
+        )
+
+        # Fast direct kernel boot when Alpine base disk backs the session
+        if is_alpine_backing:
             kernel_path = settings.GUEST_IMAGE_DIR / "vmlinuz-virt"
             initrd_path = settings.GUEST_IMAGE_DIR / "initramfs-virt"
             if kernel_path.exists() and initrd_path.exists():
@@ -433,8 +498,8 @@ class HypervisorSession:
                     "virtio-9p-pci,fsdev=fsdev_guest,mount_tag=guest_share",
                 ])
 
-        # Cloud-init cidata seed for Ubuntu if present (auto-build if missing)
-        if self.config.os_profile == OSProfile.LINUX_UBUNTU:
+        # Cloud-init cidata seed when Ubuntu base disk backs the session
+        if is_ubuntu_backing:
             cidata_path = settings.GUEST_IMAGE_DIR / "cidata_ubuntu.iso"
             if not cidata_path.exists():
                 try:
@@ -542,6 +607,8 @@ class HypervisorSession:
                     + _guestfwd_rule(445, self.smb_sink_port)
                     + _guestfwd_rule(5353, self.dns_sink_port)
                     + _guestfwd_rule(4444, self.raw_c2_port)
+                    + _guestfwd_rule(23, self.telnet_sink_port)
+                    + _guestfwd_rule(48101, self.mirai_sink_port)
                 )
                 netdev_str = (
                     "user,id=net0,restrict=on,net=192.168.100.0/24,host=192.168.100.1,"
@@ -592,9 +659,12 @@ class HypervisorSession:
                 self.status.error_message = str(err)
                 raise HypervisorError(f"Failed to create child fork COW overlay: {err}") from err
         else:
-            base_image = self.config.custom_base_image or OS_BASE_IMAGES.get(
-                self.config.os_profile, settings.base_image_path
+            base_image, is_usermode_multiarch = resolve_os_base_image(
+                self.config.os_profile,
+                self.config.custom_base_image,
             )
+            self._resolved_base_image = base_image
+            self._uses_usermode_multiarch = is_usermode_multiarch
             if not base_image.exists():
                 err = (
                     f"OS image '{self.config.os_profile.value}' not found at '{base_image}'. "
@@ -603,6 +673,14 @@ class HypervisorSession:
                 self.status.state = SessionState.FAILED
                 self.status.error_message = err
                 raise FileNotFoundError(err)
+
+            if is_usermode_multiarch:
+                logger.info(
+                    "Session %s using x86_64 Linux guest (%s) + qemu-user cross-arch translation for %s",
+                    self.session_id,
+                    base_image.name,
+                    self.config.os_profile.value,
+                )
 
             try:
                 _, creation_ms = create_cow_overlay(
@@ -740,8 +818,69 @@ class HypervisorSession:
                     await self._fake_services.start_all()
 
                     from ..network.botnet_harness import BotnetHarnessManager
+
+                    def _on_botnet_event(payload: dict[str, Any]) -> None:
+                        act = str(payload.get("action", "botnet_event"))
+                        if act == "telnet_login":
+                            user_n = str(payload.get("username", ""))
+                            pass_n = str(payload.get("password", ""))
+                            req_s = f"TELNET LOGIN {user_n}:{pass_n}"
+                            sev = "malicious" if payload.get("is_known_mirai") else "suspicious"
+                            tags = ["T1110", "iot:telnet", "botnet:mirai"] if payload.get("is_known_mirai") else ["iot:telnet"]
+                        elif act == "telnet_stage2_url":
+                            req_s = f"TELNET STAGE2 {payload.get('url', '')}"
+                            sev = "malicious"
+                            tags = ["T1105", "iot:stage2", "botnet:mirai"]
+                        elif act == "mirai_checkin":
+                            req_s = f"MIRAI CHECKIN {payload.get('handshake_hex', '')}"
+                            sev = "malicious"
+                            tags = ["T1071", "iot:mirai_c2"]
+                        else:
+                            req_s = f"MIRAI TASK {payload.get('attack', '')} -> {payload.get('target', '')}"
+                            sev = "malicious"
+                            tags = ["T1498", "iot:mirai_attack"]
+
+                        ev = GuestEvent(
+                            session_id=self.session_id,
+                            category="network",
+                            action=act,
+                            timestamp_ns=time.time_ns(),
+                            actor=ActorInfo(exe="guest.iot_bot"),
+                            target=EventTarget(
+                                type="socket",
+                                addr="192.168.100.2",
+                                port=23 if "telnet" in act else 48101,
+                                protocol="TCP",
+                                details=payload,
+                            ),
+                            tags=tags,
+                            severity=sev,
+                            source="botnet_harness",
+                        )
+                        sink = NetworkSinkEntry(
+                            id=f"bot_{int(time.time() * 1000) % 1000000}",
+                            timestamp=datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                            relative_sec=0.0,
+                            type="raw_tcp",
+                            request=req_s,
+                            response="BusyBox / Mirai C2 Trap",
+                            status="intercepted",
+                            threat_score=95 if sev == "malicious" else 75,
+                            path=str(payload.get("url") or payload.get("target") or "192.168.100.2:23"),
+                            process_name="iot_bot",
+                        )
+                        sig = f"{sink.type}:{sink.request}"
+                        if sig not in self._seen_sink_signatures:
+                            self.record_network_sink(sink)
+                        self.events_history.append(ev)
+                        self.events_queue.put_nowait(ev)
+
                     self._botnet_harness = BotnetHarnessManager(
+                        host="127.0.0.1",
                         session_id=self.session_id,
+                        telnet_port=self.telnet_sink_port,
+                        mirai_port=self.mirai_sink_port,
+                        on_event=_on_botnet_event,
                     )
                     await self._botnet_harness.start_all()
                 except Exception as err:

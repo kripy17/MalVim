@@ -76,8 +76,13 @@ if command -v debugfs &>/dev/null; then
   HAS_OPENBOX=$(debugfs -R "stat usr/bin/openbox" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
   HAS_CHROMIUM=$(debugfs -R "stat usr/bin/chromium" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
   HAS_EUDEV=$(debugfs -R "stat sbin/udevd" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
-  if [[ "${HAS_PY3}" -eq 0 || "${HAS_STRACE}" -eq 0 || "${HAS_IPTABLES}" -eq 0 || "${HAS_XORG}" -eq 0 || "${HAS_OPENBOX}" -eq 0 || "${HAS_CHROMIUM}" -eq 0 || "${HAS_EUDEV}" -eq 0 ]] && command -v qemu-system-x86_64 &>/dev/null && [[ -f "${OUTPUT_DIR}/vmlinuz-virt" && -f "${OUTPUT_DIR}/initramfs-virt" ]]; then
-    echo "[+] Provisioning python3, strace, inotify-tools, curl, sshd, iptables, X11, Openbox, xterm & Chromium inside Alpine image..."
+  HAS_QEMU_ARM=$(debugfs -R "stat usr/bin/qemu-arm" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_QEMU_ARM64=$(debugfs -R "stat usr/bin/qemu-aarch64" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_QEMU_MIPS=$(debugfs -R "stat usr/bin/qemu-mips" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_QEMU_MIPSEL=$(debugfs -R "stat usr/bin/qemu-mipsel" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  HAS_QEMU_I386=$(debugfs -R "stat usr/bin/qemu-i386" "${RAW_IMG}" 2>&1 | grep -c "Type: regular\|Type: symlink" || true)
+  if [[ "${HAS_PY3}" -eq 0 || "${HAS_STRACE}" -eq 0 || "${HAS_IPTABLES}" -eq 0 || "${HAS_XORG}" -eq 0 || "${HAS_OPENBOX}" -eq 0 || "${HAS_CHROMIUM}" -eq 0 || "${HAS_EUDEV}" -eq 0 || "${HAS_QEMU_ARM}" -eq 0 || "${HAS_QEMU_ARM64}" -eq 0 || "${HAS_QEMU_MIPS}" -eq 0 || "${HAS_QEMU_MIPSEL}" -eq 0 || "${HAS_QEMU_I386}" -eq 0 ]] && command -v qemu-system-x86_64 &>/dev/null && [[ -f "${OUTPUT_DIR}/vmlinuz-virt" && -f "${OUTPUT_DIR}/initramfs-virt" ]]; then
+    echo "[+] Provisioning python3, strace, inotify-tools, curl, sshd, iptables, X11, Openbox, Chromium & qemu-user cross-arch emulators inside Alpine image..."
     PROV_TMP=$(mktemp -d /tmp/malvim_prov_XXXXXX)
     cat << 'EOF' > "${PROV_TMP}/prov_inittab"
 ::sysinit:/sbin/openrc sysinit
@@ -92,10 +97,15 @@ exec > /dev/ttyS0 2>&1
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 echo "=== [OPENWARE PROV START] ==="
 [ -s /etc/resolv.conf ] || printf "nameserver 10.0.2.3\n" > /etc/resolv.conf
+if [ -f /etc/apk/repositories ]; then
+  sed -i 's|^#\(.*community\)|\1|' /etc/apk/repositories 2>/dev/null || true
+  grep -q "community" /etc/apk/repositories || echo "https://dl-cdn.alpinelinux.org/alpine/v3.20/community" >> /etc/apk/repositories
+fi
 apk update && apk add --no-cache \
   python3 strace inotify-tools curl openssh-server iptables \
   xorg-server xf86-video-fbdev xf86-video-vesa xf86-input-libinput xf86-input-evdev \
-  xinit openbox xterm ttf-dejavu dbus chromium eudev xsetroot
+  xinit openbox xterm ttf-dejavu dbus chromium eudev xsetroot \
+  qemu-arm qemu-aarch64 qemu-mips qemu-mipsel qemu-i386
 RC=$?
 rm -rf /var/cache/apk/* /tmp/* 2>/dev/null || true
 echo "=== [OPENWARE_PROVISION_RC=${RC}] ==="

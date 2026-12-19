@@ -62,6 +62,7 @@ jobs:
         run: |
           PYTHONPATH=backend python -m app.cli.doctor --json >/tmp/doctor.json || true
           python -c "import json; d = json.load(open('/tmp/doctor.json')); checks = {c['name']: c['status'] for c in d['checks']}; assert d['total_checks'] >= 7; assert checks['Host TCP Relay (socat)'] == 'ok'; assert checks['Core Forensic Python Modules'] == 'ok'"
+          python -m compileall -q backend/app guest/agent.py
           ./scripts/malvim info samples/credential_stealer.sh >/dev/null
 
       - name: Run Backend Pytest Suite
@@ -90,6 +91,5 @@ jobs:
         run: |
           npm --prefix frontend ci
 
-      - name: Build frontend production bundle
-        run: |
-          npm --prefix frontend run build
+      - name: Typecheck & build frontend production bundle
+        run: npm --prefix frontend run build

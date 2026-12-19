@@ -156,8 +156,9 @@ Deep subsystem internals, sequence diagrams, and state machines live in [docs/AR
 
 | Profile | Default RAM | Desktop &amp; Browser | In-Guest Instrumentation | Builder Script |
 | :--- | :---: | :--- | :--- | :--- |
-| `linux_alpine` | `512` MB | X11 + Openbox (`vt1`) + Chromium (`--ignore-certificate-errors-spki-list`) | `agent.py`, `strace -f`, Netlink `ProcConnector`, `fanotify`, `/proc/<pid>/mem`, `iptables` NAT, `UdpToTcpDnsRelay` | [`guest/build_image.sh`](guest/build_image.sh) |
+| `linux_alpine` | `512` MB | X11 + Openbox (`vt1`) + Chromium (`--ignore-certificate-errors-spki-list`) | `agent.py`, `strace -f`, Netlink `ProcConnector`, `fanotify`, `/proc/<pid>/mem`, `iptables` NAT (HTTP/HTTPS/DNS/Telnet/Mirai), `qemu-user` (`arm`, `arm64`, `mips`, `mipsel`, `i386`) | [`guest/build_image.sh`](guest/build_image.sh) |
 | `linux_ubuntu` | `1024` MB | X11 + Openbox (`vt7`) + WebKitGTK `surf` + `cloud-init` (`cidata_ubuntu.iso`) | Same full Linux telemetry stack (`agent.py`, `strace -f`, Netlink, `fanotify`, `iptables` NAT) | [`guest/build_ubuntu.sh`](guest/build_ubuntu.sh) + [`guest/make_cidata_iso.py`](guest/make_cidata_iso.py) |
+| `linux_arm` / `linux_arm64` / `linux_mips` / `linux_mipsel` / `linux_x86` | `512–1024` MB | Linux micro-VM backed by `qemu-user` binary translation | Automatic ELF `e_machine` / endianness routing under `strace -f` / Netlink + `TelnetTrapServer` (`:23`/`:2323`) & `MiraiCncServer` (`:48101`) | [`backend/app/hypervisor/multiarch_runner.py`](backend/app/hypervisor/multiarch_runner.py) |
 | `windows_10` | `4096` MB *(enforced)* | Windows q35 + Hyper-V enlightenments + Native Loopback RDP | `win_agent.py` / `win_agent.ps1` + Sysmon + Registry / RWX capture + `unattend.iso` automation | [`guest/build_windows.sh`](guest/build_windows.sh) + [`guest/make_unattend_iso.py`](guest/make_unattend_iso.py) |
 
 ---

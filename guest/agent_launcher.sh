@@ -235,6 +235,9 @@ else
         iptables -t nat -A OUTPUT -p tcp --dport 21 -j DNAT --to-destination 192.168.100.2:21 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp --dport 6667 -j DNAT --to-destination 192.168.100.2:6667 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp --dport 445 -j DNAT --to-destination 192.168.100.2:445 2>/dev/null || true
+        iptables -t nat -A OUTPUT -p tcp --dport 23 -j DNAT --to-destination 192.168.100.2:23 2>/dev/null || true
+        iptables -t nat -A OUTPUT -p tcp --dport 2323 -j DNAT --to-destination 192.168.100.2:23 2>/dev/null || true
+        iptables -t nat -A OUTPUT -p tcp --dport 48101 -j DNAT --to-destination 192.168.100.2:48101 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination 192.168.100.2:5353 2>/dev/null || true
         iptables -t nat -A OUTPUT -p tcp ! -d 192.168.100.0/24 -j DNAT --to-destination 192.168.100.2:4444 2>/dev/null || true
     fi
