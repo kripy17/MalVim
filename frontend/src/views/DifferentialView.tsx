@@ -119,25 +119,52 @@ export const DifferentialView: React.FC = () => {
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
-  // Load available sessions from Threat Vault (up to 50 real entries)
+  // Load available sessions from Threat Vault and active SessionManager runs
   useEffect(() => {
-    fetch('/api/v1/vault?limit=50')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.entries && Array.isArray(data.entries)) {
-          const mapped = data.entries.map((e: any) => ({
-            id: e.session_id,
-            sample: e.sample_name || 'sample.bin',
-            profile: e.os_profile || 'linux_alpine',
-            score: e.verdict_score ?? 0,
-            sha256: e.sample_sha256 || '',
-            label: `${e.session_id.substring(0, 14)}... — ${e.sample_name || 'sample.bin'} (${e.os_profile}) [${e.verdict_score ?? 0}pts]`,
-          }));
-          setRecentSessions(mapped);
-          // Only auto-populate if neither URL params nor selection state exists
-          setSessionA((prev) => prev || (mapped.length > 0 ? mapped[0].id : ''));
-          setSessionB((prev) => prev || (mapped.length > 1 ? mapped[1].id : ''));
+    Promise.allSettled([
+      fetch('/api/v1/vault?limit=50').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/v1/sessions').then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([vaultRes, liveRes]) => {
+        const merged: Array<{ id: string; sample: string; profile: string; score: number; sha256?: string; label: string }> = [];
+        const seen = new Set<string>();
+
+        if (liveRes.status === 'fulfilled' && Array.isArray(liveRes.value)) {
+          for (const s of liveRes.value) {
+            const sid = s.session_id || s.id;
+            if (!sid || seen.has(sid)) continue;
+            seen.add(sid);
+            const sample = s.sample_name || 'live_session';
+            const profile = s.os_profile || 'linux_alpine';
+            merged.push({
+              id: sid,
+              sample,
+              profile,
+              score: s.verdict_score ?? 0,
+              sha256: s.sample_sha256 || '',
+              label: `${sid.substring(0, 14)}... — ${sample} (${profile}) [LIVE]`,
+            });
+          }
         }
+
+        if (vaultRes.status === 'fulfilled' && vaultRes.value?.entries && Array.isArray(vaultRes.value.entries)) {
+          for (const e of vaultRes.value.entries) {
+            if (!e.session_id || seen.has(e.session_id)) continue;
+            seen.add(e.session_id);
+            merged.push({
+              id: e.session_id,
+              sample: e.sample_name || 'sample.bin',
+              profile: e.os_profile || 'linux_alpine',
+              score: e.verdict_score ?? 0,
+              sha256: e.sample_sha256 || '',
+              label: `${e.session_id.substring(0, 14)}... — ${e.sample_name || 'sample.bin'} (${e.os_profile}) [${e.verdict_score ?? 0}pts]`,
+            });
+          }
+        }
+
+        setRecentSessions(merged);
+        setSessionA((prev) => prev || (merged.length > 0 ? merged[0].id : ''));
+        setSessionB((prev) => prev || (merged.length > 1 ? merged[1].id : ''));
       })
       .catch(() => {});
   }, []);

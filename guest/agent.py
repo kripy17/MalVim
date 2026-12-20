@@ -933,6 +933,9 @@ class ProcConnectorMonitor:
         return True
 
     def _run(self) -> None:
+        ready_gate = getattr(self.agent, "_ready_emitted", None)
+        if ready_gate is not None:
+            ready_gate.wait(timeout=2.0)
         while self.agent.running and self._sock:
             try:
                 data = self._sock.recv(8192)
@@ -1495,6 +1498,7 @@ class InGuestAgent:
         self._strace_seen_execs: set[tuple[int, str]] = set()
         self._kernel_seen_execs: set[tuple[int, str]] = set()
         self._recent_pid_meta: dict[int, dict[str, Any]] = {}
+        self._ready_emitted = threading.Event()
         self.proc_connector = ProcConnectorMonitor(self)
         self.fanotify = FanotifyMonitor(self)
         self.dns_relay = UdpToTcpDnsRelay(self)
@@ -2910,10 +2914,12 @@ class InGuestAgent:
         self.seed_decoys()
         if not once:
             self._snapshot_known_files()
-            self.proc_connector.start()
+            if not self.channel.socket_path:
+                self.proc_connector.start()
             self.fanotify.start()
             self.dns_relay.start()
         self.send_handshake()
+        self._ready_emitted.set()
 
         if self.auto_detonate:
             self.detonate_sample()

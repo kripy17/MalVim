@@ -254,8 +254,13 @@ async def compare_sessions_differential(
 ) -> dict[str, Any]:
     """Execute side-by-side behavioral matrix diff and evasion analysis between two sessions."""
     from ..analysis.differential import DifferentialAnalyzer
+    from .sessions import get_manager
     try:
-        rep = DifferentialAnalyzer.compare_sessions(payload.session_a_id, payload.session_b_id)
+        rep = DifferentialAnalyzer.compare_sessions(
+            payload.session_a_id,
+            payload.session_b_id,
+            manager=get_manager(),
+        )
         return rep.to_dict()
     except Exception as exc:
         logger.exception("Differential analysis error: %s", exc)
@@ -285,16 +290,14 @@ async def get_purple_team_available_sessions() -> list[dict[str, Any]]:
     from .sessions import get_manager
     from ..db.vault import ThreatVault
 
-    available: list[dict[str, Any]] = [
-        {"session_id": "reference_apt29", "sample_name": "APT29 CozyBear Adversarial Reference", "source": "reference"}
-    ]
+    available: list[dict[str, Any]] = []
 
     try:
         manager = get_manager()
         for s in manager.list_sessions():
             available.append({
-                "session_id": s.id,
-                "sample_name": getattr(s, "sample_name", "live_detonation"),
+                "session_id": s.session_id,
+                "sample_name": getattr(s, "sample_name", None) or "live_detonation",
                 "source": "live",
             })
     except Exception:
@@ -313,6 +316,11 @@ async def get_purple_team_available_sessions() -> list[dict[str, Any]]:
     except Exception as exc:
         logger.debug("Failed loading vault sessions for purple team: %s", exc)
 
+    available.append({
+        "session_id": "reference_apt29",
+        "sample_name": "APT29 CozyBear Adversarial Reference",
+        "source": "reference",
+    })
     return available
 
 

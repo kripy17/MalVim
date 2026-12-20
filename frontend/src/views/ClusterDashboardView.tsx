@@ -35,6 +35,8 @@ interface PreWarmedSlot {
   is_healthy: boolean;
   live_active?: number;
   image_installed?: boolean;
+  uses_usermode_multiarch?: boolean;
+  live_pids?: number[];
 }
 
 interface ClusterStatusData {
@@ -56,7 +58,7 @@ interface ClusterStatusData {
     detonating: number;
     live_active_sessions?: number;
     pool_utilization_pct: number;
-    avg_time_to_detonation_ms: number;
+    avg_time_to_detonation_ms: number | null;
   };
   harvester: {
     is_active: boolean;
@@ -138,7 +140,7 @@ export const ClusterDashboardView: React.FC = () => {
 
   // Task Filter State
   const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | 'high' | 'normal' | 'batch'>('all');
-  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'queued' | 'running' | 'completed' | 'cancelled'>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'>('all');
   const [taskSearch, setTaskSearch] = useState<string>('');
 
   // Harvester Filter State
@@ -152,8 +154,10 @@ export const ClusterDashboardView: React.FC = () => {
   const [enqueueProfile, setEnqueueProfile] = useState<string>('linux_alpine');
   const [enqueuePriority, setEnqueuePriority] = useState<'high' | 'normal' | 'batch'>('normal');
   const [enqueueTimeout, setEnqueueTimeout] = useState<number>(120);
+  const [enqueueFile, setEnqueueFile] = useState<File | null>(null);
   const [enqueueSubmitting, setEnqueueSubmitting] = useState<boolean>(false);
   const [cancellingTaskId, setCancellingTaskId] = useState<string | null>(null);
+  const [dispatchingTaskId, setDispatchingTaskId] = useState<string | null>(null);
 
   // API Key Modal State
   const [showCreateKeyModal, setShowCreateKeyModal] = useState<boolean>(false);
@@ -232,21 +236,36 @@ export const ClusterDashboardView: React.FC = () => {
     e.preventDefault();
     setEnqueueSubmitting(true);
     try {
-      const res = await fetch('/api/v1/cluster/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sample_hash: enqueueHash.trim(),
-          filename: enqueueFilename.trim() || 'sample.bin',
-          profile: enqueueProfile,
-          priority: enqueuePriority,
-          timeout_sec: Number(enqueueTimeout) || 120,
-        }),
-      });
+      let res: Response;
+      if (enqueueFile) {
+        const form = new FormData();
+        form.append('file', enqueueFile);
+        form.append('profile', enqueueProfile);
+        form.append('priority', enqueuePriority);
+        form.append('timeout_sec', String(Number(enqueueTimeout) || 120));
+        form.append('auto_dispatch', 'true');
+        res = await fetch('/api/v1/cluster/tasks/upload', {
+          method: 'POST',
+          body: form,
+        });
+      } else {
+        res = await fetch('/api/v1/cluster/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sample_hash: enqueueHash.trim(),
+            filename: enqueueFilename.trim() || 'sample.bin',
+            profile: enqueueProfile,
+            priority: enqueuePriority,
+            timeout_sec: Number(enqueueTimeout) || 120,
+          }),
+        });
+      }
 
       if (res.ok) {
         const data = await res.json();
         setShowEnqueueModal(false);
+        setEnqueueFile(null);
         showToast(`Task ${data.task_id} queued in ${data.priority.toUpperCase()} lane!`);
         await fetchDashboardData();
       }
@@ -254,6 +273,26 @@ export const ClusterDashboardView: React.FC = () => {
       console.error('Failed enqueuing task:', err);
     } finally {
       setEnqueueSubmitting(false);
+    }
+  };
+
+  const handleDispatchTask = async (taskId: string) => {
+    setDispatchingTaskId(taskId);
+    try {
+      const res = await fetch(`/api/v1/cluster/tasks/${taskId}/dispatch`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(
+          data.session_id
+            ? `Task ${taskId} dispatched -> ${data.session_id}`
+            : `Task ${taskId}: ${data.status || 'updated'}`
+        );
+        await fetchDashboardData();
+      }
+    } catch (err) {
+      console.error('Failed dispatching task:', err);
+    } finally {
+      setDispatchingTaskId(null);
     }
   };
 
@@ -453,8 +492,13 @@ export const ClusterDashboardView: React.FC = () => {
                 >
                   Active Sessions: {clusterData?.active_sessions ?? 0}
                 </span>
-                <span className="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded-full">
-                  COW Sub-500ms Boot
+                <span
+                  id="cluster-avg-spawn-badge"
+                  className="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded-full"
+                >
+                  {typeof clusterData?.pool_telemetry?.avg_time_to_detonation_ms === 'number'
+                    ? `Avg Spawn: ${clusterData.pool_telemetry.avg_time_to_detonation_ms.toFixed(1)} ms`
+                    : 'Pool Idle (Unmeasured)'}
                 </span>
               </div>
             </div>
@@ -618,7 +662,7 @@ export const ClusterDashboardView: React.FC = () => {
 
               {/* Status Filter */}
               <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-xl border border-slate-800">
-                {(['all', 'queued', 'running', 'completed', 'cancelled'] as const).map((st) => (
+                {(['all', 'queued', 'running', 'completed', 'failed', 'cancelled'] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
@@ -701,11 +745,14 @@ export const ClusterDashboardView: React.FC = () => {
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <span
+                          title={task.error || undefined}
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                             task.status === 'running'
                               ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 animate-pulse'
                               : task.status === 'completed'
                               ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : task.status === 'failed'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                               : task.status === 'cancelled'
                               ? 'bg-slate-800 text-slate-400 border-slate-700'
                               : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
@@ -719,14 +766,24 @@ export const ClusterDashboardView: React.FC = () => {
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap text-right">
                         {task.status === 'queued' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelTask(task.task_id)}
-                            disabled={cancellingTaskId === task.task_id}
-                            className="px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-[10px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
-                          >
-                            {cancellingTaskId === task.task_id ? 'Cancelling...' : 'Cancel'}
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDispatchTask(task.task_id)}
+                              disabled={dispatchingTaskId === task.task_id}
+                              className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                              {dispatchingTaskId === task.task_id ? 'Running...' : 'Dispatch'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelTask(task.task_id)}
+                              disabled={cancellingTaskId === task.task_id}
+                              className="px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-[10px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                              {cancellingTaskId === task.task_id ? 'Cancelling...' : 'Cancel'}
+                            </button>
+                          </div>
                         ) : task.session_id ? (
                           <button
                             type="button"
@@ -736,7 +793,9 @@ export const ClusterDashboardView: React.FC = () => {
                             Cockpit ➔
                           </button>
                         ) : (
-                          <span className="text-[10px] text-slate-500">—</span>
+                          <span className="text-[10px] text-rose-300/80" title={task.error || undefined}>
+                            {task.error ? 'Error' : '—'}
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -1121,6 +1180,24 @@ export const ClusterDashboardView: React.FC = () => {
             <form onSubmit={handleEnqueueTask} className="space-y-3.5">
               <div>
                 <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
+                  Optional Sample File Upload (Auto-Dispatches Worker)
+                </label>
+                <input
+                  id="task-input-file"
+                  type="file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setEnqueueFile(f);
+                    if (f) {
+                      setEnqueueFilename(f.name);
+                    }
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-300 text-xs font-mono file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-cyan-500/20 file:text-cyan-300 file:font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 uppercase font-bold text-[10px] mb-1">
                   Sample SHA-256 Digest
                 </label>
                 <input
@@ -1129,7 +1206,7 @@ export const ClusterDashboardView: React.FC = () => {
                   placeholder="e.g. 7093010129cb020c5cb7d2943bc0cf425872eb74366dd579b51247042fbe90e1"
                   value={enqueueHash}
                   onChange={(e) => setEnqueueHash(e.target.value)}
-                  required
+                  required={!enqueueFile}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-cyan-200 focus:outline-none focus:border-cyan-500/50 text-xs font-mono"
                 />
               </div>

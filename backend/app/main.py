@@ -18,6 +18,7 @@ from .api.intel import router as intel_router
 from .api.sessions import get_manager, router as sessions_router, ws_router as sessions_ws_router
 from .api.system import router as system_router
 from .api.vault import router as vault_router
+from .cluster.task_queue import global_task_worker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,8 +37,10 @@ async def lifespan(app: FastAPI):
             logger.info("Startup active_sessions reconciliation summary: %s", rec)
     except Exception as rec_err:
         logger.warning("Startup active_sessions reconciliation skipped: %s", rec_err)
+    global_task_worker.start()
     yield
     logger.info("MalVim API Gateway shutting down. Cleaning up hypervisor sessions...")
+    await global_task_worker.stop()
     await manager.shutdown_all()
 
 

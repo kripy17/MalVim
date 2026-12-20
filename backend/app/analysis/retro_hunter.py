@@ -392,11 +392,23 @@ class RetroHunter:
                             cmd = (ev.get("actor") or {}).get("cmdline") or ""
                             if cmd:
                                 text_parts.append(cmd)
-                    for df in bundle.get("dropped_files") or []:
+                            tpath = (ev.get("target") or {}).get("path") or ""
+                            if tpath:
+                                text_parts.append(tpath)
+                    for df in (bundle.get("dropped_files") or bundle.get("dropped_artifacts") or []):
                         if isinstance(df, dict):
                             p = df.get("path") or ""
                             if p:
                                 text_parts.append(p)
+                            n = df.get("name") or ""
+                            if n:
+                                text_parts.append(n)
+                    for ns in bundle.get("network_sinks") or []:
+                        if isinstance(ns, dict):
+                            for k in ("request", "sni", "request_body", "response_body"):
+                                val = ns.get(k)
+                                if isinstance(val, str) and val:
+                                    text_parts.append(val)
                     if text_parts:
                         blob = "\n".join(text_parts).encode("utf-8")
                         try:

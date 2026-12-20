@@ -44,8 +44,8 @@ export const DifferentialLaunchModal: React.FC<DifferentialLaunchModalProps> = (
 }) => {
   const [selectedSha256, setSelectedSha256] = useState<string>('');
   const [customSha256, setCustomSha256] = useState<string>('');
-  const [profileA, setProfileA] = useState<string>('windows_10');
-  const [profileB, setProfileB] = useState<string>('windows_10_cis');
+  const [profileA, setProfileA] = useState<string>('linux_alpine');
+  const [profileB, setProfileB] = useState<string>('linux_ubuntu');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +91,7 @@ export const DifferentialLaunchModal: React.FC<DifferentialLaunchModalProps> = (
           sample_sha256: targetSha,
           profile_a: profileA,
           profile_b: profileB,
+          auto_start: true,
         }),
       });
 
@@ -263,6 +264,16 @@ export const DifferentialLaunchModal: React.FC<DifferentialLaunchModalProps> = (
               Quick Evasion Presets:
             </span>
             <div className="flex flex-wrap gap-2 text-[11px] font-mono">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileA('linux_alpine');
+                  setProfileB('linux_ubuntu');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-cyan-300 hover:text-white transition-colors cursor-pointer"
+              >
+                🐧 Alpine vs Ubuntu Parity
+              </button>
               <button
                 type="button"
                 onClick={() => {

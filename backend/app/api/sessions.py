@@ -3448,6 +3448,7 @@ class DifferentialDetonateRequest(BaseModel):
     sample_sha256: str = Field(..., description="Target sample SHA256")
     profile_a: str = Field(default="linux_alpine", description="First OS/environment profile")
     profile_b: str = Field(default="linux_ubuntu", description="Second OS/environment profile")
+    auto_start: bool = Field(default=False, description="Spawn both QEMU sandboxes immediately when sample bytes exist")
 
 
 @router.post("/differential_detonate")
@@ -3455,6 +3456,7 @@ async def differential_detonate_endpoint(
     payload: DifferentialDetonateRequest,
 ) -> dict[str, Any]:
     """Queue parallel differential detonations of a sample under two distinct environment profiles."""
+    from ..cluster.task_queue import DetonationTask, resolve_task_sample_bytes
     from ..db.vault import ThreatVault
     vault = ThreatVault.get_instance()
     entry = None
@@ -3482,15 +3484,44 @@ async def differential_detonate_endpoint(
 
     prof_a = _parse_profile(payload.profile_a)
     prof_b = _parse_profile(payload.profile_b)
+
+    sample_bytes, resolved_name = resolve_task_sample_bytes(
+        DetonationTask(
+            task_id="diff_lookup",
+            tenant_id="default",
+            sample_hash=payload.sample_sha256,
+            filename=entry.sample_name if entry and entry.sample_name else "sample.bin",
+        )
+    )
+
+    sample_path_a: Path | None = None
+    sample_path_b: Path | None = None
+    if sample_bytes:
+        dir_a = manager.sessions_dir / sess_a_id
+        dir_b = manager.sessions_dir / sess_b_id
+        dir_a.mkdir(parents=True, exist_ok=True)
+        dir_b.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(resolved_name or "sample.bin").name
+        sample_path_a = dir_a / safe_name
+        sample_path_b = dir_b / safe_name
+        sample_path_a.write_bytes(sample_bytes)
+        sample_path_b.write_bytes(sample_bytes)
+        os.chmod(sample_path_a, 0o755)
+        os.chmod(sample_path_b, 0o755)
+
     cfg_a = SessionConfig(
         session_id=sess_a_id,
+        sample_path=sample_path_a,
         os_profile=prof_a,
         ram_mb=recommended_ram_mb_for_profile(prof_a),
+        network_mode="offline" if "air_gapped" in payload.profile_a.lower() else "airgapped",
     )
     cfg_b = SessionConfig(
         session_id=sess_b_id,
+        sample_path=sample_path_b,
         os_profile=prof_b,
         ram_mb=recommended_ram_mb_for_profile(prof_b),
+        network_mode="offline" if "air_gapped" in payload.profile_b.lower() else "airgapped",
     )
 
     try:
@@ -3503,8 +3534,20 @@ async def differential_detonate_endpoint(
             if entry.sample_sha256:
                 session_a.sample_sha256 = entry.sample_sha256
                 session_b.sample_sha256 = entry.sample_sha256
+        if sample_bytes:
+            session_a.sample_bytes = sample_bytes
+            session_b.sample_bytes = sample_bytes
+
+        launch_status = "queued"
+        if payload.auto_start:
+            await session_a.initialize()
+            await session_a.spawn()
+            await session_b.initialize()
+            await session_b.spawn()
+            launch_status = "running"
+
         return {
-            "status": "queued",
+            "status": launch_status,
             "sample_sha256": payload.sample_sha256,
             "session_a_id": session_a.session_id,
             "session_b_id": session_b.session_id,

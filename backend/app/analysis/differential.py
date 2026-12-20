@@ -138,7 +138,15 @@ class DifferentialAnalyzer:
                 data["events"] = [e.to_dict() if hasattr(e, "to_dict") else dict(e) for e in sess.events_history]
                 data["network_sinks"] = [s.to_dict() if hasattr(s, "to_dict") else dict(s) for s in sess.network_sinks]
                 data["dropped_artifacts"] = [a.to_dict() if hasattr(a, "to_dict") else dict(a) for a in sess.dropped_artifacts.values()]
-                data["verdict_score"] = 0
+                try:
+                    data["process_list"] = [n.to_dict() if hasattr(n, "to_dict") else dict(n) for n in sess.get_process_tree()]
+                except Exception:
+                    data["process_list"] = []
+                try:
+                    verdict_obj = sess.get_verdict()
+                    data["verdict_score"] = int(getattr(verdict_obj, "score", 0) or 0)
+                except Exception:
+                    data["verdict_score"] = int(getattr(getattr(sess, "status", None), "verdict_score", 0) or 0)
                 return data
 
         # 2. Check Threat Vault database
@@ -159,7 +167,7 @@ class DifferentialAnalyzer:
                 if isinstance(bundle, dict):
                     data["events"] = bundle.get("events") or []
                     data["network_sinks"] = bundle.get("network_sinks") or []
-                    data["dropped_artifacts"] = bundle.get("dropped_files") or []
+                    data["dropped_artifacts"] = bundle.get("dropped_files") or bundle.get("dropped_artifacts") or []
                     data["process_list"] = bundle.get("process_tree") or []
                     if "profile_details" in bundle:
                         p_details = bundle["profile_details"]
@@ -179,7 +187,7 @@ class DifferentialAnalyzer:
                 data["verdict_score"] = rep.get("verdict", {}).get("score", 0)
                 data["events"] = rep.get("events") or []
                 data["network_sinks"] = rep.get("network_sinks") or []
-                data["dropped_artifacts"] = rep.get("dropped_artifacts") or []
+                data["dropped_artifacts"] = rep.get("dropped_artifacts") or rep.get("dropped_files") or []
                 data["process_list"] = rep.get("process_tree") or []
             except Exception as err:
                 logger.warning("Error reading report.json for %s: %s", session_id, err)
