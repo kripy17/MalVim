@@ -2820,7 +2820,7 @@ class ForwardRequest(BaseModel):
 class CreateNoteRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     content: str = Field(..., min_length=1)
-    author: str = Field(default="SecOps Analyst")
+    author: str = Field(default="")
     tags: list[str] = Field(default_factory=list)
     severity: str = Field(default="info")
     timestamp_anchor: str = Field(default="", description="Keyframe timestamp anchor (e.g. T+12s)")
@@ -3263,12 +3263,51 @@ async def forward_session(session_id: str, req: ForwardRequest) -> dict[str, Any
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Forwarding error: {exc}")
 
 
+def _load_session_notes_with_vault(
+    session_id: str,
+    session_dir: Path,
+    materialize: bool = False,
+) -> list[AnalystNote]:
+    """Load notes from disk, hydrating from ThreatVault full_bundle when notes.json is absent/empty."""
+    disk_notes = load_notes(session_dir, session_id=session_id)
+    if disk_notes:
+        return disk_notes
+    try:
+        from ..db.vault import ThreatVault
+        vault_notes_raw = ThreatVault.get_instance().get_entry_notes(session_id)
+        if vault_notes_raw:
+            hydrated = [
+                AnalystNote.from_dict(item, default_session_id=session_id)
+                for item in vault_notes_raw
+                if isinstance(item, dict)
+            ]
+            # Keep notes.json warm when session_dir exists or mutating endpoints need disk state
+            if (session_dir.exists() or materialize) and hydrated:
+                for n in reversed(hydrated):
+                    save_note(session_dir, n)
+                return load_notes(session_dir, session_id=session_id)
+            return hydrated
+    except Exception as exc:
+        logger.debug("Vault note fallback skipped for %s: %s", session_id, exc)
+    return disk_notes
+
+
+def _sync_notes_to_vault(session_id: str, session_dir: Path) -> None:
+    """Persist updated notes list to ThreatVault when the session is archived."""
+    try:
+        from ..db.vault import ThreatVault
+        current = [n.to_dict() for n in load_notes(session_dir, session_id=session_id)]
+        ThreatVault.get_instance().sync_entry_notes(session_id, current)
+    except Exception as exc:
+        logger.debug("Vault note sync skipped for %s: %s", session_id, exc)
+
+
 @router.get("/{session_id}/notes")
 async def get_session_notes(session_id: str) -> dict[str, Any]:
     """Retrieve all analyst notes recorded for this session."""
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
-    notes = load_notes(session_dir, session_id=session_id)
+    notes = _load_session_notes_with_vault(session_id, session_dir)
     return {
         "session_id": session_id,
         "notes": [n.to_dict() for n in notes],
@@ -3277,19 +3316,26 @@ async def get_session_notes(session_id: str) -> dict[str, Any]:
 
 
 @router.post("/{session_id}/notes")
-async def create_session_note(session_id: str, req: CreateNoteRequest) -> dict[str, Any]:
+async def create_session_note(
+    session_id: str,
+    req: CreateNoteRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Add a new analyst note to this session."""
     import uuid
     from datetime import datetime, timezone
 
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
-    anchor = req.timestamp_anchor or (f"T+{req.keyframe_sec}s" if req.keyframe_sec is not None else "")
+    # Hydrate any vault-archived notes first so saving doesn't clobber archived notes
+    _load_session_notes_with_vault(session_id, session_dir, materialize=True)
+    anchor = req.timestamp_anchor or (f"T+{round(req.keyframe_sec, 1)}s" if req.keyframe_sec is not None else "")
+    resolved_author = (req.author or "").strip() or (user.user_id if user and user.user_id else "SecOps Analyst")
     note = AnalystNote(
         id=f"note_{uuid.uuid4().hex[:8]}",
         session_id=session_id,
         created_at=datetime.now(timezone.utc).isoformat(),
-        author=req.author,
+        author=resolved_author,
         title=req.title,
         content=req.content,
         tags=req.tags,
@@ -3297,6 +3343,7 @@ async def create_session_note(session_id: str, req: CreateNoteRequest) -> dict[s
         timestamp_anchor=anchor,
     )
     saved = save_note(session_dir, note)
+    _sync_notes_to_vault(session_id, session_dir)
     return {
         "session_id": session_id,
         "status": "created",
@@ -3309,9 +3356,11 @@ async def update_session_note(session_id: str, note_id: str, payload: dict[str, 
     """Update fields on an existing analyst note."""
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
+    _load_session_notes_with_vault(session_id, session_dir, materialize=True)
     updated = update_note(session_dir, note_id, payload)
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Note {note_id} not found")
+    _sync_notes_to_vault(session_id, session_dir)
     return {
         "session_id": session_id,
         "status": "updated",
@@ -3324,9 +3373,11 @@ async def delete_session_note(session_id: str, note_id: str) -> dict[str, Any]:
     """Delete an analyst note by ID."""
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
+    _load_session_notes_with_vault(session_id, session_dir, materialize=True)
     deleted = delete_note(session_dir, note_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Note {note_id} not found")
+    _sync_notes_to_vault(session_id, session_dir)
     return {
         "session_id": session_id,
         "status": "deleted",
@@ -3563,12 +3614,81 @@ class MemoryDumpRequest(BaseModel):
     output_filename: str = ""
 
 
+def _validate_dump_output_filename(raw_name: str, default_name: str) -> str:
+    """Validate an output dump filename so it cannot escape the session memory directory."""
+    name = (raw_name or "").strip() or default_name
+    if Path(name).is_absolute() or ".." in Path(name).parts or "/" in name or "\\" in name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid dump output filename: {raw_name}",
+        )
+    return name
+
+
+def _resolve_session_dump_path(session_dir: Path, dump_ref: str) -> Path:
+    """Strictly resolve a dump reference inside session_dir/memory or session_dir/dumps."""
+    import re
+
+    ref = (dump_ref or "").strip()
+    if not ref:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Memory dump path cannot be empty")
+    if "\\" in ref or Path(ref).is_absolute() or re.match(r"^[A-Za-z]:[/\\]", ref):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Absolute or external dump paths are forbidden: {dump_ref}",
+        )
+
+    rel = Path(ref)
+    if ".." in rel.parts or any(part in ("", ".") for part in rel.parts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Path traversal is forbidden in memory dump path: {dump_ref}",
+        )
+
+    mem_root = (session_dir / "memory").resolve()
+    dumps_root = (session_dir / "dumps").resolve()
+    allowed_roots = (mem_root, dumps_root)
+
+    def _ensure_contained(raw_candidate: Path, expected_root: Path) -> Path:
+        resolved = raw_candidate.resolve()
+        if resolved == expected_root or not resolved.is_relative_to(expected_root):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Dump path escapes allowed session directory: {dump_ref}",
+            )
+        return resolved
+
+    if len(rel.parts) == 2 and rel.parts[0] in ("memory", "dumps"):
+        root = mem_root if rel.parts[0] == "memory" else dumps_root
+        resolved = _ensure_contained(session_dir / rel, root)
+        if not resolved.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Memory dump not found: {dump_ref}")
+        return resolved
+
+    if len(rel.parts) == 1:
+        fname = rel.name
+        checked: list[Path] = []
+        for root in allowed_roots:
+            raw_cand = (session_dir / root.name) / fname
+            resolved = _ensure_contained(raw_cand, root)
+            checked.append(resolved)
+        for resolved in checked:
+            if resolved.is_file():
+                return resolved
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Memory dump not found: {dump_ref}")
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Unsupported dump subdirectory: {dump_ref}",
+    )
+
+
 @router.post("/{session_id}/memory/dump")
 async def trigger_memory_dump(
     session_id: str,
     payload: MemoryDumpRequest = Body(default_factory=MemoryDumpRequest),
 ) -> dict[str, Any]:
-    """Capture raw physical memory dump from guest VM via QMP, or generate synthetic test dump."""
+    """Capture raw physical memory dump from guest VM via QMP, or generate explicit synthetic fixture."""
     from ..hypervisor.memory_dump import capture_guest_memory_dump, generate_mock_memory_dump
 
     manager = get_manager()
@@ -3583,26 +3703,36 @@ async def trigger_memory_dump(
     mem_dir.mkdir(parents=True, exist_ok=True)
 
     timestamp = time.time()
-    fname = payload.output_filename.strip() or f"dump_t{int(timestamp)}.raw"
-    target_path = mem_dir / fname
+    fname = _validate_dump_output_filename(payload.output_filename, f"dump_t{int(timestamp)}.raw")
+    target_path = (mem_dir / fname).resolve()
+    if not target_path.is_relative_to(mem_dir.resolve()):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid dump output target")
 
-    is_synth = False
-    if session and session.status.state.is_active and not payload.synthetic:
+    if payload.synthetic:
+        generate_mock_memory_dump(target_path, inject_hidden_proc=True, inject_malfind=True)
+        is_synth = True
+    elif session and session.status.state.is_active:
         try:
             target_path, timestamp = await capture_guest_memory_dump(
                 session, output_filename=fname
             )
+            is_synth = False
         except Exception as exc:
-            logger.warning("QMP memory dump failed (%s), generating fallback synthetic dump", exc)
-            generate_mock_memory_dump(target_path, inject_hidden_proc=True, inject_malfind=True)
-            is_synth = True
+            logger.warning("QMP memory dump failed for session %s: %s", session_id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"QMP physical memory dump failed: {exc}",
+            )
     else:
-        generate_mock_memory_dump(target_path, inject_hidden_proc=True, inject_malfind=True)
-        is_synth = True
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active live microVM session required for physical RAM dump (pass synthetic=true for demo fixture).",
+        )
 
     return {
         "session_id": session_id,
         "dump_filename": target_path.name,
+        "relative_path": f"memory/{target_path.name}",
         "dump_path": str(target_path.resolve()),
         "size_bytes": target_path.stat().st_size,
         "created_at": target_path.stat().st_mtime,
@@ -3637,6 +3767,7 @@ async def get_session_memory_dumps(session_id: str) -> list[dict[str, Any]]:
 class MemoryScanRequest(BaseModel):
     filename: str = ""
     os_profile: str = "windows_10"
+    synthetic: bool = False
 
 
 @router.post("/{session_id}/memory/scan")
@@ -3644,7 +3775,7 @@ async def scan_session_memory_dump(
     session_id: str,
     payload: MemoryScanRequest = Body(default_factory=MemoryScanRequest),
 ) -> dict[str, Any]:
-    """Execute Volatility 3 introspection or clean-room raw VAD scan on a guest memory dump."""
+    """Execute Volatility 3 introspection or clean-room raw VAD scan on a captured guest memory dump."""
     from ..analysis.volatility_engine import VolatilityEngine
     from ..hypervisor.memory_dump import generate_mock_memory_dump, list_memory_dumps
 
@@ -3655,18 +3786,23 @@ async def scan_session_memory_dump(
 
     target_file: Path | None = None
     if payload.filename.strip():
-        candidate = mem_dir / payload.filename.strip()
-        if candidate.exists():
-            target_file = candidate
+        target_file = _resolve_session_dump_path(session_dir, payload.filename.strip())
     else:
         existing = list_memory_dumps(session_dir)
         if existing:
-            target_file = Path(existing[-1]["path"])
+            rel_or_name = str(existing[-1].get("relative_path") or existing[-1]["filename"])
+            target_file = _resolve_session_dump_path(session_dir, rel_or_name)
 
     if not target_file or not target_file.exists():
-        mem_dir.mkdir(parents=True, exist_ok=True)
-        target_file = mem_dir / f"dump_t{int(time.time())}.raw"
-        generate_mock_memory_dump(target_file, inject_hidden_proc=True, inject_malfind=True)
+        if payload.synthetic:
+            mem_dir.mkdir(parents=True, exist_ok=True)
+            target_file = mem_dir / f"dump_t{int(time.time())}.raw"
+            generate_mock_memory_dump(target_file, inject_hidden_proc=True, inject_malfind=True)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No captured memory dumps found for this session. Capture a QMP RAM dump or inspect a process (/proc/<pid>/mem) first.",
+            )
 
     engine = VolatilityEngine()
     result = engine.analyze_dump(target_file, os_profile=payload.os_profile)
@@ -3689,15 +3825,9 @@ async def diff_session_memory_dumps(
     manager = get_manager()
     session = manager.get_session(session_id)
     session_dir = _resolve_memory_session_dir(session_id, manager, session)
-    mem_dir = session_dir / "memory"
 
-    p1 = Path(payload.dump_t1) if Path(payload.dump_t1).is_absolute() else mem_dir / payload.dump_t1
-    p2 = Path(payload.dump_t2) if Path(payload.dump_t2).is_absolute() else mem_dir / payload.dump_t2
-
-    if not p1.exists():
-        raise HTTPException(status_code=404, detail=f"Memory dump T1 not found: {payload.dump_t1}")
-    if not p2.exists():
-        raise HTTPException(status_code=404, detail=f"Memory dump T2 not found: {payload.dump_t2}")
+    p1 = _resolve_session_dump_path(session_dir, payload.dump_t1)
+    p2 = _resolve_session_dump_path(session_dir, payload.dump_t2)
 
     try:
         report = compare_memory_dumps(p1, p2, session_id=session_id)
@@ -3707,14 +3837,8 @@ async def diff_session_memory_dumps(
         raise HTTPException(status_code=500, detail=f"Memory diff failed: {exc}")
 
 
-@router.get("/{session_id}/rules/synthesized")
-async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
-    """Retrieve auto-synthesized Sigma YAML, YARA, and Suricata detection rules benchmarked against benign corpus."""
-    from ..analysis.rule_synthesizer import RuleSynthesizer
-    from ..analysis.volatility_engine import VolatilityEngine
-    from ..hypervisor.memory_dump import list_memory_dumps
-
-    manager = get_manager()
+def _load_synthesis_telemetry(session_id: str, manager: SessionManager) -> tuple[Path, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Gather events, network sinks, dropped artifacts, and sample name from live session, Vault, or report.json."""
     session = manager.get_session(session_id)
     events: list[dict[str, Any]] = []
     network_sinks: list[dict[str, Any]] = []
@@ -3752,6 +3876,19 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
             except Exception:
                 pass
 
+    return session_dir, events, network_sinks, dropped_artifacts, sample_name
+
+
+@router.get("/{session_id}/rules/synthesized")
+async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
+    """Retrieve auto-synthesized Sigma YAML, YARA, and Suricata detection rules benchmarked against benign corpus."""
+    from ..analysis.rule_synthesizer import RuleSynthesizer
+    from ..analysis.volatility_engine import VolatilityEngine
+    from ..hypervisor.memory_dump import list_memory_dumps
+
+    manager = get_manager()
+    session_dir, events, network_sinks, dropped_artifacts, sample_name = _load_synthesis_telemetry(session_id, manager)
+
     vol_result = None
     existing_dumps = list_memory_dumps(session_dir)
     if existing_dumps:
@@ -3771,6 +3908,92 @@ async def get_synthesized_rules(session_id: str) -> dict[str, Any]:
         sample_name=sample_name,
     )
     return report.to_dict()
+
+
+class RuleBenchmarkRequest(BaseModel):
+    rules: list[dict[str, Any]] | None = None
+
+
+@router.post("/{session_id}/rules/benchmark")
+async def benchmark_session_rules(
+    session_id: str,
+    payload: RuleBenchmarkRequest = Body(default_factory=RuleBenchmarkRequest),
+) -> dict[str, Any]:
+    """Run live yara-python & Sigma YAML false-positive benchmarking against benign corpora."""
+    from ..analysis.benign_benchmark import BenignBenchmarkSuite
+    from ..analysis.rule_synthesizer import RuleSynthesizer
+    from ..analysis.volatility_engine import VolatilityEngine
+    from ..hypervisor.memory_dump import list_memory_dumps
+
+    manager = get_manager()
+    session_dir, events, network_sinks, dropped_artifacts, sample_name = _load_synthesis_telemetry(session_id, manager)
+
+    synthesizer = RuleSynthesizer()
+    suite = BenignBenchmarkSuite()
+
+    if payload.rules:
+        evaluated_rules: list[dict[str, Any]] = []
+        for idx, item in enumerate(payload.rules):
+            if not isinstance(item, dict):
+                continue
+            rtype = str(item.get("rule_type") or "yara").lower()
+            content = str(item.get("content") or "")
+            title = str(item.get("title") or f"Custom {rtype.upper()} Rule #{idx + 1}")
+            ev = synthesizer.evaluate_rule_against_corpus(content, rtype)
+            evaluated_rules.append({
+                "id": str(item.get("id") or f"bench_{idx}"),
+                "rule_type": rtype,
+                "title": title,
+                "content": content,
+                "fp_rate": ev["fp_rate"],
+                "is_validated": ev["is_validated"],
+                "compiled": ev["compiled"],
+                "compile_error": ev["compile_error"],
+                "matched_samples": ev["matched_samples"],
+                "matched_indicators": list(item.get("matched_indicators") or []),
+                "mitre_technique": item.get("mitre_technique"),
+            })
+        suite_res = suite.run_benchmark(extra_rules=evaluated_rules)
+        compiled_cnt = sum(1 for r in evaluated_rules if r["compiled"])
+        validated_cnt = sum(1 for r in evaluated_rules if r["is_validated"])
+        summary = {
+            "total_rules": len(evaluated_rules),
+            "compiled_rules": compiled_cnt,
+            "invalid_rules": len(evaluated_rules) - compiled_cnt,
+            "validated_rules": validated_cnt,
+            "validation_pass_rate": round(validated_cnt / max(1, len(evaluated_rules)) * 100, 1),
+            "corpus_size": suite_res.total_samples_evaluated,
+            "threshold_max_fp": 0.02,
+        }
+        return {
+            "session_id": session_id,
+            "generated_at": time.time(),
+            "rules": evaluated_rules,
+            "validation_summary": summary,
+            "benchmark_summary": summary,
+            "benign_suite": suite_res.to_dict(),
+        }
+
+    vol_result = None
+    existing_dumps = list_memory_dumps(session_dir)
+    if existing_dumps:
+        try:
+            vol_result = VolatilityEngine().analyze_dump(existing_dumps[-1]["path"])
+        except Exception as exc:
+            logger.warning("Volatility scan during rule benchmark skipped: %s", exc)
+
+    report = synthesizer.synthesize_from_session(
+        session_id=session_id,
+        events=events,
+        volatility_result=vol_result,
+        network_sinks=network_sinks,
+        dropped_artifacts=dropped_artifacts,
+        sample_name=sample_name,
+    )
+    report_dict = report.to_dict()
+    suite_res = suite.run_benchmark(extra_rules=report_dict["rules"])
+    report_dict["benign_suite"] = suite_res.to_dict()
+    return report_dict
 
 
 class SynthesizeYaraRequest(BaseModel):

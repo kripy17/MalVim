@@ -81,20 +81,47 @@ async def capture_guest_memory_dump(
 
 
 def list_memory_dumps(session_dir: Path) -> list[dict[str, Any]]:
-    """List all memory dumps available for a session directory."""
-    memory_dir = session_dir / "memory"
-    if not memory_dir.exists() or not memory_dir.is_dir():
-        return []
-
+    """List all memory dumps available for a session directory (`memory/*.raw` and `dumps/*.bin`)."""
     dumps: list[dict[str, Any]] = []
-    for f in sorted(memory_dir.glob("dump_*.raw"), key=lambda p: p.stat().st_mtime):
-        stat = f.stat()
-        dumps.append({
-            "filename": f.name,
-            "path": str(f.resolve()),
-            "size_bytes": stat.st_size,
-            "created_at": stat.st_mtime,
-        })
+
+    memory_dir = session_dir / "memory"
+    if memory_dir.exists() and memory_dir.is_dir():
+        for f in memory_dir.glob("*.raw"):
+            if not f.is_file():
+                continue
+            stat = f.stat()
+            source = "qmp_phys"
+            try:
+                with open(f, "rb") as fh:
+                    if b"MALVIM_GUEST_RAM_V1" in fh.read(128):
+                        source = "synthetic"
+            except Exception:
+                pass
+            dumps.append({
+                "filename": f.name,
+                "relative_path": f"memory/{f.name}",
+                "source": source,
+                "path": str(f.resolve()),
+                "size_bytes": stat.st_size,
+                "created_at": stat.st_mtime,
+            })
+
+    dumps_dir = session_dir / "dumps"
+    if dumps_dir.exists() and dumps_dir.is_dir():
+        for f in dumps_dir.glob("*.bin"):
+            if not f.is_file():
+                continue
+            stat = f.stat()
+            dumps.append({
+                "filename": f.name,
+                "relative_path": f"dumps/{f.name}",
+                "source": "guest_proc_mem",
+                "path": str(f.resolve()),
+                "size_bytes": stat.st_size,
+                "created_at": stat.st_mtime,
+            })
+
+    dumps.sort(key=lambda d: float(d.get("created_at") or 0.0))
     return dumps
 
 

@@ -86,6 +86,8 @@ interface VolatilityScanResult {
 
 interface DumpInfo {
   filename: string;
+  relative_path?: string;
+  source?: 'qmp_phys' | 'guest_proc_mem' | 'synthetic' | string;
   path: string;
   size_bytes: number;
   created_at: number;
@@ -167,14 +169,20 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
         const data: DumpInfo[] = await resp.json();
         setDumps(data);
         if (data.length > 0) {
-          setSelectedDump((prev) => prev || data[data.length - 1].filename);
+          const getRef = (d: DumpInfo) => d.relative_path || d.filename;
+          const validRefs = new Set(data.map(getRef));
+          setSelectedDump((prev) => (prev && validRefs.has(prev) ? prev : getRef(data[data.length - 1])));
           if (data.length >= 2) {
-            setDiffT1((prev) => prev || data[0].filename);
-            setDiffT2((prev) => prev || data[data.length - 1].filename);
+            setDiffT1((prev) => (prev && validRefs.has(prev) ? prev : getRef(data[0])));
+            setDiffT2((prev) => (prev && validRefs.has(prev) ? prev : getRef(data[data.length - 1])));
           } else {
-            setDiffT1(data[0].filename);
-            setDiffT2(data[0].filename);
+            setDiffT1(getRef(data[0]));
+            setDiffT2(getRef(data[0]));
           }
+        } else {
+          setSelectedDump('');
+          setDiffT1('');
+          setDiffT2('');
         }
       }
     } catch (err: any) {
@@ -230,9 +238,9 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
       }
       const newDump = await resp.json();
       await fetchDumps();
-      setSelectedDump(newDump.dump_filename);
+      setSelectedDump(newDump.relative_path || newDump.dump_filename);
       // Auto-scan captured dump
-      await handleRunScan(newDump.dump_filename);
+      await handleRunScan(newDump.relative_path || newDump.dump_filename);
     } catch (err: any) {
       setError(err.message || 'Capture error');
     } finally {
@@ -295,11 +303,20 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
               onChange={(e) => setSelectedDump(e.target.value)}
               className="bg-[#050B14] border border-[#143554] text-cyan-400 text-[11px] font-mono rounded px-2 py-1 outline-none focus:border-cyan-500"
             >
-              {dumps.map((d) => (
-                <option key={d.filename} value={d.filename}>
-                  {d.filename} ({(d.size_bytes / 1024).toFixed(0)} KB)
-                </option>
-              ))}
+              {dumps.map((d) => {
+                const ref = d.relative_path || d.filename;
+                const srcTag =
+                  d.source === 'guest_proc_mem'
+                    ? 'proc/mem'
+                    : d.source === 'synthetic'
+                    ? 'synthetic'
+                    : 'qmp';
+                return (
+                  <option key={ref} value={ref}>
+                    [{srcTag}] {d.filename} ({(d.size_bytes / 1024).toFixed(0)} KB)
+                  </option>
+                );
+              })}
             </select>
           )}
 
@@ -325,12 +342,12 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
           <button
             id="btn-memory-run-scan"
             onClick={() => handleRunScan()}
-            disabled={loading || !sessionId || (isReplayReadOnly && dumps.length === 0)}
+            disabled={loading || !sessionId || dumps.length === 0}
             className="flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/40 rounded cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             title={
-              isReplayReadOnly && dumps.length === 0
-                ? 'No archived RAM dump captured for this session'
-                : 'Scan memory dump with Volatility 3 introspection engine'
+              dumps.length === 0
+                ? 'Capture a QMP RAM dump or inspect a process (/proc/<pid>/mem) first'
+                : 'Scan selected memory dump with Volatility 3 introspection engine'
             }
           >
             {loading ? (
@@ -422,28 +439,38 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
           <div className="flex flex-col items-center justify-center h-full text-center p-6 text-slate-500">
             <Cpu className="w-12 h-12 stroke-[1.2] mb-3 text-cyan-500/40" />
             <div className="text-sm font-semibold text-slate-300 mb-1">
-              No Memory Scan Data Loaded
+              {dumps.length === 0 ? 'No Memory Dumps Captured Yet' : 'No Memory Scan Data Loaded'}
             </div>
             <div className="text-xs max-w-sm mb-4">
-              {isReplayReadOnly && dumps.length === 0
+              {dumps.length === 0 && isReplayReadOnly
                 ? 'Memory capture requires an active microVM session. Launch a live detonation to dump and inspect guest RAM, or view a session with saved dumps.'
-                : isLinuxProfile
-                ? 'Capture a live QEMU physical memory dump via QMP, or inspect per-process /proc/<pid>/mem segments directly from any Process Node.'
-                : 'Capture a live QEMU physical memory dump or click "Run Scan" to inspect unbacked RWX regions, DKOM process unlinking, and SSDT hooks.'}
+                : dumps.length === 0 && isLinuxProfile
+                ? 'No captured dumps yet. Click "Capture Dump" for QMP physical RAM, or inspect /proc/<pid>/mem from any Process Node to create real .bin snapshots for Temporal Diff.'
+                : dumps.length === 0
+                ? 'No captured dumps yet. Click "Capture Dump" to snapshot live guest RAM before scanning.'
+                : 'Select a captured dump in the toolbar above and click "Run Scan" or open "Temporal Diff (T1 ↔ T2)" to compare snapshots.'}
             </div>
             <button
               id="btn-memory-init-introspection"
-              onClick={() => handleRunScan()}
-              disabled={isReplayReadOnly && dumps.length === 0}
+              onClick={() => (dumps.length > 0 ? handleRunScan() : handleCaptureDump())}
+              disabled={dumps.length === 0 && (isReplayReadOnly || capturing)}
               title={
-                isReplayReadOnly && dumps.length === 0
+                dumps.length === 0 && isReplayReadOnly
                   ? 'Live QEMU session required to capture physical RAM dump'
+                  : dumps.length === 0
+                  ? 'Capture a live guest memory dump via QMP'
                   : 'Scan memory dump with Volatility 3 engine'
               }
               className="px-3 py-1.5 text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 rounded cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{isReplayReadOnly && dumps.length === 0 ? 'Live MicroVM Required' : 'Initialize Memory Introspection'}</span>
+              <span>
+                {dumps.length === 0
+                  ? isReplayReadOnly
+                    ? 'Live MicroVM Required'
+                    : 'Capture Live Dump'
+                  : 'Run Scan on Captured Dump'}
+              </span>
             </button>
           </div>
         )}
@@ -706,27 +733,39 @@ export const MemoryForensicsView: React.FC<MemoryForensicsViewProps> = ({
           <div className="flex flex-col gap-3">
             {/* Diff Selector Bar */}
             <div className="p-3 bg-[#0a1424] border border-[#143554] rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-slate-400 font-mono">T1 Baseline:</span>
-                <select
-                  value={diffT1}
-                  onChange={(e) => setDiffT1(e.target.value)}
-                  className="bg-[#050B14] border border-[#143554] text-cyan-400 text-xs font-mono rounded px-2 py-1 outline-none"
-                >
-                  {dumps.map((d) => (
-                    <option key={d.filename} value={d.filename}>{d.filename}</option>
-                  ))}
-                </select>
-                <span className="text-slate-400 font-mono ml-2">T2 Comparison:</span>
-                <select
-                  value={diffT2}
-                  onChange={(e) => setDiffT2(e.target.value)}
-                  className="bg-[#050B14] border border-[#143554] text-cyan-400 text-xs font-mono rounded px-2 py-1 outline-none"
-                >
-                  {dumps.map((d) => (
-                    <option key={d.filename} value={d.filename}>{d.filename}</option>
-                  ))}
-                </select>
+              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-400 font-mono shrink-0">T1:</span>
+                  <select
+                    id="select-memory-diff-t1"
+                    value={diffT1}
+                    onChange={(e) => setDiffT1(e.target.value)}
+                    className="bg-[#050B14] border border-[#143554] text-cyan-400 text-xs font-mono rounded px-2 py-1 outline-none max-w-[210px] min-w-0 truncate"
+                  >
+                    {dumps.map((d) => {
+                      const ref = d.relative_path || d.filename;
+                      return (
+                        <option key={ref} value={ref}>{ref}</option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-400 font-mono shrink-0">T2:</span>
+                  <select
+                    id="select-memory-diff-t2"
+                    value={diffT2}
+                    onChange={(e) => setDiffT2(e.target.value)}
+                    className="bg-[#050B14] border border-[#143554] text-cyan-400 text-xs font-mono rounded px-2 py-1 outline-none max-w-[210px] min-w-0 truncate"
+                  >
+                    {dumps.map((d) => {
+                      const ref = d.relative_path || d.filename;
+                      return (
+                        <option key={ref} value={ref}>{ref}</option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
 
               <button

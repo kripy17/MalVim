@@ -1553,7 +1553,12 @@ class HypervisorSession:
             try:
                 dumps_dir = self.session_dir / "dumps"
                 dumps_dir.mkdir(parents=True, exist_ok=True)
-                (dumps_dir / f"pid_{pid}_0x{base_addr:x}.bin").write_bytes(raw_bytes)
+                base_dump_file = dumps_dir / f"pid_{pid}_0x{base_addr:x}.bin"
+                if not base_dump_file.exists():
+                    base_dump_file.write_bytes(raw_bytes)
+                else:
+                    snap_file = dumps_dir / f"pid_{pid}_0x{base_addr:x}_t{int(time.time() * 1000)}.bin"
+                    snap_file.write_bytes(raw_bytes)
             except Exception:
                 pass
 

@@ -295,8 +295,11 @@ def test_volatility_memory_dump_and_scan_api(client: TestClient, temp_vault_and_
     s_dir = sessions_dir / sess_id
     s_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Trigger memory dump capture
-    resp_dump = client.post(f"/api/v1/sessions/{sess_id}/memory/dump")
+    # 1. Trigger synthetic memory dump capture for offline Volatility fixture test
+    resp_dump = client.post(
+        f"/api/v1/sessions/{sess_id}/memory/dump",
+        json={"synthetic": True},
+    )
     assert resp_dump.status_code == 200, resp_dump.text
     dump_data = resp_dump.json()
     assert "dump_filename" in dump_data

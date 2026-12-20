@@ -21,6 +21,7 @@ import {
   Copy,
   ChevronDown,
   ShieldCheck,
+  Bookmark,
 } from 'lucide-react';
 import RFB from '@novnc/novnc';
 import { useTelemetryContext } from '../../context/TelemetryContext';
@@ -305,6 +306,22 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const [showPastePopover, setShowPastePopover] = useState<boolean>(false);
   const [pasteText, setPasteText] = useState<string>('');
   const [showVmMoreMenu, setShowVmMoreMenu] = useState<boolean>(false);
+  const [showPinNotePopover, setShowPinNotePopover] = useState<boolean>(false);
+  const [pinnedNotes, setPinnedNotes] = useState<Array<{
+    id: string;
+    title: string;
+    content: string;
+    severity: string;
+    author?: string;
+    timestamp_anchor?: string;
+    tags?: string[];
+  }>>([]);
+  const [pinNoteTitle, setPinNoteTitle] = useState<string>('');
+  const [pinNoteContent, setPinNoteContent] = useState<string>('');
+  const [pinNoteSeverity, setPinNoteSeverity] = useState<'critical' | 'high' | 'medium' | 'info'>('high');
+  const [pinNoteTags, setPinNoteTags] = useState<string>('triage, observation');
+  const [isSavingPinNote, setIsSavingPinNote] = useState<boolean>(false);
+  const [pinNoteError, setPinNoteError] = useState<string | null>(null);
   const [isDirectAccessOpen, setIsDirectAccessOpen] = useState<boolean>(false);
   const [copiedSsh, setCopiedSsh] = useState<boolean>(false);
   const [bridgeStatus, setBridgeStatus] = useState<{
@@ -319,6 +336,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   const directAccessRef = useRef<HTMLDivElement>(null);
   const pastePopoverRef = useRef<HTMLDivElement>(null);
   const vmMoreMenuRef = useRef<HTMLDivElement>(null);
+  const pinNoteRef = useRef<HTMLDivElement>(null);
   const scaleModeRef = useRef<'fit' | 'native'>(scaleMode);
   useEffect(() => {
     scaleModeRef.current = scaleMode;
@@ -415,6 +433,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     switchSession,
     events = [],
     session,
+    effectiveTime = 0,
     terminateSession,
     switchToManualStop: ctxSwitchToManual,
   } = useTelemetryContext();
@@ -518,6 +537,96 @@ export const VncDeck: React.FC<VncDeckProps> = ({
     Boolean(sessionId) &&
     sessionId !== 'standby' &&
     (connectionMode === 'demo' || timeTravelTime !== null || (connectionStatus === 'disconnected' && Boolean(keyframes && keyframes.length > 0)));
+
+  const currentNoteAnchorSec = useMemo(() => {
+    const raw =
+      timeTravelTime !== null
+        ? timeTravelTime
+        : isArchivedReplay && activeKeyframe
+        ? activeKeyframe.relative_sec
+        : effectiveTime;
+    return Number((Number.isFinite(raw) ? raw : 0).toFixed(1));
+  }, [timeTravelTime, isArchivedReplay, activeKeyframe, effectiveTime]);
+
+  useEffect(() => {
+    if (!sessionId || sessionId === 'standby') {
+      setPinnedNotes([]);
+      setShowPinNotePopover(false);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/notes`, {
+      credentials: 'same-origin',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.notes)) {
+          setPinnedNotes(data.notes);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!showPinNotePopover) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (pinNoteRef.current && !pinNoteRef.current.contains(e.target as Node)) {
+        setShowPinNotePopover(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showPinNotePopover]);
+
+  const handleCreatePinnedNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionId || sessionId === 'standby') return;
+    if (!pinNoteTitle.trim() || !pinNoteContent.trim()) {
+      setPinNoteError('Title and observation content are required.');
+      return;
+    }
+    setIsSavingPinNote(true);
+    setPinNoteError(null);
+    const parsedTags = pinNoteTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const anchorStr = `T+${currentNoteAnchorSec.toFixed(1)}s`;
+    try {
+      const resp = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/notes`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: pinNoteTitle.trim(),
+          content: pinNoteContent.trim(),
+          severity: pinNoteSeverity,
+          tags: parsedTags,
+          timestamp_anchor: anchorStr,
+          keyframe_sec: currentNoteAnchorSec,
+        }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to save note (${resp.status})`);
+      }
+      const data = await resp.json();
+      if (data?.note) {
+        setPinnedNotes((prev) => [data.note, ...prev]);
+      }
+      setPinNoteTitle('');
+      setPinNoteContent('');
+      setShowPinNotePopover(false);
+      showToast(`Pinned note @ ${anchorStr}`);
+    } catch (err: any) {
+      setPinNoteError(err?.message || 'Failed to save pinned note');
+    } finally {
+      setIsSavingPinNote(false);
+    }
+  };
 
   const injectFile = async (file: File) => {
     setIsInjecting(true);
@@ -1117,7 +1226,7 @@ export const VncDeck: React.FC<VncDeckProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
+    <div className="relative flex flex-col h-full overflow-hidden bg-[#0F172A] border border-slate-800/80 rounded-xl shadow-xl">
       {/* Deck Header */}
       <div className="h-9 px-2.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-[#080C14]/95 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -1185,6 +1294,133 @@ export const VncDeck: React.FC<VncDeckProps> = ({
               <Keyboard className="w-3 h-3 text-cyan-400" />
               <span>Quick Command</span>
             </button>
+          )}
+          {sessionId && sessionId !== 'standby' && (
+            <div className="relative shrink-0" ref={pinNoteRef}>
+              <button
+                id="btn-cockpit-pin-note"
+                type="button"
+                onClick={() => {
+                  setPinNoteError(null);
+                  setShowPinNotePopover((prev) => !prev);
+                }}
+                className={`px-2 py-0.5 text-[10px] font-mono rounded flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  showPinNotePopover
+                    ? 'bg-amber-500/25 text-amber-200 border border-amber-400 font-bold'
+                    : 'bg-slate-800/80 text-slate-200 hover:text-amber-300 border border-slate-700 hover:border-amber-500/50'
+                }`}
+                title={`Pin timestamped forensic observation @ T+${currentNoteAnchorSec.toFixed(1)}s`}
+              >
+                <Bookmark className="w-3 h-3 text-amber-400" />
+                <span>Pin Note</span>
+                {pinnedNotes.length > 0 && (
+                  <span
+                    id="badge-pinned-notes-count"
+                    className="px-1 py-0 rounded bg-amber-500/25 text-amber-300 border border-amber-500/40 text-[9px] font-bold"
+                  >
+                    {pinnedNotes.length}
+                  </span>
+                )}
+              </button>
+
+              {showPinNotePopover && (
+                <div
+                  id="popover-pin-note"
+                  className="absolute right-0 top-full mt-1.5 w-80 bg-[#040b15] border border-amber-500/40 rounded-xl shadow-2xl p-3 z-50 text-xs font-sans text-slate-200"
+                >
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-amber-300">
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>Pin Forensic Note</span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-300 font-mono text-[10px] font-bold">
+                      T+{currentNoteAnchorSec.toFixed(1)}s
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleCreatePinnedNote} className="space-y-2">
+                    <div>
+                      <input
+                        id="input-pin-note-title"
+                        type="text"
+                        value={pinNoteTitle}
+                        onChange={(e) => setPinNoteTitle(e.target.value)}
+                        placeholder="Observation title (e.g. C2 beacon spike)..."
+                        className="w-full bg-[#071321] border border-[#143554] focus:border-amber-400 rounded px-2 py-1 text-[11px] text-white placeholder:text-slate-500 outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        id="select-pin-note-severity"
+                        value={pinNoteSeverity}
+                        onChange={(e) => setPinNoteSeverity(e.target.value as any)}
+                        className="bg-[#071321] border border-[#143554] rounded px-2 py-1 text-[11px] text-slate-200 font-mono outline-none"
+                      >
+                        <option value="critical">CRITICAL</option>
+                        <option value="high">HIGH</option>
+                        <option value="medium">MEDIUM</option>
+                        <option value="info">INFO</option>
+                      </select>
+                      <input
+                        id="input-pin-note-tags"
+                        type="text"
+                        value={pinNoteTags}
+                        onChange={(e) => setPinNoteTags(e.target.value)}
+                        placeholder="tags (comma-sep)"
+                        className="bg-[#071321] border border-[#143554] rounded px-2 py-1 text-[11px] text-slate-300 font-mono placeholder:text-slate-500 outline-none"
+                      />
+                    </div>
+                    <textarea
+                      id="input-pin-note-content"
+                      rows={2}
+                      value={pinNoteContent}
+                      onChange={(e) => setPinNoteContent(e.target.value)}
+                      placeholder="What happened at this timestamp or keyframe?"
+                      className="w-full bg-[#071321] border border-[#143554] focus:border-amber-400 rounded px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none resize-none"
+                    />
+                    {pinNoteError && (
+                      <div className="text-[10.5px] text-rose-400 font-mono">{pinNoteError}</div>
+                    )}
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowPinNotePopover(false)}
+                        className="px-2 py-1 text-[10.5px] text-slate-400 hover:text-white rounded hover:bg-slate-800 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        id="btn-submit-pin-note"
+                        type="submit"
+                        disabled={isSavingPinNote}
+                        className="px-2.5 py-1 text-[10.5px] font-mono font-bold bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 rounded cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingPinNote ? 'Saving...' : `Pin @ T+${currentNoteAnchorSec.toFixed(1)}s`}
+                      </button>
+                    </div>
+                  </form>
+
+                  {pinnedNotes.length > 0 && (
+                    <div className="mt-2.5 pt-2 border-t border-slate-800/90 space-y-1 max-h-28 overflow-y-auto">
+                      <div className="text-[9.5px] font-mono uppercase text-slate-400">
+                        Pinned Notes ({pinnedNotes.length})
+                      </div>
+                      {pinnedNotes.slice(0, 5).map((n) => (
+                        <div
+                          key={n.id}
+                          className="p-1.5 rounded bg-[#071321] border border-slate-800 flex items-center justify-between gap-2 text-[10px]"
+                        >
+                          <span className="truncate text-slate-200 font-medium">{n.title}</span>
+                          <span className="shrink-0 font-mono text-cyan-300">
+                            {n.timestamp_anchor || 'T+0.0s'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
           <div
             className="flex items-center gap-1.5 text-faint shrink-0 whitespace-nowrap"

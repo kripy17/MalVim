@@ -21,6 +21,7 @@ interface SynthesizedRule {
   content: string;
   fp_rate: number;
   is_validated: boolean;
+  compile_error?: string | null;
   matched_indicators: string[];
   mitre_technique?: string;
 }
@@ -31,6 +32,17 @@ interface RuleSynthesisReport {
   rules: SynthesizedRule[];
   validation_summary: {
     total_rules?: number;
+    compiled_rules?: number;
+    invalid_rules?: number;
+    validated_rules?: number;
+    validation_pass_rate?: number;
+    corpus_size?: number;
+    threshold_max_fp?: number;
+  };
+  benchmark_summary?: {
+    total_rules?: number;
+    compiled_rules?: number;
+    invalid_rules?: number;
     validated_rules?: number;
     validation_pass_rate?: number;
     corpus_size?: number;
@@ -52,6 +64,7 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
   const navigate = useNavigate();
   const [report, setReport] = useState<RuleSynthesisReport | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [benchmarking, setBenchmarking] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<'sigma' | 'yara' | 'suricata'>('sigma');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -62,7 +75,9 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
       setLoading(true);
       setError(null);
       try {
-        const resp = await fetch(`/api/v1/sessions/${sessionId}/rules/synthesized`);
+        const resp = await fetch(`/api/v1/sessions/${sessionId}/rules/synthesized`, {
+          credentials: 'same-origin',
+        });
         if (!resp.ok) {
           throw new Error('Failed to generate synthesized rules');
         }
@@ -88,6 +103,29 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
+
+  const handleRunCorpusBenchmark = async () => {
+    if (!sessionId || benchmarking) return;
+    setBenchmarking(true);
+    setError(null);
+    try {
+      const resp = await fetch(`/api/v1/sessions/${sessionId}/rules/benchmark`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!resp.ok) {
+        throw new Error('Failed to run benign corpus benchmark');
+      }
+      const data: RuleSynthesisReport = await resp.json();
+      setReport(data);
+    } catch (err: any) {
+      setError(err.message || 'Benchmark execution failed');
+    } finally {
+      setBenchmarking(false);
+    }
+  };
 
   const currentRules = (report?.rules || []).filter((r) => r.rule_type === selectedFormat);
 
@@ -196,10 +234,35 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
           {report?.validation_summary && (
             <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
               <span>Benign Corpus:</span>
-              <span className="text-cyan-400 font-bold">{report.validation_summary.corpus_size || 50}+</span>
+              <span className="text-cyan-400 font-bold">{report.validation_summary.corpus_size || 50}</span>
+              <span className="text-slate-500">•</span>
+              <span>Compiled:</span>
+              <span className="text-slate-200 font-bold">
+                {report.validation_summary.compiled_rules ?? report.validation_summary.total_rules ?? report.rules.length}/
+                {report.validation_summary.total_rules ?? report.rules.length}
+              </span>
               <span className="text-slate-500">•</span>
               <span>Pass Rate:</span>
-              <span className="text-emerald-400 font-bold">{report.validation_summary.validation_pass_rate}%</span>
+              <span
+                id="badge-rule-pass-rate"
+                className={`font-bold ${
+                  (report.validation_summary.validation_pass_rate ?? 0) >= 100
+                    ? 'text-emerald-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {report.validation_summary.validation_pass_rate}%
+              </span>
+              <button
+                id="btn-rerun-rule-benchmark"
+                type="button"
+                onClick={handleRunCorpusBenchmark}
+                disabled={benchmarking || loading}
+                className="ml-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[10px] cursor-pointer disabled:opacity-50"
+                title="Re-run live yara-python and Sigma YAML evaluation against benign corpus"
+              >
+                {benchmarking ? 'Benchmarking...' : 'Re-Benchmark'}
+              </button>
             </div>
           )}
         </div>
@@ -245,12 +308,36 @@ export const RuleSynthesisModal: React.FC<RuleSynthesisModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {/* Validation badge */}
-                    <div className="flex items-center gap-1 font-mono text-[10.5px]">
-                      <span className="text-slate-400">FP Rate:</span>
-                      <span className="text-emerald-400 font-bold">{(rule.fp_rate * 100).toFixed(1)}%</span>
-                      {rule.is_validated && (
+                    {/* Compilation & Validation badge */}
+                    <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
+                      {rule.compile_error ? (
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold"
+                          title={rule.compile_error}
+                        >
+                          Compile Error
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px]">
+                          {rule.rule_type === 'yara'
+                            ? 'YARA Compiled'
+                            : rule.rule_type === 'sigma'
+                            ? 'YAML Validated'
+                            : 'Syntax OK'}
+                        </span>
+                      )}
+                      <span className="text-slate-400">Verified FP:</span>
+                      <span
+                        className={`font-bold ${
+                          rule.is_validated ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {(rule.fp_rate * 100).toFixed(1)}%
+                      </span>
+                      {rule.is_validated ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 inline" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 inline" />
                       )}
                     </div>
 

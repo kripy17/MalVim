@@ -75,6 +75,40 @@ BENIGN_CORPUS: list[dict[str, str]] = [
 ]
 
 
+BENIGN_BYTE_FIXTURES: list[dict[str, Any]] = [
+    {
+        "name": "benign_elf_hello",
+        "data": (
+            b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            b"\x03\x00\x3e\x00\x01\x00\x00\x00/lib/ld-musl-x86_64.so.1\x00"
+            b"__libc_start_main\x00printf\x00OpenWare System Telemetry Diagnostic\x00"
+        ),
+    },
+    {
+        "name": "benign_pe_signed_tool",
+        "data": (
+            b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"
+            b"PE\x00\x00\x64\x86Microsoft Corporation Signed Utility Tool\x00"
+            b"GetSystemTimeAsFileTime\x00QueryPerformanceCounter\x00"
+        ),
+    },
+    {
+        "name": "benign_shell_maintenance",
+        "data": (
+            b"#!/bin/sh\nset -e\ndf -h /var/log\nuptime\nps aux >/dev/null\n"
+            b"echo 'System health check completed cleanly'\n"
+        ),
+    },
+    {
+        "name": "benign_python_healthcheck",
+        "data": (
+            b"#!/usr/bin/env python3\nimport json, sys\n"
+            b"print(json.dumps({'status': 'healthy', 'pid': 1}))\n"
+        ),
+    },
+]
+
+
 @dataclass
 class SynthesizedRule:
     """A synthesized detection rule in Sigma, YARA, or Suricata format."""
@@ -87,6 +121,7 @@ class SynthesizedRule:
     is_validated: bool
     matched_indicators: list[str] = field(default_factory=list)
     mitre_technique: str | None = None
+    compile_error: str | None = None
     created_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +136,7 @@ class RuleSynthesisReport:
     generated_at: float
     rules: list[SynthesizedRule] = field(default_factory=list)
     validation_summary: dict[str, Any] = field(default_factory=dict)
+    benchmark_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,66 +144,227 @@ class RuleSynthesisReport:
             "generated_at": self.generated_at,
             "rules": [r.to_dict() for r in self.rules],
             "validation_summary": self.validation_summary,
+            "benchmark_summary": self.benchmark_summary,
         }
+
+
+def evaluate_sigma_rule_against_sample(detection: dict[str, Any], sample: dict[str, str]) -> bool:
+    """Evaluate a parsed Sigma YAML `detection` block against a benign process record."""
+    if not isinstance(detection, dict):
+        return False
+
+    sample_img = str(sample.get("image") or "")
+    sample_cmd = str(sample.get("cmdline") or "")
+    sample_parent = str(sample.get("parent_image") or "")
+
+    def _match_field_value(actual: str, expected: Any, modifiers: list[str]) -> bool:
+        actual_l = actual.lower()
+        exp_l = str(expected or "").lower()
+        if "re" in modifiers:
+            try:
+                return bool(re.search(str(expected or ""), actual, re.IGNORECASE))
+            except re.error:
+                return False
+        if "endswith" in modifiers:
+            return actual_l.endswith(exp_l)
+        if "startswith" in modifiers:
+            return actual_l.startswith(exp_l)
+        if "contains" in modifiers:
+            return exp_l in actual_l
+        # Default Sigma equality or command-line substring when modifiers omitted
+        if actual_l == exp_l:
+            return True
+        return bool(exp_l and exp_l in actual_l)
+
+    def _eval_selection_item(sel: Any) -> bool:
+        if isinstance(sel, list):
+            return any(_eval_selection_item(sub) for sub in sel)
+        if not isinstance(sel, dict) or not sel:
+            return False
+
+        for raw_key, expected in sel.items():
+            parts = str(raw_key).split("|")
+            field_name = parts[0].lower()
+            modifiers = [m.lower() for m in parts[1:]]
+
+            if field_name in ("image", "process_name"):
+                actual = sample_img
+            elif field_name in ("commandline", "command_line", "process_command_line"):
+                actual = sample_cmd
+            elif field_name in ("parentimage", "parent_image"):
+                actual = sample_parent
+            else:
+                actual = f"{sample_img} {sample_cmd}".strip()
+
+            values = expected if isinstance(expected, list) else [expected]
+            if not values:
+                return False
+            if "all" in modifiers:
+                if not all(_match_field_value(actual, val, modifiers) for val in values):
+                    return False
+            else:
+                if not any(_match_field_value(actual, val, modifiers) for val in values):
+                    return False
+        return True
+
+    selections = {
+        k: _eval_selection_item(v)
+        for k, v in detection.items()
+        if k not in ("condition", "timeframe")
+    }
+    if not selections:
+        return False
+
+    cond = str(detection.get("condition") or "").strip().lower()
+    if not cond:
+        return any(selections.values())
+
+    # Strip simple trailing filter clauses such as "and not filter*"
+    neg_parts: list[str] = []
+    if " and not " in cond:
+        cond, neg_clause = cond.split(" and not ", 1)
+        neg_parts.append(neg_clause.strip())
+
+    def _resolve_term(term: str) -> bool:
+        t = term.strip().strip("()")
+        if t in selections:
+            return selections[t]
+        if t in ("1 of them", "any of them"):
+            return any(selections.values())
+        if t == "all of them":
+            return all(selections.values())
+        m_one = re.match(r"^(1|all)\s+of\s+([a-z0-9_*]+)$", t)
+        if m_one:
+            quant, pat = m_one.groups()
+            prefix = pat.rstrip("*")
+            matched = [v for k, v in selections.items() if k.lower().startswith(prefix)]
+            if not matched:
+                return False
+            return all(matched) if quant == "all" else any(matched)
+        return False
+
+    base_match = False
+    if " or " in cond:
+        base_match = any(_resolve_term(part) for part in cond.split(" or "))
+    elif " and " in cond:
+        base_match = all(_resolve_term(part) for part in cond.split(" and "))
+    else:
+        base_match = _resolve_term(cond)
+
+    if not base_match:
+        return False
+
+    for neg in neg_parts:
+        if _resolve_term(neg):
+            return False
+    return True
 
 
 class RuleSynthesizer:
     """Automated detection rule generator producing Sigma, YARA, and Suricata artifacts."""
 
     def __init__(self, benign_corpus: list[dict[str, str]] | None = None) -> None:
-        self.corpus = benign_corpus or BENIGN_CORPUS
+        self.corpus = benign_corpus if benign_corpus is not None else BENIGN_CORPUS
+
+    def evaluate_rule_against_corpus(
+        self,
+        rule_content: str,
+        rule_type: str,
+        include_byte_fixtures: bool | None = None,
+    ) -> dict[str, Any]:
+        """Compile and evaluate a Sigma, YARA, or Suricata rule against the benign corpus."""
+        corpus_items = list(self.corpus or [])
+        use_byte_fixtures = (
+            len(corpus_items) >= 10
+            if include_byte_fixtures is None
+            else bool(include_byte_fixtures)
+        )
+
+        matches = 0
+        total = len(corpus_items)
+        compiled = True
+        compile_error: str | None = None
+        matched_samples: list[str] = []
+
+        if rule_type == "sigma":
+            try:
+                import yaml
+
+                parsed = yaml.safe_load(rule_content)
+                if not isinstance(parsed, dict) or not isinstance(parsed.get("detection"), dict):
+                    compiled = False
+                    compile_error = "Invalid Sigma YAML: missing mapping 'detection' block"
+                else:
+                    detection = parsed["detection"]
+                    for idx, sample in enumerate(corpus_items):
+                        if evaluate_sigma_rule_against_sample(detection, sample):
+                            matches += 1
+                            matched_samples.append(
+                                f"{sample.get('image', 'unknown')}:{idx}"
+                            )
+            except Exception as exc:
+                compiled = False
+                compile_error = f"Sigma YAML parse error: {exc}"
+
+        elif rule_type == "yara":
+            try:
+                import yara
+
+                compiled_rule = yara.compile(source=rule_content)
+                for idx, sample in enumerate(corpus_items):
+                    img = str(sample.get("image") or "")
+                    cmd = str(sample.get("cmdline") or "")
+                    payload = f"{img}\n{cmd}".encode("utf-8", errors="ignore")
+                    if compiled_rule.match(data=payload):
+                        matches += 1
+                        matched_samples.append(f"{img or 'corpus'}:{idx}")
+
+                if use_byte_fixtures:
+                    for fixture in BENIGN_BYTE_FIXTURES:
+                        total += 1
+                        if compiled_rule.match(data=fixture["data"]):
+                            matches += 1
+                            matched_samples.append(str(fixture["name"]))
+            except Exception as exc:
+                compiled = False
+                compile_error = f"YARA compile error: {exc}"
+
+        elif rule_type == "suricata":
+            if not re.search(r"^\s*(?:alert|drop|reject|pass)\s+\w+", rule_content, re.MULTILINE):
+                compiled = False
+                compile_error = "Invalid Suricata rule syntax: missing action header"
+            matches = 0
+
+        if total == 0:
+            fp_rate = 0.0
+        else:
+            fp_rate = round(matches / total, 4)
+
+        is_validated = compiled and (fp_rate < 0.02)
+        return {
+            "fp_rate": fp_rate,
+            "is_validated": is_validated,
+            "compiled": compiled,
+            "compile_error": compile_error,
+            "matches": matches,
+            "total_evaluated": total,
+            "matched_samples": matched_samples[:10],
+        }
 
     def benchmark_rule_against_corpus(self, rule_content: str, rule_type: str) -> tuple[float, bool]:
         """Benchmark candidate rule against benign corpus. Returns (fp_rate, is_validated).
 
-        Enforces <2% false positive rate (fp_rate < 0.02) for validation.
+        Enforces <2% false positive rate (fp_rate < 0.02) and successful rule compilation.
         """
         if not self.corpus:
+            # Still verify compilation when custom empty corpus is supplied
+            if rule_type in ("yara", "sigma"):
+                res = self.evaluate_rule_against_corpus(rule_content, rule_type, include_byte_fixtures=False)
+                return float(res["fp_rate"]), bool(res["compiled"])
             return 0.0, True
 
-        matches = 0
-        total = len(self.corpus)
-
-        if rule_type == "sigma":
-            # Extract simple keywords / command-line values from sigma selection
-            keywords: list[str] = []
-            for line in rule_content.splitlines():
-                if any(k in line for k in ("CommandLine|contains:", "CommandLine:", "Image|endswith:")):
-                    parts = line.split(":", 1)
-                    if len(parts) == 2:
-                        val = parts[1].strip().strip("'\"")
-                        if val and len(val) > 3:
-                            keywords.append(val.lower())
-
-            for sample in self.corpus:
-                cmd = sample.get("cmdline", "").lower()
-                img = sample.get("image", "").lower()
-                # A false positive occurs if our specific detection criteria match benign command
-                if keywords and all(kw in cmd or kw in img for kw in keywords):
-                    matches += 1
-
-        elif rule_type == "yara":
-            # Extract string constants from strings section
-            yara_strings: list[str] = []
-            for line in rule_content.splitlines():
-                match = re.search(r'\$([a-zA-Z0-9_]+)\s*=\s*["\']([^"\']+)["\']', line)
-                if match:
-                    val = match.group(2).lower()
-                    if len(val) > 3 and val not in ("mz",):
-                        yara_strings.append(val)
-
-            for sample in self.corpus:
-                cmd = sample.get("cmdline", "").lower()
-                if yara_strings and any(ys in cmd for ys in yara_strings):
-                    matches += 1
-
-        elif rule_type == "suricata":
-            # Network rules do not match local process command corpus
-            matches = 0
-
-        fp_rate = round(matches / total, 4)
-        is_validated = fp_rate < 0.02
-        return fp_rate, is_validated
+        res = self.evaluate_rule_against_corpus(rule_content, rule_type)
+        return float(res["fp_rate"]), bool(res["is_validated"])
 
     def synthesize_sigma(
         self,
@@ -178,8 +375,9 @@ class RuleSynthesizer:
     ) -> SynthesizedRule:
         """Synthesize a Sigma YAML v2 rule from a malicious process execution."""
         rule_id = str(uuid.uuid4())
-        clean_img = image_name.split("\\")[-1].split("/")[-1] or "sample"
-        safe_title = title or f"Suspicious Execution of {clean_img} with Evasive Arguments"
+        clean_img = (image_name.split("\\")[-1].split("/")[-1] or "sample").replace("\r", "").replace("\n", "")
+        safe_title = (title or f"Suspicious Execution of {clean_img} with Evasive Arguments").replace("\r", "").replace("\n", "").replace(":", " -")
+        clean_img_yaml = clean_img.replace("'", "''")
 
         is_linux = image_name.startswith("/") or any(
             clean_img.lower().endswith(ext) or clean_img.lower() == tok
@@ -203,7 +401,11 @@ class RuleSynthesizer:
             and any(k in tok.lower() for k in ("/tmp/", "/dev/shm/", "/var/tmp/", ".locked", ".aws/", "financials", "http://", "https://", "gate.php", "-enc", "delete"))
         ]
         arg_tokens = [tok.strip("'\"") for tok in command_line.split() if len(tok.strip("'\"")) > 4 and tok.lower() not in (clean_img.lower(),)]
-        arg_filter = (high_signal_tokens[0] if high_signal_tokens else (arg_tokens[0] if arg_tokens else "-enc")).replace("'", "''")
+        arg_filter = (
+            high_signal_tokens[0]
+            if high_signal_tokens
+            else (arg_tokens[0] if arg_tokens else "-enc")
+        ).replace("\r", "").replace("\n", "").replace("'", "''")
 
         product = "linux" if is_linux else "windows"
         img_prefix = "/" if is_linux else "\\"
@@ -230,7 +432,7 @@ logsource:
 detection:
   selection:
     Image|endswith:
-      - '{img_prefix}{clean_img}'
+      - '{img_prefix}{clean_img_yaml}'
     CommandLine|contains:
       - '{arg_filter}'
   condition: selection
@@ -238,16 +440,17 @@ falsepositives:
   - Legitimate administrative maintenance scripts
 level: high
 """
-        fp_rate, is_val = self.benchmark_rule_against_corpus(sigma_yaml, "sigma")
+        eval_res = self.evaluate_rule_against_corpus(sigma_yaml, "sigma")
         return SynthesizedRule(
             id=rule_id,
             rule_type="sigma",
             title=safe_title,
             content=sigma_yaml.strip(),
-            fp_rate=fp_rate,
-            is_validated=is_val,
+            fp_rate=float(eval_res["fp_rate"]),
+            is_validated=bool(eval_res["is_validated"]),
             matched_indicators=[clean_img, arg_filter],
             mitre_technique=mitre_technique,
+            compile_error=eval_res["compile_error"],
         )
 
     def synthesize_yara(
@@ -259,13 +462,14 @@ level: high
     ) -> SynthesizedRule:
         """Synthesize a YARA memory/file detection rule from malfind/shellcode artifacts."""
         rule_id = str(uuid.uuid4())
-        safe_name = re.sub(r"[^a-zA-Z0-9_]", "_", rule_name) or f"openware_injected_{int(time.time())}"
+        safe_name = sanitize_yara_rule_name(rule_name, default_prefix="openware_injected")
 
         strings_block: list[str] = []
         if shellcode_hex:
             strings_block.append(f'        $hex_shellcode = {{ {shellcode_hex.strip()} }}')
 
-        valid_strings = [s.replace('\\', '\\\\').replace('"', '\\"') for s in (carved_strings or []) if len(s.strip()) > 5][:5]
+        raw_valid = [s.strip() for s in (carved_strings or []) if len(s.strip()) > 5][:5]
+        valid_strings = [escape_yara_string(s) for s in raw_valid]
         for i, s in enumerate(valid_strings):
             strings_block.append(f'        $s{i+1} = "{s}" ascii wide')
 
@@ -291,16 +495,17 @@ level: high
         {condition}
 }}"""
 
-        fp_rate, is_val = self.benchmark_rule_against_corpus(yara_content, "yara")
+        eval_res = self.evaluate_rule_against_corpus(yara_content, "yara")
         return SynthesizedRule(
             id=rule_id,
             rule_type="yara",
             title=f"YARA: {safe_name}",
             content=yara_content.strip(),
-            fp_rate=fp_rate,
-            is_validated=is_val,
-            matched_indicators=valid_strings[:3],
+            fp_rate=float(eval_res["fp_rate"]),
+            is_validated=bool(eval_res["is_validated"]),
+            matched_indicators=raw_valid[:3],
             mitre_technique=mitre_technique,
+            compile_error=eval_res["compile_error"],
         )
 
     def synthesize_suricata(
@@ -327,16 +532,17 @@ level: high
             f'metadata:created_at {time.strftime("%Y_%m_%d")}, attack_target Client_Endpoint;)'
         )
 
-        fp_rate, is_val = self.benchmark_rule_against_corpus(suricata_rule, "suricata")
+        eval_res = self.evaluate_rule_against_corpus(suricata_rule, "suricata")
         return SynthesizedRule(
             id=rule_id,
             rule_type="suricata",
             title=f"Suricata ({proto.upper()}): C2 {safe_ip}:{port}",
             content=suricata_rule,
-            fp_rate=fp_rate,
-            is_validated=is_val,
+            fp_rate=float(eval_res["fp_rate"]),
+            is_validated=bool(eval_res["is_validated"]),
             matched_indicators=[f"{safe_ip}:{port}", payload_pattern],
             mitre_technique=mitre_technique,
+            compile_error=eval_res["compile_error"],
         )
 
     def synthesize_from_session(
@@ -602,12 +808,31 @@ level: high
             rules.append(default_suricata)
 
         validated_count = sum(1 for r in rules if r.is_validated)
+        compiled_count = sum(1 for r in rules if not r.compile_error)
+        by_engine: dict[str, dict[str, Any]] = {}
+        for engine_name in ("sigma", "yara", "suricata"):
+            eng_rules = [r for r in rules if r.rule_type == engine_name]
+            eng_compiled = sum(1 for r in eng_rules if not r.compile_error)
+            eng_val = sum(1 for r in eng_rules if r.is_validated)
+            eng_fps = [r.fp_rate for r in eng_rules]
+            by_engine[engine_name] = {
+                "rules": len(eng_rules),
+                "compiled": eng_compiled,
+                "validated": eng_val,
+                "max_fp_rate": round(max(eng_fps), 4) if eng_fps else 0.0,
+                "avg_fp_rate": round(sum(eng_fps) / len(eng_fps), 4) if eng_fps else 0.0,
+            }
+
+        evaluated_corpus_size = len(self.corpus) + (len(BENIGN_BYTE_FIXTURES) if len(self.corpus) >= 10 else 0)
         summary = {
             "total_rules": len(rules),
+            "compiled_rules": compiled_count,
+            "invalid_rules": len(rules) - compiled_count,
             "validated_rules": validated_count,
             "validation_pass_rate": round(validated_count / max(1, len(rules)) * 100, 1),
-            "corpus_size": len(self.corpus),
+            "corpus_size": evaluated_corpus_size,
             "threshold_max_fp": 0.02,
+            "by_engine": by_engine,
         }
 
         return RuleSynthesisReport(
@@ -615,6 +840,7 @@ level: high
             generated_at=time.time(),
             rules=rules,
             validation_summary=summary,
+            benchmark_summary=summary,
         )
 
     def synthesize_live_session_yara(

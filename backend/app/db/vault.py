@@ -637,6 +637,18 @@ class ThreatVault:
         process_tree_nodes = build_process_tree(norm_events, network_sinks=norm_sinks)
 
         # Full rehydration bundle
+        # Analyst Notes (persist with full_bundle across directory pruning)
+        archived_notes: list[dict[str, Any]] = []
+        if hasattr(session, "session_dir") and session.session_dir.exists():
+            try:
+                from ..telemetry.annotations import load_notes
+                archived_notes = [
+                    n.to_dict()
+                    for n in load_notes(session.session_dir, session_id=session.session_id)
+                ]
+            except Exception:
+                archived_notes = []
+
         full_bundle = {
             "session_id": session.session_id,
             "sample_name": sample_name,
@@ -672,6 +684,7 @@ class ThreatVault:
                 if getattr(session, "honey_vault", None) and hasattr(session.honey_vault, "get_summary")
                 else {}
             ),
+            "notes": archived_notes,
             "static_analysis": (
                 session.static_result.to_dict()
                 if getattr(session, "static_result", None) and hasattr(session.static_result, "to_dict")
@@ -918,6 +931,39 @@ class ThreatVault:
             if not row:
                 return None
             return self._row_to_entry(row, include_bundle=include_bundle)
+
+    def get_entry_notes(self, session_id: str) -> list[dict[str, Any]]:
+        """Retrieve archived analyst notes from full_bundle for a vaulted session."""
+        entry = self.get_entry(session_id, include_bundle=True)
+        if not entry or not isinstance(entry.full_bundle, dict):
+            return []
+        notes = entry.full_bundle.get("notes")
+        return list(notes) if isinstance(notes, list) else []
+
+    def sync_entry_notes(self, session_id: str, notes: list[dict[str, Any]]) -> bool:
+        """Synchronize analyst notes into an archived session's full_bundle."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT full_bundle FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return False
+            bundle: dict[str, Any] = {}
+            raw = row["full_bundle"]
+            if raw:
+                try:
+                    loaded = json.loads(raw)
+                    if isinstance(loaded, dict):
+                        bundle = loaded
+                except Exception:
+                    bundle = {}
+            bundle["notes"] = notes
+            conn.execute(
+                "UPDATE sessions SET full_bundle = ? WHERE session_id = ?",
+                (json.dumps(bundle), session_id),
+            )
+            return True
 
     def delete_entry(self, session_id: str) -> bool:
         """Delete an archived session record from the vault."""
