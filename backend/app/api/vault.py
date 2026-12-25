@@ -17,7 +17,13 @@ from ..db.audit import AuditLogger
 from ..db.vault import ThreatVault
 from ..db.vault_search import get_session_cross_pivots, search_vault_cross_pivots
 from ..integrations.webhooks import WebhookDispatcher
-from ..reporting.case_bundle import import_case_bundle, verify_case_bundle
+from ..reporting.case_bundle import (
+    MAX_BUNDLE_UPLOAD_BYTES,
+    import_case_bundle,
+    resolve_contained_path,
+    validate_safe_session_id,
+    verify_case_bundle,
+)
 
 logger = logging.getLogger("malvim.api.vault")
 
@@ -26,6 +32,16 @@ router = APIRouter(
     tags=["vault"],
     dependencies=[Depends(require_analyst)],
 )
+
+
+def _validated_session_dir(session_id: str) -> tuple[str, Path]:
+    """Validate session_id syntax and resolve its directory strictly inside SESSIONS_DIR."""
+    try:
+        clean_id = validate_safe_session_id(session_id)
+        session_dir = resolve_contained_path(settings.SESSIONS_DIR, clean_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return clean_id, session_dir
 
 
 class WebhookTriggerRequest(BaseModel):
@@ -196,28 +212,29 @@ async def get_vault_session_sample(session_id: str) -> Response:
                 )
 
     # 2. Check ThreatVault record
+    clean_sid, session_dir = _validated_session_dir(session_id)
     vault = ThreatVault.get_instance()
-    entry = vault.get_entry(session_id, include_bundle=True)
+    entry = vault.get_entry(clean_sid, include_bundle=True)
     sample_name = entry.sample_name if entry else "sample.bin"
 
     # 3. Check session directory on disk
-    session_dir = settings.SESSIONS_DIR / session_id
     if session_dir.exists() and session_dir.is_dir():
         # Check by known sample_name
-        if sample_name:
-            target_file = session_dir / sample_name
+        safe_sample_name = Path(sample_name).name if sample_name else ""
+        if safe_sample_name:
+            target_file = resolve_contained_path(session_dir, safe_sample_name)
             if target_file.is_file():
                 return FileResponse(
                     path=target_file,
                     media_type="application/octet-stream",
-                    filename=sample_name,
+                    filename=safe_sample_name,
                 )
 
         # Enumerate candidate sample files in session_dir
         ignored_names = {
             "report.json", "report.html", "events.parquet", "network.parquet",
             "events.json", "network.json", "dns.log", "traffic.pcap", "screenshot.png",
-            "qemu.log", "console.log", "mitre.json", "verdict.json",
+            "qemu.log", "console.log", "mitre.json", "verdict.json", "notes.json",
         }
         for f in session_dir.iterdir():
             if f.is_file() and f.name not in ignored_names:
@@ -229,16 +246,24 @@ async def get_vault_session_sample(session_id: str) -> Response:
                     )
 
     # 4. Check if sample is archived inside .openware bundle
-    openware_bundle = session_dir / f"{session_id}.openware"
+    openware_bundle = session_dir / f"{clean_sid}.openware"
     if openware_bundle.exists() and openware_bundle.is_file():
         import tarfile
         try:
             with tarfile.open(openware_bundle, "r:gz") as tf:
                 for member in tf.getmembers():
+                    if not member.isfile() or member.issym() or member.islnk():
+                        continue
+                    if ".." in member.name.split("/") or member.name.startswith("/"):
+                        continue
                     if member.name.startswith("sample/") or member.name == sample_name:
+                        if member.size < 0 or member.size > MAX_BUNDLE_UPLOAD_BYTES:
+                            continue
                         extracted = tf.extractfile(member)
                         if extracted:
-                            data = extracted.read()
+                            data = extracted.read(MAX_BUNDLE_UPLOAD_BYTES + 1)
+                            if len(data) > MAX_BUNDLE_UPLOAD_BYTES:
+                                continue
                             base_name = Path(member.name).name or sample_name
                             return Response(
                                 content=data,
@@ -305,22 +330,22 @@ async def delete_vault_session(
 ) -> dict[str, Any]:
     """Remove a detonation session record from the Threat Vault and clean up on-disk telemetry."""
     import shutil
+    clean_sid, session_dir = _validated_session_dir(session_id)
     vault = ThreatVault.get_instance()
-    success = vault.delete_entry(session_id)
+    success = vault.delete_entry(clean_sid)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Detonation record {session_id} not found",
+            detail=f"Detonation record {clean_sid} not found",
         )
-    # Also clean up on-disk session directory if present
-    session_dir = settings.SESSIONS_DIR / session_id
+    # Also clean up on-disk session directory if present (strictly contained in SESSIONS_DIR)
     if session_dir.exists() and session_dir.is_dir():
         try:
             shutil.rmtree(session_dir)
         except Exception as exc:
             logger.warning("Could not delete session directory %s: %s", session_dir, exc)
 
-    return {"status": "deleted", "session_id": session_id}
+    return {"status": "deleted", "session_id": clean_sid}
 
 
 class BatchDeleteRequest(BaseModel):
@@ -344,9 +369,15 @@ async def batch_delete_vault_sessions(
     failed: list[str] = []
 
     for sid in req.session_ids:
-        if vault.delete_entry(sid):
-            deleted.append(sid)
-            s_dir = settings.SESSIONS_DIR / sid
+        try:
+            clean_sid = validate_safe_session_id(sid)
+            s_dir = resolve_contained_path(settings.SESSIONS_DIR, clean_sid)
+        except ValueError:
+            failed.append(sid)
+            continue
+
+        if vault.delete_entry(clean_sid):
+            deleted.append(clean_sid)
             if s_dir.exists() and s_dir.is_dir():
                 try:
                     shutil.rmtree(s_dir)
@@ -380,8 +411,20 @@ async def batch_export_vault_sessions(req: BatchExportRequest) -> Response:
         manifest_entries: list[dict[str, Any]] = []
 
         for sid in req.session_ids:
-            entry = vault.get_entry(sid, include_bundle=True)
-            session_dir = settings.SESSIONS_DIR / sid
+            try:
+                clean_sid = validate_safe_session_id(sid)
+                session_dir = resolve_contained_path(settings.SESSIONS_DIR, clean_sid)
+            except ValueError:
+                manifest_entries.append({
+                    "session_id": str(sid),
+                    "sample_name": "invalid",
+                    "verdict_severity": "INVALID",
+                    "verdict_score": 0,
+                    "bundled": False,
+                })
+                continue
+
+            entry = vault.get_entry(clean_sid, include_bundle=True)
 
             # 1. If on-disk session directory exists, pack .openware bundle
             bundle_packed = False
@@ -566,17 +609,54 @@ async def trigger_vault_webhook(
 
 @router.post("/import/bundle")
 async def import_openware_bundle(
+    request: Request,
     file: UploadFile = File(..., description="OpenWare case bundle archive (.openware)"),
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Upload, cryptographically verify, and import a portable .openware case bundle."""
+    client_ip = request.client.host if request.client else ""
+
+    def _audit_import(action: str, status_code: int, session_id_tag: str = "") -> None:
+        try:
+            endpoint = "/api/v1/vault/import/bundle"
+            if session_id_tag:
+                endpoint = f"{endpoint}?session_id={session_id_tag}"
+            AuditLogger.get_instance().log(
+                user_id=user.user_id,
+                role=user.role,
+                action=action,
+                endpoint=endpoint,
+                status_code=status_code,
+                ip_address=client_ip,
+            )
+        except Exception as log_err:
+            logger.debug("Failed logging import audit event: %s", log_err)
+
     if not (file.filename and (file.filename.endswith(".openware") or file.filename.endswith(".tar.gz"))):
+        _audit_import("import_case_bundle_rejected", 400)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file must have a .openware or .tar.gz extension",
         )
 
-    content = await file.read()
+    chunks: list[bytes] = []
+    total_size = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > MAX_BUNDLE_UPLOAD_BYTES:
+            _audit_import("import_case_bundle_rejected_oversize", 413)
+            raise HTTPException(
+                status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                detail=f"Case bundle upload exceeds maximum allowed size ({MAX_BUNDLE_UPLOAD_BYTES} bytes)",
+            )
+        chunks.append(chunk)
+
+    content = b"".join(chunks)
     if not content:
+        _audit_import("import_case_bundle_rejected", 400)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
 
     with tempfile.NamedTemporaryFile("wb", suffix=".openware", delete=False) as tmp_file:
@@ -591,11 +671,14 @@ async def import_openware_bundle(
             sessions_dir=sessions_dir,
             vault_db_path=settings.VAULT_DB_PATH,
         )
+        _audit_import("import_case_bundle", 200, str(result.get("session_id", "")))
         return result
     except ValueError as val_err:
+        _audit_import("import_case_bundle_rejected", 400)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
     except Exception as exc:
         logger.exception("Failed to import .openware case bundle: %s", exc)
+        _audit_import("import_case_bundle_error", 500)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bundle import error: {exc}")
     finally:
         try:

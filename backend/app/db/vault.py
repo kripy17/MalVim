@@ -776,26 +776,46 @@ class ThreatVault:
         now_iso = datetime.now(timezone.utc).isoformat()
 
         session_id = report_data.get("session_id", f"sess_{int(now)}")
-        sample = report_data.get("sample", {})
+        sample = report_data.get("sample") or {}
         sample_name = sample.get("name", "sample.bin")
-        hashes = sample.get("hashes", {})
+        hashes = sample.get("hashes") or {}
         sample_sha256 = hashes.get("sha256", f"sim_{session_id[:16]}")
         sample_md5 = hashes.get("md5", "")
         sample_size = sample.get("size_bytes", 0)
-        os_prof = sample.get("os_profile", "linux_alpine")
+        os_prof = str(report_data.get("os_profile") or sample.get("os_profile") or "linux_alpine")
 
-        verdict_data = report_data.get("verdict", {})
+        verdict_data = report_data.get("verdict") or {}
         score = verdict_data.get("score", 0)
         severity = str(verdict_data.get("verdict", "CLEAN")).upper()
         confidence = verdict_data.get("confidence", 1.0)
-        detected_signatures = list(verdict_data.get("detectedSignatures", []))
-        mitre_techs = list(verdict_data.get("mitreTechniques", []))
-        detected_rat = verdict_data.get("extractedConfigs", {}).get("family", "")
+        detected_signatures = list(
+            verdict_data.get("detectedSignatures") or verdict_data.get("detected_signatures") or []
+        )
+        mitre_techs = list(
+            verdict_data.get("mitreTechniques") or verdict_data.get("mitre_techniques") or []
+        )
+        ext_cfg = verdict_data.get("extractedConfigs") or verdict_data.get("extracted_configs") or {}
+        detected_rat = str(ext_cfg.get("family") or "") if isinstance(ext_cfg, dict) else ""
 
-        iocs = report_data.get("iocs", {})
-        events = report_data.get("timeline", [])
-        kfs = report_data.get("keyframes", [])
-        sinks = report_data.get("network_sinks", [])
+        iocs = report_data.get("iocs") or {}
+        events = (
+            report_data.get("events")
+            if isinstance(report_data.get("events"), list)
+            else (report_data.get("timeline") or [])
+        )
+        timeline = (
+            report_data.get("timeline")
+            if isinstance(report_data.get("timeline"), list)
+            else list(events)
+        )
+        notes = report_data.get("notes") if isinstance(report_data.get("notes"), list) else []
+        kfs = report_data.get("keyframes") or []
+        sinks = report_data.get("network_sinks") or []
+
+        normalized_bundle = dict(report_data)
+        normalized_bundle["events"] = list(events)
+        normalized_bundle["timeline"] = list(timeline)
+        normalized_bundle["notes"] = list(notes)
 
         entry = VaultEntry(
             session_id=session_id,
@@ -818,7 +838,7 @@ class ThreatVault:
             events_count=len(events),
             network_sinks_count=len(sinks),
             keyframes_count=len(kfs),
-            full_bundle=report_data,
+            full_bundle=normalized_bundle,
         )
 
         with self._connect() as conn:
@@ -856,7 +876,7 @@ class ThreatVault:
                     json.dumps(entry.full_bundle),
                 ),
             )
-            self._index_session_iocs_and_similarity(conn, entry, report_data)
+            self._index_session_iocs_and_similarity(conn, entry, normalized_bundle)
         return entry
 
     def list_entries(

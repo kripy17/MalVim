@@ -102,7 +102,7 @@ export const VaultView: React.FC = () => {
     try {
       const res = await fetch('/api/v1/vault?limit=100');
       if (!res.ok) return;
-      const data = await res.json();
+      const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
       if (!data || !Array.isArray(data.entries)) return;
       const loaded: VaultSessionEntry[] = data.entries.map((item: any) => {
         const rawEnv = (item.os_profile || '').toLowerCase();
@@ -196,7 +196,7 @@ export const VaultView: React.FC = () => {
     try {
       const res = await fetch(`/api/v1/vault/${entry.session_id}`);
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         rehydrateSession(data);
         navigate(`/sandbox?session=${entry.session_id}`);
         return;
@@ -228,7 +228,7 @@ export const VaultView: React.FC = () => {
     try {
       const res = await fetch('/api/v1/vault?limit=200');
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -258,7 +258,7 @@ export const VaultView: React.FC = () => {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
       if (res.ok && data.success) {
         showToast(`✓ Case bundle verified (${data.files_extracted?.length || 0} files): ${data.session_id}`);
         await fetchSessions();
@@ -303,15 +303,18 @@ export const VaultView: React.FC = () => {
     navigate(`/differential?session_a=${encodeURIComponent(idA)}&session_b=${encodeURIComponent(idB)}`);
   };
 
-  const handleExportSingleBundle = (e: React.MouseEvent, sessionId: string) => {
+  const handleExportSingleBundle = async (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation();
     showToast(`Exporting case bundle for ${sessionId}...`);
-    const link = document.createElement('a');
-    link.href = `/api/v1/sessions/${sessionId}/export/bundle`;
-    link.download = `${sessionId}.openware`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadAuthenticatedUrl(
+        `/api/v1/sessions/${encodeURIComponent(sessionId)}/export/bundle`,
+        `${sessionId}.openware`
+      );
+      showToast(`✓ Exported case bundle: ${sessionId}.openware`);
+    } catch (err: any) {
+      showToast(`✗ Export failed: ${err?.message || 'Bundle export failed'}`);
+    }
   };
 
   const handleExportSelectedBundles = async () => {
@@ -337,15 +340,13 @@ export const VaultView: React.FC = () => {
         URL.revokeObjectURL(url);
         showToast(`✓ Batch export completed: ${ids.length} bundle(s) downloaded`);
       } else {
-        // Fallback individual download
+        // Fallback authenticated individual downloads
         for (let i = 0; i < ids.length; i++) {
           const sid = ids[i];
-          const link = document.createElement('a');
-          link.href = `/api/v1/sessions/${sid}/export/bundle`;
-          link.download = `${sid}.openware`;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
+          await downloadAuthenticatedUrl(
+            `/api/v1/sessions/${encodeURIComponent(sid)}/export/bundle`,
+            `${sid}.openware`
+          );
           if (i < ids.length - 1) {
             await new Promise((r) => setTimeout(r, 200));
           }
@@ -462,7 +463,7 @@ export const VaultView: React.FC = () => {
         }),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         showToast(`✓ Prune complete: removed ${data.pruned_sessions_count} session(s), ${data.pruned_orphans_count} orphan dir(s)`);
         setShowPruneModal(false);
         await fetchSessions();
@@ -631,7 +632,7 @@ export const VaultView: React.FC = () => {
     try {
       const res = await fetch('/api/v1/sessions/detonate', { method: 'POST', body: formData });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         switchSession(
           data.session_id,
           {
@@ -756,6 +757,7 @@ export const VaultView: React.FC = () => {
           >
             <span>📦 Import Case (.openware)</span>
             <input
+              id="input-import-bundle"
               type="file"
               accept=".openware,.tar.gz"
               className="hidden"
@@ -1434,6 +1436,7 @@ export const VaultView: React.FC = () => {
                   <span>🔍 Intel</span>
                 </button>
                 <button
+                  id={`btn-export-bundle-${entry.session_id}`}
                   onClick={(e) => handleExportSingleBundle(e, entry.session_id)}
                   className="px-1.5 py-0.5 text-[10px] bg-cyan-950/40 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 rounded font-mono cursor-pointer transition-colors"
                   title="Export signed .openware case bundle archive"

@@ -11,6 +11,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import tarfile
 import tempfile
 import time
@@ -26,6 +27,81 @@ from ..telemetry.models import GuestEvent, NetworkSinkEntry
 logger = logging.getLogger("malvim.reporting.case_bundle")
 
 BUNDLE_VERSION = "1.0"
+SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+MAX_BUNDLE_UPLOAD_BYTES = 128 * 1024 * 1024
+MAX_BUNDLE_MEMBER_BYTES = 128 * 1024 * 1024
+MAX_BUNDLE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+
+
+def validate_safe_session_id(session_id: Any, *, field_name: str = "session_id") -> str:
+    """Validate that a session identifier contains no path separators, traversal segments, or unsafe characters."""
+    if not isinstance(session_id, str) or not SAFE_SESSION_ID_RE.fullmatch(session_id):
+        raise ValueError(f"Unsafe or invalid {field_name}: {session_id!r}")
+    return session_id
+
+
+def resolve_contained_path(base_dir: Path, *parts: str) -> Path:
+    """Resolve a child path strictly inside base_dir, rejecting any traversal escape."""
+    base_resolved = Path(base_dir).resolve()
+    target_resolved = base_resolved.joinpath(*parts).resolve()
+    if target_resolved == base_resolved or not target_resolved.is_relative_to(base_resolved):
+        raise ValueError(f"Path traversal detected outside {base_resolved}: {parts!r}")
+    return target_resolved
+
+
+def _validate_tar_member_name(name: str) -> str:
+    """Validate and normalize a tar member relative POSIX path, rejecting traversal or special names."""
+    if not isinstance(name, str) or not name or "\x00" in name or "\\" in name:
+        raise ValueError(f"Path traversal detected in archive entry: {name!r}")
+    if name.startswith("/") or (len(name) >= 2 and name[1] == ":"):
+        raise ValueError(f"Path traversal detected in archive entry: {name!r}")
+    parts = name.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        raise ValueError(f"Path traversal detected in archive entry: {name!r}")
+    return "/".join(parts)
+
+
+def _check_tar_member_safe(member: tarfile.TarInfo) -> tuple[bool, str]:
+    """Ensure a tar member is strictly a regular file (never symlink, hardlink, FIFO, device, or dir)."""
+    if member.issym() or member.islnk():
+        return False, f"Unsafe symlink or hardlink detected in archive entry: {member.name}"
+    if not member.isfile():
+        return False, f"Non-regular file member rejected in archive entry: {member.name}"
+    return True, ""
+
+
+def _read_bounded_member_bytes(
+    tar: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    remaining_budget: int,
+    max_member_bytes: int | None = None,
+) -> bytes:
+    """Read a regular tar member cleanly while enforcing per-member and total uncompressed byte budgets."""
+    member_limit = MAX_BUNDLE_MEMBER_BYTES if max_member_bytes is None else max_member_bytes
+    effective_limit = min(member_limit, remaining_budget)
+    if member.size < 0 or member.size > effective_limit:
+        raise ValueError(
+            f"Archive entry {member.name} exceeds allowed uncompressed size limit "
+            f"({member.size} > {effective_limit} bytes)"
+        )
+
+    extracted_f = tar.extractfile(member)
+    if not extracted_f:
+        raise ValueError(f"Failed to read archive entry: {member.name}")
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = extracted_f.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > effective_limit:
+            raise ValueError(
+                f"Archive entry {member.name} exceeded uncompressed size limit ({effective_limit} bytes)"
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _compute_sha256(path: Path) -> str:
@@ -185,7 +261,7 @@ def verify_case_bundle(
     bundle_path: Path,
     secret_key: str | None = None,
 ) -> tuple[bool, dict[str, Any], list[str]]:
-    """Verifies internal SHA-256 digests and HMAC signature of a .openware bundle.
+    """Verifies internal SHA-256 digests, member safety, size limits, and HMAC signature of a .openware bundle.
 
     Returns:
         (is_valid: bool, manifest: dict, errors: list[str])
@@ -196,23 +272,65 @@ def verify_case_bundle(
 
     errors: list[str] = []
     manifest: dict[str, Any] = {}
+    remaining_budget = MAX_BUNDLE_UNCOMPRESSED_BYTES
 
     try:
         with tarfile.open(bundle_path, "r:gz") as tar:
-            # 1. Read and parse manifest.json
-            try:
-                manifest_member = tar.getmember("manifest.json")
-                f = tar.extractfile(manifest_member)
-                if not f:
-                    return False, {}, ["manifest.json could not be extracted"]
-                manifest = json.loads(f.read().decode("utf-8"))
-            except KeyError:
+            all_members = tar.getmembers()
+            tar_members: dict[str, tarfile.TarInfo] = {}
+            manifest_member: tarfile.TarInfo | None = None
+
+            # 0. Pre-scan all members for symlinks/hardlinks/non-regular entries, duplicates, and traversal
+            for member in all_members:
+                is_safe_type, type_err = _check_tar_member_safe(member)
+                if not is_safe_type:
+                    errors.append(type_err)
+                    continue
+
+                try:
+                    clean_name = _validate_tar_member_name(member.name)
+                except ValueError as path_err:
+                    errors.append(str(path_err))
+                    continue
+
+                if clean_name == "manifest.json":
+                    if manifest_member is not None:
+                        errors.append("Duplicate manifest.json entry in archive")
+                    else:
+                        manifest_member = member
+                    continue
+
+                if clean_name in tar_members:
+                    errors.append(f"Duplicate archive entry rejected: {clean_name}")
+                    continue
+                tar_members[clean_name] = member
+
+            if manifest_member is None:
+                if errors:
+                    return False, {}, errors
                 return False, {}, ["manifest.json is missing from case bundle"]
+
+            # 1. Read and parse manifest.json with bounded budget
+            try:
+                manifest_bytes = _read_bounded_member_bytes(tar, manifest_member, remaining_budget)
+                remaining_budget -= len(manifest_bytes)
+                manifest = json.loads(manifest_bytes.decode("utf-8"))
+                if not isinstance(manifest, dict):
+                    return False, {}, ["Corrupted manifest.json: root must be a JSON object"]
             except Exception as exc:
                 return False, {}, [f"Corrupted manifest.json: {exc}"]
 
+            # Validate manifest session_id strictly
+            try:
+                validate_safe_session_id(manifest.get("session_id"), field_name="manifest.session_id")
+            except ValueError as sid_err:
+                errors.append(str(sid_err))
+
             # 2. Verify signature
             files_map = manifest.get("files", {})
+            if not isinstance(files_map, dict):
+                return False, manifest, errors + ["Invalid manifest.json: 'files' must be an object"]
+
             recorded_sig = manifest.get("signature", "")
             sk = secret_key or settings.BUNDLE_SIGNING_KEY
             expected_sig = _compute_manifest_signature(files_map, sk)
@@ -220,34 +338,33 @@ def verify_case_bundle(
             if recorded_sig != expected_sig:
                 errors.append(f"HMAC Signature mismatch: expected {expected_sig[:8]}..., got {recorded_sig[:8]}...")
 
-            # 3. Check every file listed in manifest matches archive contents
-            tar_members = {m.name: m for m in tar.getmembers() if m.name != "manifest.json"}
-
+            # 3. Check every file listed in manifest matches archive contents & stays within budget
             for rel_name, meta in files_map.items():
-                if rel_name not in tar_members:
+                try:
+                    clean_rel = _validate_tar_member_name(rel_name)
+                except ValueError as rel_err:
+                    errors.append(str(rel_err))
+                    continue
+
+                if clean_rel not in tar_members:
                     errors.append(f"Missing file in archive: {rel_name}")
                     continue
 
-                member = tar_members[rel_name]
-                # Guard against path traversal
-                clean_name = os.path.normpath(member.name)
-                if clean_name.startswith("/") or clean_name.startswith("../") or ".." in clean_name.split(os.sep):
-                    errors.append(f"Path traversal detected in archive entry: {member.name}")
+                member = tar_members[clean_rel]
+                try:
+                    content = _read_bounded_member_bytes(tar, member, remaining_budget)
+                    remaining_budget -= len(content)
+                except ValueError as size_err:
+                    errors.append(str(size_err))
                     continue
 
-                extracted_f = tar.extractfile(member)
-                if not extracted_f:
-                    errors.append(f"Failed to read archive entry: {rel_name}")
-                    continue
-
-                content = extracted_f.read()
                 actual_sha = _compute_bytes_sha256(content)
-                expected_sha = meta.get("sha256", "")
+                expected_sha = meta.get("sha256", "") if isinstance(meta, dict) else ""
 
                 if actual_sha != expected_sha:
                     errors.append(f"SHA-256 digest mismatch for {rel_name}: expected {expected_sha}, got {actual_sha}")
 
-            # Check for undeclared files in tar
+            # 4. Check for undeclared files in tar
             for m_name in tar_members:
                 if m_name not in files_map:
                     errors.append(f"Undeclared file present in bundle: {m_name}")
@@ -271,43 +388,66 @@ def import_case_bundle(
     if not is_valid:
         raise ValueError(f"Case bundle validation failed: {'; '.join(errors)}")
 
-    session_id = manifest.get("session_id")
-    if not session_id:
-        raise ValueError("Invalid manifest: missing session_id")
-
-    dest_dir = Path(sessions_dir) / session_id
+    session_id = validate_safe_session_id(manifest.get("session_id"), field_name="manifest.session_id")
+    dest_dir = resolve_contained_path(Path(sessions_dir), session_id)
     dest_dir.mkdir(parents=True, exist_ok=True)
 
+    files_map = manifest.get("files", {})
+    allowed_names = {"manifest.json"} | (set(files_map.keys()) if isinstance(files_map, dict) else set())
+    remaining_budget = MAX_BUNDLE_UNCOMPRESSED_BYTES
+    seen_names: set[str] = set()
     extracted_files: list[str] = []
+
     with tarfile.open(bundle_path, "r:gz") as tar:
         for member in tar.getmembers():
-            # Security: Prevent directory traversal
-            clean_name = os.path.normpath(member.name)
-            if clean_name.startswith("/") or clean_name.startswith("../") or ".." in clean_name.split(os.sep):
-                raise ValueError(f"Dangerous file path in bundle: {member.name}")
+            is_safe_type, type_err = _check_tar_member_safe(member)
+            if not is_safe_type:
+                raise ValueError(type_err)
 
-            target_path = dest_dir / clean_name
+            clean_name = _validate_tar_member_name(member.name)
+            if clean_name in seen_names:
+                raise ValueError(f"Duplicate archive entry rejected: {clean_name}")
+            seen_names.add(clean_name)
+
+            if clean_name not in allowed_names:
+                raise ValueError(f"Undeclared file present in bundle: {clean_name}")
+
+            target_path = resolve_contained_path(dest_dir, clean_name)
+            data = _read_bounded_member_bytes(tar, member, remaining_budget)
+            remaining_budget -= len(data)
+
             target_path.parent.mkdir(parents=True, exist_ok=True)
-
-            if member.isfile():
-                f_in = tar.extractfile(member)
-                if f_in:
-                    target_path.write_bytes(f_in.read())
-                    extracted_files.append(clean_name)
+            target_path.write_bytes(data)
+            extracted_files.append(clean_name)
 
     # Re-index into Threat Vault if report.json was extracted
     report_file = dest_dir / "report.json"
+    notes_file = dest_dir / "notes.json"
     vault_entry = None
     if report_file.exists():
         try:
             report_data = json.loads(report_file.read_text(encoding="utf-8"))
-            html_file = dest_dir / "report.html"
-            vault = ThreatVault.get_instance(db_path=vault_db_path)
-            vault_entry = vault.archive_report_data(
-                report_data,
-                html_path=str(html_file) if html_file.exists() else "",
-                json_path=str(report_file),
-            )
+            if isinstance(report_data, dict):
+                if notes_file.exists() and notes_file.is_file():
+                    try:
+                        raw_notes = json.loads(notes_file.read_text(encoding="utf-8"))
+                        if isinstance(raw_notes, list):
+                            report_data["notes"] = raw_notes
+                        elif isinstance(raw_notes, dict) and isinstance(raw_notes.get("notes"), list):
+                            report_data["notes"] = raw_notes["notes"]
+                    except Exception as note_exc:
+                        logger.warning("Could not parse notes.json during bundle import: %s", note_exc)
+
+                if not isinstance(report_data.get("events"), list):
+                    report_data["events"] = list(report_data.get("timeline") or [])
+
+                html_file = dest_dir / "report.html"
+                vault = ThreatVault.get_instance(db_path=vault_db_path)
+                vault_entry = vault.archive_report_data(
+                    report_data,
+                    html_path=str(html_file) if html_file.exists() else "",
+                    json_path=str(report_file),
+                )
         except Exception as exc:
             logger.warning("Failed to auto-index imported bundle into Threat Vault: %s", exc)
 

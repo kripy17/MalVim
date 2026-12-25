@@ -3097,8 +3097,17 @@ async def export_session_case_bundle(
     user: User = Depends(require_analyst),
 ) -> Response:
     """Download a cryptographically signed, verifiable .openware case bundle archive."""
+    from ..reporting.case_bundle import validate_safe_session_id
+
+    try:
+        validate_safe_session_id(session_id)
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+
     manager = get_manager()
     session_dir, _ = _resolve_session_context(session_id, manager)
+    # Materialize any vault-stored analyst notes onto disk so exported bundles always include notes.json
+    _load_session_notes_with_vault(session_id, session_dir, materialize=True)
     bundle_path = build_case_bundle(session_dir, session_id)
     _audit_session_action(user, "export_bundle", f"/api/v1/sessions/{session_id}/export/bundle", 200)
     return FileResponse(
