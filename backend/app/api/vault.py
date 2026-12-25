@@ -500,9 +500,14 @@ async def prune_vault_endpoint(
 @router.post("/{session_id}/webhook")
 async def trigger_vault_webhook(
     session_id: str,
+    request: Request,
     req: WebhookTriggerRequest | None = None,
+    user: User = Depends(require_analyst),
 ) -> dict[str, Any]:
     """Manually test or dispatch SOAR/SIEM webhook notification for an archived session."""
+    from urllib.parse import urlparse
+    from ..integrations.soar_forwarders import _validate_url
+
     vault = ThreatVault.get_instance()
     entry = vault.get_entry(session_id, include_bundle=True)
     if not entry:
@@ -513,17 +518,49 @@ async def trigger_vault_webhook(
 
     target_url = req.webhook_url if req else None
     target_format = req.format_type if req else None
+    effective_url = (target_url or settings.WEBHOOK_URL or "").strip()
+    safe_host = (urlparse(effective_url).hostname or "unset") if effective_url else "unset"
+    audit_endpoint = f"/api/v1/vault/{session_id}/webhook?host={safe_host}"
 
-    success = await WebhookDispatcher.send_webhook(
-        entry=entry,
-        webhook_url=target_url,
-        format_type=target_format,
-    )
+    def _audit_webhook(action: str, code: int) -> None:
+        try:
+            AuditLogger.get_instance().log(
+                user_id=user.user_id if user else "analyst",
+                role=user.role if user else "analyst",
+                action=action,
+                endpoint=audit_endpoint,
+                status_code=code,
+                ip_address=request.client.host if request.client else "",
+            )
+        except Exception as log_err:
+            logger.debug("Failed logging webhook audit event: %s", log_err)
+
+    if not effective_url:
+        _audit_webhook("trigger_vault_webhook_invalid", 400)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook URL is required (or configure MALVIM_WEBHOOK_URL).",
+        )
+
+    try:
+        _validate_url(effective_url)
+        success = await WebhookDispatcher.send_webhook(
+            entry=entry,
+            webhook_url=target_url,
+            format_type=target_format,
+            raise_on_invalid=True,
+        )
+    except ValueError as val_err:
+        _audit_webhook("trigger_vault_webhook_blocked", 400)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+
+    _audit_webhook("trigger_vault_webhook", 200 if success else 502)
     return {
         "status": "delivered" if success else "failed",
         "session_id": session_id,
         "delivered": success,
-        "target_url": target_url or "configured_default",
+        "target_host": safe_host,
+        "target_url": safe_host if target_url else "configured_default",
     }
 
 

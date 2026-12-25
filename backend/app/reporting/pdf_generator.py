@@ -7,6 +7,7 @@ using headless Chromium / Playwright with ReportLab pure-python fallback.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
@@ -17,6 +18,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
+
+from .ioc_normalizer import (
+    normalize_dropped_artifacts,
+    normalize_mitre_techniques,
+    normalize_network_iocs,
+)
 
 logger = logging.getLogger("malvim.reporting.pdf")
 
@@ -142,19 +149,130 @@ def _normalize_report_data(report_data: dict[str, Any]) -> dict[str, Any]:
         confidence = 0.0
 
     iocs = report_data.get("iocs") if isinstance(report_data.get("iocs"), dict) else {}
-    mitre_techniques = (
-        verdict_info.get("mitreTechniques")
-        or iocs.get("mitre_techniques")
-        or []
-    )
+
+    # Normalize MITRE ATT&CK techniques across camelCase, snake_case, matrix, and string ID lists
+    mitre_rich_by_id: dict[str, dict[str, Any]] = {}
+    for candidate_list in (
+        verdict_info.get("mitreTechniques"),
+        verdict_info.get("mitre_matrix"),
+        verdict_info.get("mitre_techniques"),
+        iocs.get("mitre_techniques"),
+    ):
+        if isinstance(candidate_list, list):
+            for item in candidate_list:
+                if isinstance(item, dict):
+                    tid = _safe_str(item.get("id") or item.get("technique_id")).strip().upper()
+                    if tid and tid not in mitre_rich_by_id:
+                        mitre_rich_by_id[tid] = item
+
+    mitre_techniques: list[dict[str, Any]] = []
+    for tid, tname in normalize_mitre_techniques(
+        {
+            "mitreTechniques": list(
+                verdict_info.get("mitreTechniques")
+                or verdict_info.get("mitre_matrix")
+                or verdict_info.get("mitre_techniques")
+                or iocs.get("mitre_techniques")
+                or []
+            )
+        }
+    ):
+        rich = mitre_rich_by_id.get(tid, {})
+        mitre_techniques.append({
+            "id": tid,
+            "name": _safe_str(rich.get("name") or rich.get("technique_name") or tname, tid),
+            "tactic": _safe_str(rich.get("tactic"), "Behavioral Detection"),
+            "count": int(rich.get("count") or 1),
+            "confidence": float(rich.get("confidence") if rich.get("confidence") is not None else 0.85),
+        })
+
     process_tree = report_data.get("process_tree") or session_block.get("process_tree") or []
     network_sinks = report_data.get("network_sinks") or session_block.get("network_sinks") or []
-    dropped_artifacts = (
+    normalized_iocs = [
+        {
+            "type": n.ioc_type,
+            "value": n.value,
+            "protocol": n.protocol,
+            "context": n.context,
+        }
+        for n in normalize_network_iocs(report_data)
+    ]
+
+    raw_dropped = (
         report_data.get("dropped_artifacts")
         or session_block.get("dropped_artifacts")
         or iocs.get("files")
         or []
     )
+    dropped_artifacts = list(raw_dropped) if isinstance(raw_dropped, list) else []
+    if not dropped_artifacts:
+        for art in normalize_dropped_artifacts(report_data, primary_sha256=sha256):
+            dropped_artifacts.append({
+                "name": art.name,
+                "path": art.path or art.name,
+                "sha256": art.sha256,
+                "md5": art.md5,
+                "size_bytes": art.size_bytes,
+                "threat_verdict": "suspicious",
+            })
+
+    # Honey-Vault canary breaches (explicit field or reconstructed from timeline/events)
+    timeline_events = report_data.get("timeline") or report_data.get("events") or session_block.get("events") or []
+    raw_hv = report_data.get("honey_vault") or session_block.get("honey_vault") or {}
+    hv_breaches: list[dict[str, Any]] = []
+    if isinstance(raw_hv, dict) and isinstance(raw_hv.get("breaches"), list):
+        hv_breaches = [b for b in raw_hv["breaches"] if isinstance(b, dict)]
+    if not hv_breaches and isinstance(timeline_events, list):
+        seen_hv: set[str] = set()
+        for ev in timeline_events:
+            if not isinstance(ev, dict):
+                continue
+            tags = [str(t).lower() for t in (ev.get("tags") or [])]
+            act = str(ev.get("action") or "").lower()
+            if "honey_vault:breached" in tags or act in ("honeytoken_exfiltration", "honey_vault_breach"):
+                actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else {}
+                target = ev.get("target") if isinstance(ev.get("target"), dict) else {}
+                decoy = _safe_str(target.get("path") or target.get("details", {}).get("decoy_path"), "")
+                key = f"{actor.get('pid')}:{decoy}:{act}"
+                if key not in seen_hv:
+                    seen_hv.add(key)
+                    hv_breaches.append({
+                        "decoy_path": decoy or "honey_vault_decoy",
+                        "actor_pid": actor.get("pid", 0),
+                        "actor_exe": actor.get("exe", "unknown"),
+                        "severity": _safe_str(ev.get("severity"), "critical"),
+                    })
+    honey_vault = {
+        "breached": bool((isinstance(raw_hv, dict) and raw_hv.get("breached")) or hv_breaches),
+        "breaches": hv_breaches,
+    }
+
+    # Ransomware / Canary alerts (explicit field or reconstructed from timeline/events)
+    raw_ransom = report_data.get("ransomware_alerts") or session_block.get("ransomware_alerts") or []
+    ransomware_alerts: list[dict[str, Any]] = [r for r in raw_ransom if isinstance(r, dict)] if isinstance(raw_ransom, list) else []
+    if not ransomware_alerts and isinstance(timeline_events, list):
+        seen_ran: set[str] = set()
+        for ev in timeline_events:
+            if not isinstance(ev, dict):
+                continue
+            tags = [str(t).lower() for t in (ev.get("tags") or [])]
+            act = str(ev.get("action") or "").lower()
+            if act == "ransomware_canary_tripped" or "data_encrypted" in tags or "ransomware" in tags:
+                actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else {}
+                target = ev.get("target") if isinstance(ev.get("target"), dict) else {}
+                details = target.get("details") if isinstance(target.get("details"), dict) else {}
+                t_path = _safe_str(target.get("path"), "")
+                key = f"{act}:{t_path}"
+                if key not in seen_ran:
+                    seen_ran.add(key)
+                    ransomware_alerts.append({
+                        "action": act or "ransomware_alert",
+                        "path": t_path or "canary_file",
+                        "pid": actor.get("pid", 0),
+                        "exe": actor.get("exe", "unknown"),
+                        "reason": _safe_str(details.get("reason") or details.get("rule"), "Ransomware canary modification detected"),
+                    })
+
     score_breakdown = list(verdict_info.get("score_breakdown") or [])
     if not score_breakdown and score > 0:
         detected_sigs = verdict_info.get("detectedSignatures") or []
@@ -163,11 +281,7 @@ def _normalize_report_data(report_data: dict[str, Any]) -> dict[str, Any]:
             if detected_sigs
             else f"Archive/heuristic composite threat score {score}/100 ({verdict})"
         )
-        lead_tid = (
-            _safe_str(mitre_techniques[0].get("id"), "-")
-            if mitre_techniques and isinstance(mitre_techniques[0], dict)
-            else "-"
-        )
+        lead_tid = _safe_str(mitre_techniques[0].get("id"), "-") if mitre_techniques else "-"
         score_breakdown = [
             {
                 "rule": f"Composite Verdict ({verdict})",
@@ -195,7 +309,10 @@ def _normalize_report_data(report_data: dict[str, Any]) -> dict[str, Any]:
         "mitre_techniques": mitre_techniques,
         "flat_processes": _flatten_process_tree(process_tree),
         "network_sinks": network_sinks,
+        "normalized_iocs": normalized_iocs,
         "dropped_artifacts": dropped_artifacts,
+        "honey_vault": honey_vault,
+        "ransomware_alerts": ransomware_alerts,
         "score_breakdown": score_breakdown,
         "notes": report_data.get("notes") or report_data.get("analyst_notes") or [],
     }
@@ -310,6 +427,57 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
         """)
     net_table = "".join(net_rows) or "<tr><td colspan='6' class='empty-cell'>No outbound network interceptions or DNS queries observed.</td></tr>"
 
+    normalized_iocs = norm.get("normalized_iocs", [])
+    norm_ioc_rows = []
+    for item in normalized_iocs:
+        itype = html.escape(_safe_str(item.get("type"), "domain").upper())
+        ival = html.escape(_safe_str(item.get("value"), "-"))
+        iproto = html.escape(_safe_str(item.get("protocol"), "TCP"))
+        ictx = html.escape(_safe_str(item.get("context"), "-"))
+        norm_ioc_rows.append(f"""
+        <tr>
+          <td><span class="badge-tag">{itype}</span></td>
+          <td class="mono"><strong>{ival}</strong></td>
+          <td class="mono">{iproto}</td>
+          <td class="text-sm">{ictx}</td>
+        </tr>
+        """)
+    norm_ioc_table = "".join(norm_ioc_rows) or "<tr><td colspan='4' class='empty-cell'>No external network IOCs normalized from telemetry.</td></tr>"
+
+    hv_data = norm.get("honey_vault", {})
+    hv_breaches = hv_data.get("breaches", []) if isinstance(hv_data, dict) else []
+    hv_rows = []
+    for b in hv_breaches:
+        decoy = html.escape(_safe_str(b.get("decoy_path") or b.get("path"), "-"))
+        actor_pid = html.escape(_safe_str(b.get("actor_pid") or b.get("pid"), "-"))
+        actor_exe = html.escape(_safe_str(b.get("actor_exe") or b.get("exe"), "unknown"))
+        sev = html.escape(_safe_str(b.get("severity"), "critical").upper())
+        hv_rows.append(f"""
+        <tr>
+          <td><span class="badge-mini" style="background:#dc2626;">{sev}</span></td>
+          <td class="mono"><strong>{decoy}</strong></td>
+          <td class="mono">PID {actor_pid} ({actor_exe})</td>
+        </tr>
+        """)
+    hv_table = "".join(hv_rows) or "<tr><td colspan='3' class='empty-cell'>No Honey-Vault decoy credentials accessed.</td></tr>"
+
+    ransom_list = norm.get("ransomware_alerts", [])
+    ransom_rows = []
+    for r in ransom_list:
+        r_path = html.escape(_safe_str(r.get("path"), "-"))
+        r_pid = html.escape(_safe_str(r.get("pid"), "-"))
+        r_exe = html.escape(_safe_str(r.get("exe"), "unknown"))
+        r_reason = html.escape(_safe_str(r.get("reason") or r.get("action"), "Ransomware canary triggered"))
+        ransom_rows.append(f"""
+        <tr>
+          <td><span class="badge-mini" style="background:#dc2626;">RANSOMWARE</span></td>
+          <td class="mono"><strong>{r_path}</strong></td>
+          <td class="mono">PID {r_pid} ({r_exe})</td>
+          <td class="text-sm">{r_reason}</td>
+        </tr>
+        """)
+    ransom_table = "".join(ransom_rows) or "<tr><td colspan='4' class='empty-cell'>No ransomware encryption or canary tampering detected.</td></tr>"
+
     dropped_artifacts = norm["dropped_artifacts"]
     dropped_rows = []
     for art in dropped_artifacts:
@@ -389,6 +557,18 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
       }}
       .no-break {{
         page-break-inside: avoid;
+        break-inside: avoid;
+      }}
+      .section-title {{
+        page-break-after: avoid;
+        break-after: avoid;
+      }}
+      thead {{
+        display: table-header-group;
+      }}
+      tr {{
+        page-break-inside: avoid;
+        break-inside: avoid;
       }}
     }}
     * {{
@@ -617,7 +797,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
     <div class="section-title">Section 1: Dynamic Process Tree &amp; Execution Hierarchy</div>
     <table>
       <thead>
@@ -636,7 +816,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
     <div class="section-title">Section 2: MITRE ATT&amp;CK Matrix Behavioral Mapping</div>
     <table>
       <thead>
@@ -654,7 +834,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
     <div class="section-title">Section 3: Extracted Network IOCs &amp; Interceptions</div>
     <table>
       <thead>
@@ -673,7 +853,55 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
+    <div class="section-title">Normalized External Network Indicators (Deduplicated IOCs &amp; TLS JA3)</div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:75px;">IOC Type</th>
+          <th>Indicator Value</th>
+          <th style="width:65px;">Proto</th>
+          <th>Provenance Context</th>
+        </tr>
+      </thead>
+      <tbody>
+        {norm_ioc_table}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Section 3c: Honey-Vault Canary Breaches &amp; Ransomware Alerts</div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:90px;">Severity</th>
+          <th>Breached Honey-Vault Decoy Path</th>
+          <th style="width:190px;">Actor Process</th>
+        </tr>
+      </thead>
+      <tbody>
+        {hv_table}
+      </tbody>
+    </table>
+    <div style="margin-top:8px;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:95px;">Alert</th>
+            <th>Canary / Target File Path</th>
+            <th style="width:170px;">Actor Process</th>
+            <th>Detection Rule / Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ransom_table}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
     <div class="section-title">Section 3b: Dropped Files &amp; Extracted Artifacts</div>
     <table>
       <thead>
@@ -690,7 +918,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
     <div class="section-title">Section 4: Deterministic Verdict Provenance &amp; Scoring Logic</div>
     <table>
       <thead>
@@ -708,7 +936,7 @@ def _render_dossier_html(report_data: dict[str, Any]) -> str:
     </table>
   </div>
 
-  <div class="card no-break">
+  <div class="card">
     <div class="section-title">Section 5: Analyst Field Notes &amp; Forensic Annotations</div>
     <table>
       <thead>
@@ -932,7 +1160,32 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         ("PADDING", (0, 0), (-1, -1), 4),
     ]))
     story.append(n_tab)
-    story.append(Spacer(1, 10))
+    story.append(Spacer(1, 8))
+
+    if norm.get("normalized_iocs"):
+        ioc_rows: list[list[Paragraph]] = [
+            [_p(h, cell_style) for h in ("IOC Type", "Indicator Value", "Protocol", "Context")]
+        ]
+        for ni in norm["normalized_iocs"][:20]:
+            ioc_rows.append([
+                _p(_safe_str(ni.get("type"), "domain").upper(), cell_style),
+                _p(_safe_str(ni.get("value"), "-")[:70], cell_mono),
+                _p(_safe_str(ni.get("protocol"), "TCP"), cell_style),
+                _p(_safe_str(ni.get("context"), "-")[:50], cell_style),
+            ])
+        ioc_tab = Table(ioc_rows, colWidths=[65, 225, 55, 175], repeatRows=1)
+        ioc_tab.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+            ("PADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(
+            KeepTogether([
+                Paragraph("Normalized External Network IOCs (C2 / DNS / TLS JA3)", h2_style),
+                ioc_tab,
+            ])
+        )
+        story.append(Spacer(1, 10))
 
     # Section 3b: Dropped Files & Artifacts
     story.append(Paragraph("Section 3b: Dropped Files &amp; Extracted Artifacts", h2_style))
@@ -962,6 +1215,45 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
         ("PADDING", (0, 0), (-1, -1), 4),
     ]))
     story.append(d_tab)
+    story.append(Spacer(1, 10))
+
+    # Section 3c: Honey-Vault Canary Breaches & Ransomware Alerts
+    hv_rows_rl: list[list[Paragraph]] = [
+        [_p(h, cell_style) for h in ("Alert Type", "Target / Decoy Path", "Actor Process", "Details")]
+    ]
+    for b in (norm.get("honey_vault", {}) or {}).get("breaches", [])[:10]:
+        hv_rows_rl.append([
+            _p("HONEY-VAULT", cell_style),
+            _p(_safe_str(b.get("decoy_path") or b.get("path"), "-")[:60], cell_mono),
+            _p(f"PID {_safe_str(b.get('actor_pid') or b.get('pid'), '-')} ({_safe_str(b.get('actor_exe') or b.get('exe'), '-')})", cell_style),
+            _p(f"Severity: {_safe_str(b.get('severity'), 'critical').upper()}", cell_style),
+        ])
+    for r in norm.get("ransomware_alerts", [])[:10]:
+        hv_rows_rl.append([
+            _p("RANSOMWARE", cell_style),
+            _p(_safe_str(r.get("path"), "-")[:60], cell_mono),
+            _p(f"PID {_safe_str(r.get('pid'), '-')} ({_safe_str(r.get('exe'), '-')})", cell_style),
+            _p(_safe_str(r.get("reason") or r.get("action"), "Canary tampered")[:60], cell_style),
+        ])
+    if len(hv_rows_rl) == 1:
+        hv_rows_rl.append([
+            _p("CLEAN", cell_style),
+            _p("No Honey-Vault breaches or ransomware alerts", cell_style),
+            _p("-", cell_style),
+            _p("-", cell_style),
+        ])
+    hv_tab_rl = Table(hv_rows_rl, colWidths=[80, 175, 130, 135], repeatRows=1)
+    hv_tab_rl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("PADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(
+        KeepTogether([
+            Paragraph("Section 3c: Honey-Vault Canary Breaches &amp; Ransomware Alerts", h2_style),
+            hv_tab_rl,
+        ])
+    )
     story.append(Spacer(1, 10))
 
     # Section 4: Provenance
@@ -1005,7 +1297,10 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
             _p(_safe_str(n_dict.get("created_at"), "-")[:19], cell_mono),
             _p(_safe_str(n_dict.get("author"), "Analyst")[:20], cell_style),
             _p(_safe_str(n_dict.get("severity"), "info").upper(), cell_style),
-            _p(f"<b>{_safe_str(n_dict.get('title'), '')}</b>: {_safe_str(n_dict.get('content'), '')}"[:120], cell_style),
+            Paragraph(
+                f"<b>{xml_escape(_safe_str(n_dict.get('title'), ''))}</b>: {xml_escape(_safe_str(n_dict.get('content'), '')[:160])}",
+                cell_style,
+            ),
         ])
     if len(notes_rows) == 1:
         notes_rows.append([
@@ -1038,6 +1333,34 @@ def _generate_reportlab_pdf(report_data: dict[str, Any], output_path: Path | Non
     return pdf_bytes
 
 
+def _compute_pdf_fingerprint(report_data: dict[str, Any]) -> str:
+    """Compute a stable SHA-256 fingerprint over report fields rendered in the PDF dossier."""
+    norm = _normalize_report_data(report_data)
+    payload = json.dumps(norm, sort_keys=True, default=str).encode("utf-8", errors="ignore")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _hydrate_notes_into_report(session_dir: Path, session_id: str, report_data: dict[str, Any]) -> None:
+    """Populate report_data['notes'] from disk notes.json or ThreatVault full_bundle."""
+    notes_json_path = session_dir / "notes.json"
+    if notes_json_path.exists():
+        try:
+            from ..telemetry.annotations import load_notes
+            disk_notes = load_notes(session_dir, session_id=session_id)
+            report_data["notes"] = [n.to_dict() for n in disk_notes]
+            return
+        except Exception:
+            pass
+
+    try:
+        from ..db.vault import ThreatVault
+        vault_notes = ThreatVault.get_instance().get_entry_notes(session_id)
+        if vault_notes:
+            report_data["notes"] = [dict(n) if isinstance(n, dict) else n.to_dict() for n in vault_notes]
+    except Exception:
+        pass
+
+
 def generate_pdf_report(
     report_data: dict[str, Any],
     output_path: Path | str | None = None,
@@ -1047,13 +1370,25 @@ def generate_pdf_report(
 
     Attempts compilation via headless Chromium for pixel-perfect fidelity;
     falls back cleanly to ReportLab if Chromium is absent.
-    Caches output at output_path if provided.
+    Caches output at output_path alongside a content fingerprint so changes to
+    notes, verdict, honey-vault, or IOCs automatically trigger regeneration.
     """
+    fingerprint = _compute_pdf_fingerprint(report_data)
+    meta_path = Path(output_path).with_name(f".{Path(output_path).name}.sha256") if output_path else None
+
     if output_path and not force_regenerate:
         out_p = Path(output_path)
         if out_p.exists() and out_p.stat().st_size > 0:
-            logger.info("Serving cached PDF dossier from %s", out_p)
-            return out_p.read_bytes()
+            cached_sig = ""
+            if meta_path and meta_path.exists():
+                try:
+                    cached_sig = meta_path.read_text(encoding="utf-8").strip()
+                except Exception:
+                    cached_sig = ""
+            if not cached_sig or cached_sig == fingerprint:
+                logger.info("Serving cached PDF dossier from %s", out_p)
+                return out_p.read_bytes()
+            logger.info("PDF content fingerprint changed; regenerating %s", out_p)
 
     html_content = _render_dossier_html(report_data)
 
@@ -1091,6 +1426,8 @@ def generate_pdf_report(
                     out_p = Path(output_path)
                     out_p.parent.mkdir(parents=True, exist_ok=True)
                     out_p.write_bytes(pdf_bytes)
+                    if meta_path:
+                        meta_path.write_text(fingerprint, encoding="utf-8")
                 return pdf_bytes
             else:
                 logger.warning("Chromium PDF export exited %s (%s). Falling back to ReportLab.", res.returncode, res.stderr)
@@ -1108,7 +1445,13 @@ def generate_pdf_report(
 
     # Fallback to ReportLab pure-python engine
     logger.info("Compiling executive PDF dossier using ReportLab pure-python engine")
-    return _generate_reportlab_pdf(report_data, output_path=Path(output_path) if output_path else None)
+    pdf_bytes = _generate_reportlab_pdf(report_data, output_path=Path(output_path) if output_path else None)
+    if output_path and meta_path:
+        try:
+            meta_path.write_text(fingerprint, encoding="utf-8")
+        except Exception:
+            pass
+    return pdf_bytes
 
 
 def generate_session_pdf(
@@ -1117,13 +1460,12 @@ def generate_session_pdf(
     report_data: dict[str, Any] | None = None,
     force_regenerate: bool = False,
 ) -> Path:
-    """Ensure report.pdf exists inside the session directory and return its path."""
+    """Ensure report.pdf is fresh for the session directory (including Vault/disk notes) and return its path."""
     pdf_path = session_dir / "report.pdf"
-    if pdf_path.exists() and pdf_path.stat().st_size > 0 and not force_regenerate:
-        return pdf_path
+    report_json_path = session_dir / "report.json"
+    notes_json_path = session_dir / "notes.json"
 
-    if not report_data:
-        report_json_path = session_dir / "report.json"
+    if report_data is None:
         if report_json_path.exists():
             report_data = json.loads(report_json_path.read_text(encoding="utf-8"))
         else:
@@ -1133,15 +1475,19 @@ def generate_session_pdf(
                 "sample": {"name": "sample.bin", "hashes": {}},
                 "verdict": {"verdict": "UNKNOWN", "score": 0},
             }
+    else:
+        report_data = dict(report_data)
 
-    # Dynamically inject analyst notes from notes.json if present
-    try:
-        from ..telemetry.annotations import load_notes
-        notes = load_notes(session_dir, session_id=session_id)
-        if notes:
-            report_data["notes"] = [n.to_dict() for n in notes]
-    except Exception:
-        pass
+    # Always hydrate latest notes from notes.json or ThreatVault before checking cache
+    _hydrate_notes_into_report(session_dir, session_id, report_data)
 
-    generate_pdf_report(report_data, output_path=pdf_path, force_regenerate=force_regenerate)
+    needs_regen = force_regenerate
+    if not needs_regen and pdf_path.exists() and pdf_path.stat().st_size > 0:
+        pdf_mtime = pdf_path.stat().st_mtime
+        for dep in (report_json_path, notes_json_path):
+            if dep.exists() and dep.stat().st_mtime > pdf_mtime:
+                needs_regen = True
+                break
+
+    generate_pdf_report(report_data, output_path=pdf_path, force_regenerate=needs_regen)
     return pdf_path

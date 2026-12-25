@@ -236,15 +236,27 @@ def generate_html_report(report_data: dict[str, Any]) -> str:
     network_table = "".join(network_rows) or "<tr><td colspan='6' style='color: var(--text-muted);'>No network sinks intercepted.</td></tr>"
 
     # MITRE ATT&CK rows
-    mitre_techniques = verdict_info.get("mitreTechniques", [])
+    mitre_techniques = verdict_info.get("mitreTechniques", verdict_info.get("mitre_techniques", []))
     mitre_rows = []
     for m in mitre_techniques:
+        if isinstance(m, str):
+            m_id = m.strip().upper()
+            m_name = m_id
+            m_tactic = "Behavioral"
+            m_count = 1
+        elif isinstance(m, dict):
+            m_id = str(m.get("id") or m.get("technique_id") or "")
+            m_name = str(m.get("name") or m.get("technique_name") or m_id)
+            m_tactic = str(m.get("tactic") or "")
+            m_count = m.get("count", 1)
+        else:
+            continue
         mitre_rows.append(f"""
         <tr>
-          <td><strong style="color: var(--color-suspicious);">{html.escape(m.get("id", ""))}</strong></td>
-          <td>{html.escape(m.get("name", ""))}</td>
-          <td><span class="tag">{html.escape(m.get("tactic", ""))}</span></td>
-          <td>{m.get("count", 1)}</td>
+          <td><strong style="color: var(--color-suspicious);">{html.escape(m_id)}</strong></td>
+          <td>{html.escape(m_name)}</td>
+          <td><span class="tag">{html.escape(m_tactic)}</span></td>
+          <td>{m_count}</td>
         </tr>
         """)
     mitre_table = "".join(mitre_rows) or "<tr><td colspan='4' style='color: var(--text-muted);'>No techniques detected.</td></tr>"

@@ -2044,7 +2044,7 @@ def _rebuild_report_from_vault(
         duration_sec=int(bundle.get("duration_sec") or 120),
         output_dir=None,
         dropped_artifacts=bundle.get("dropped_artifacts") or [],
-        iocs=bundle.get("iocs") or {},
+        iocs=bundle.get("iocs") or entry.ioc_summary or {},
         keyframes=bundle.get("keyframes") or [],
         honey_vault=bundle.get("honey_vault") if isinstance(bundle.get("honey_vault"), dict) else None,
         os_profile=entry.os_profile or bundle.get("os_profile"),
@@ -2053,6 +2053,11 @@ def _rebuild_report_from_vault(
     if entry.created_at_iso:
         report_data["generated_at"] = entry.created_at_iso
     report_data["os_profile"] = entry.os_profile
+
+    if not report_data.get("ransomware_alerts") and isinstance(bundle.get("ransomware_alerts"), list):
+        report_data["ransomware_alerts"] = bundle["ransomware_alerts"]
+    if not (report_data.get("honey_vault") or {}).get("breached") and isinstance(bundle.get("honey_vault"), dict):
+        report_data["honey_vault"] = bundle["honey_vault"]
 
     archived_verdict = bundle.get("verdict") if isinstance(bundle.get("verdict"), dict) else {}
     rebuilt_verdict = report_data.get("verdict") or {}
@@ -2068,8 +2073,26 @@ def _rebuild_report_from_vault(
         )
         if archived_verdict.get("detectedSignatures"):
             rebuilt_verdict["detectedSignatures"] = archived_verdict["detectedSignatures"]
-        if archived_verdict.get("mitreTechniques"):
-            rebuilt_verdict["mitreTechniques"] = archived_verdict["mitreTechniques"]
+        archived_mitre = (
+            archived_verdict.get("mitreTechniques")
+            or archived_verdict.get("mitre_techniques")
+            or entry.mitre_techniques
+        )
+        if archived_mitre:
+            normalized_mitre: list[dict[str, Any]] = []
+            for item in archived_mitre:
+                if isinstance(item, dict):
+                    normalized_mitre.append(item)
+                elif isinstance(item, str) and item.strip():
+                    tid_up = item.strip().upper()
+                    normalized_mitre.append({
+                        "id": tid_up,
+                        "name": tid_up,
+                        "tactic": "Behavioral",
+                        "count": 1,
+                    })
+            if normalized_mitre:
+                rebuilt_verdict["mitreTechniques"] = normalized_mitre
         if archived_verdict.get("extractedConfigs"):
             rebuilt_verdict["extractedConfigs"] = archived_verdict["extractedConfigs"]
     if not rebuilt_verdict.get("score_breakdown") and archived_verdict.get("score_breakdown"):
@@ -2273,7 +2296,9 @@ async def download_session_report_pdf(session_id: str, force: bool = False) -> F
 
     report_json_path = session_dir / "report.json"
     report_data = None
-    if report_json_path.exists():
+    if session and session.status.state.is_active:
+        _, report_data = _resolve_session_context(session_id, manager)
+    elif report_json_path.exists():
         try:
             report_data = json.loads(report_json_path.read_text(encoding="utf-8"))
         except Exception:
@@ -2281,7 +2306,7 @@ async def download_session_report_pdf(session_id: str, force: bool = False) -> F
 
     if report_data is None:
         if session:
-            report_data, _ = session.generate_report()
+            _, report_data = _resolve_session_context(session_id, manager)
         else:
             rebuilt = _rebuild_report_from_vault(session_id, manager)
             if not rebuilt:

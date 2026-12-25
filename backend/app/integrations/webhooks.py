@@ -11,11 +11,13 @@ import json
 import logging
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from ..core.config import settings
 from ..db.vault import VaultEntry
+from .soar_forwarders import _validate_url
 
 logger = logging.getLogger("malvim.integrations.webhooks")
 
@@ -190,38 +192,51 @@ class WebhookDispatcher:
         entry: VaultEntry | dict[str, Any],
         webhook_url: str | None = None,
         format_type: str | None = None,
+        raise_on_invalid: bool = False,
     ) -> bool:
         """Send formatted webhook HTTP POST request asynchronously.
 
-        Returns True on successful HTTP 200/204 response, False otherwise.
+        Enforces SSRF validation via `_validate_url()` and disables HTTP redirects.
+        Logs destination hostname only (never tokens or secret webhook paths).
         """
-        url = webhook_url or settings.WEBHOOK_URL
+        url = (webhook_url or settings.WEBHOOK_URL or "").strip()
         if not url:
+            if raise_on_invalid:
+                raise ValueError("Webhook URL is required")
             logger.debug("No webhook URL configured; skipping dispatch.")
+            return False
+
+        safe_host = urlparse(url).hostname or "<invalid>"
+        try:
+            _validate_url(url)
+        except ValueError as val_err:
+            logger.warning("Blocked outbound SOAR webhook to host '%s': %s", safe_host, val_err)
+            if raise_on_invalid:
+                raise
             return False
 
         fmt = cls.detect_format(url, format_type or settings.WEBHOOK_FORMAT)
         payload = cls.build_payload(entry, fmt)
 
         try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
+            async with httpx.AsyncClient(timeout=6.0, follow_redirects=False) as client:
                 resp = await client.post(
                     url,
                     json=payload,
                     headers={"Content-Type": "application/json"},
                 )
                 if resp.status_code in (200, 204):
-                    logger.info("Successfully dispatched SOAR webhook to %s (HTTP %d)", url, resp.status_code)
+                    logger.info("Successfully dispatched SOAR webhook to host '%s' (HTTP %d)", safe_host, resp.status_code)
                     return True
                 logger.warning(
-                    "SOAR webhook to %s returned non-success HTTP %d: %s",
-                    url,
+                    "SOAR webhook to host '%s' returned non-success HTTP %d: %s",
+                    safe_host,
                     resp.status_code,
                     resp.text[:200],
                 )
                 return False
         except Exception as err:
-            logger.warning("Failed to dispatch SOAR webhook to %s: %s", url, err)
+            logger.warning("Failed to dispatch SOAR webhook to host '%s': %s", safe_host, err)
             return False
 
     @classmethod
