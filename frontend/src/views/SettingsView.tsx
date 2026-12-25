@@ -109,17 +109,9 @@ export const SettingsView: React.FC = () => {
     };
   });
 
-  // 3. SIEM Presets State
+  // 3. SIEM Presets State (never load or store raw secrets in localStorage)
   const [siemPresets, setSiemPresets] = useState<SiemPresets>(() => {
-    try {
-      const saved = localStorage.getItem('openware_soar_presets');
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch {
-      // fallback
-    }
-    return {
+    const defaultsPresets: SiemPresets = {
       splunk: {
         endpoint: 'https://splunk.enterprise.local:8088/services/collector/event',
         token: '',
@@ -131,11 +123,37 @@ export const SettingsView: React.FC = () => {
         logType: 'OpenWareDetonation',
       },
       elastic: {
-        endpoint: 'http://127.0.0.1:9200',
+        endpoint: 'https://elastic.enterprise.local:9200',
         apiKey: '',
         index: 'openware-events',
       },
     };
+    try {
+      const saved = localStorage.getItem('openware_soar_presets');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          splunk: {
+            endpoint: parsed?.splunk?.endpoint || defaultsPresets.splunk.endpoint,
+            token: '',
+            index: parsed?.splunk?.index || defaultsPresets.splunk.index,
+          },
+          sentinel: {
+            workspaceId: parsed?.sentinel?.workspaceId || '',
+            sharedKey: '',
+            logType: parsed?.sentinel?.logType || defaultsPresets.sentinel.logType,
+          },
+          elastic: {
+            endpoint: parsed?.elastic?.endpoint || defaultsPresets.elastic.endpoint,
+            apiKey: '',
+            index: parsed?.elastic?.index || defaultsPresets.elastic.index,
+          },
+        };
+      }
+    } catch {
+      // fallback
+    }
+    return defaultsPresets;
   });
 
   const [savedDefaultsSuccess, setSavedDefaultsSuccess] = useState(false);
@@ -328,46 +346,88 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // Save SIEM Presets
+  // Save SIEM Presets (persist non-secret configuration only; secrets remain session-only in memory)
   const handleSaveSiem = (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      localStorage.setItem('openware_soar_presets', JSON.stringify(siemPresets));
+      const sanitizedPresets = {
+        splunk: {
+          endpoint: siemPresets.splunk.endpoint,
+          index: siemPresets.splunk.index,
+        },
+        sentinel: {
+          workspaceId: siemPresets.sentinel.workspaceId,
+          logType: siemPresets.sentinel.logType,
+        },
+        elastic: {
+          endpoint: siemPresets.elastic.endpoint,
+          index: siemPresets.elastic.index,
+        },
+      };
+      localStorage.setItem('openware_soar_presets', JSON.stringify(sanitizedPresets));
       setSavedSiemSuccess(true);
-      showToast('SIEM presets saved successfully');
+      showToast('SIEM non-secret presets saved (API tokens remain memory-only)');
       setTimeout(() => setSavedSiemSuccess(false), 2500);
     } catch (e) {
       console.error('Failed to save SIEM presets', e);
     }
   };
 
-  // Test SIEM Destination
+  // Validate & Dry-Run SIEM Destination
   const handleTestSiem = async (target: 'splunk' | 'sentinel' | 'elastic') => {
+    let configPayload: Record<string, any> = {};
+    if (target === 'splunk') {
+      const endpoint = siemPresets.splunk.endpoint.trim();
+      const token = siemPresets.splunk.token.trim();
+      if (!endpoint || !token) {
+        setTestResult((prev) => ({
+          ...prev,
+          splunk: { success: false, message: 'Splunk endpoint URL and HEC token are required' },
+        }));
+        return;
+      }
+      configPayload = {
+        endpoint,
+        api_key: token,
+        index_name: siemPresets.splunk.index.trim(),
+      };
+    } else if (target === 'sentinel') {
+      const workspaceId = siemPresets.sentinel.workspaceId.trim();
+      const sharedKey = siemPresets.sentinel.sharedKey.trim();
+      if (!workspaceId || !sharedKey) {
+        setTestResult((prev) => ({
+          ...prev,
+          sentinel: { success: false, message: 'Workspace ID and Shared Key are required' },
+        }));
+        return;
+      }
+      configPayload = {
+        workspaceId,
+        sharedKey,
+        logType: siemPresets.sentinel.logType.trim(),
+      };
+    } else if (target === 'elastic') {
+      const endpoint = siemPresets.elastic.endpoint.trim();
+      const apiKey = siemPresets.elastic.apiKey.trim();
+      if (!endpoint || !apiKey) {
+        setTestResult((prev) => ({
+          ...prev,
+          elastic: { success: false, message: 'Elasticsearch endpoint URL and API key are required' },
+        }));
+        return;
+      }
+      configPayload = {
+        endpoint,
+        api_key: apiKey,
+        index_name: siemPresets.elastic.index.trim(),
+      };
+    }
+
     setTestingTarget(target);
     try {
-      let configPayload: Record<string, any> = {};
-      if (target === 'splunk') {
-        configPayload = {
-          endpoint: siemPresets.splunk.endpoint,
-          api_key: siemPresets.splunk.token || 'placeholder-token',
-          index_name: siemPresets.splunk.index,
-        };
-      } else if (target === 'sentinel') {
-        configPayload = {
-          workspaceId: siemPresets.sentinel.workspaceId || 'demo-workspace-id',
-          sharedKey: siemPresets.sentinel.sharedKey || 'demo-shared-key',
-          logType: siemPresets.sentinel.logType,
-        };
-      } else if (target === 'elastic') {
-        configPayload = {
-          endpoint: siemPresets.elastic.endpoint,
-          api_key: siemPresets.elastic.apiKey || 'demo-es-api-key',
-          index_name: siemPresets.elastic.index,
-        };
-      }
-
       const res = await fetch('/api/v1/system/siem/test', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target: target === 'elastic' ? 'elasticsearch' : target, config: configPayload }),
       });
@@ -376,9 +436,9 @@ export const SettingsView: React.FC = () => {
       if (res.ok) {
         setTestResult((prev) => ({
           ...prev,
-          [target]: { success: true, message: `Validated (${data.details?.payload_size_bytes || 0} bytes prepared)` },
+          [target]: { success: true, message: `Dry-run OK (${data.details?.payload_size_bytes || 0} bytes formatted)` },
         }));
-        showToast(`✓ ${target.toUpperCase()} configuration validated!`);
+        showToast(`✓ ${target.toUpperCase()} endpoint & payload validated (dry-run)`);
       } else {
         setTestResult((prev) => ({
           ...prev,

@@ -91,7 +91,7 @@ def test_system_siem_test_validation(client: TestClient) -> None:
         json={
             "target": "elasticsearch",
             "config": {
-                "endpoint": "http://127.0.0.1:9200",
+                "endpoint": "https://elastic.enterprise.local:9200",
                 "api_key": "secops-es-api-key",
                 "index_name": "openware-events",
             },

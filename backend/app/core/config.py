@@ -156,6 +156,7 @@ class Settings:
     # SOC Analyst Authentication & RBAC
     AUTH_ENABLED: bool = os.environ.get("MALVIM_AUTH_ENABLED", "true").lower() in ("true", "1", "yes")
     ALLOW_CONTROLLED_EGRESS: bool = os.environ.get("MALVIM_ALLOW_CONTROLLED_EGRESS", "0").lower() in ("true", "1", "yes")
+    ALLOW_PRIVATE_SIEM_TARGETS: bool = os.environ.get("MALVIM_ALLOW_PRIVATE_SIEM_TARGETS", "0").lower() in ("true", "1", "yes")
     ADMIN_API_KEY: str = field(default_factory=lambda: _INITIAL_SECRETS["MALVIM_ADMIN_API_KEY"])
     ANALYST_API_KEY: str = field(default_factory=lambda: _INITIAL_SECRETS["MALVIM_ANALYST_API_KEY"])
     JWT_SECRET: str = field(default_factory=lambda: _INITIAL_SECRETS["MALVIM_JWT_SECRET"])

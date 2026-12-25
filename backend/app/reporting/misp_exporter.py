@@ -12,6 +12,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from .ioc_normalizer import (
+    normalize_dropped_artifacts,
+    normalize_mitre_techniques,
+    normalize_network_iocs,
+)
+
 logger = logging.getLogger("malvim.reporting.misp_exporter")
 
 
@@ -85,46 +91,56 @@ def export_misp_event(session_data: dict[str, Any]) -> dict[str, Any]:
             "comment": "Sample binary byte size",
         })
 
-    # 2. Network IOC Attributes
-    iocs_data = session_data.get("iocs", {})
-    net_iocs = iocs_data.get("network", [])
-    for net in net_iocs:
-        if isinstance(net, dict):
-            t = net.get("type", "domain")
-            val = net.get("value", "")
-            if not val:
-                continue
-
+    # 2. Normalized Network IOC Attributes (iocs + network_sinks, excluding sandbox noise)
+    for net in normalize_network_iocs(session_data):
+        if net.ioc_type in ("ipv4", "ipv6"):
+            attr_type = "ip-dst"
+        elif net.ioc_type == "url":
+            attr_type = "url"
+        elif net.ioc_type == "ja3":
+            attr_type = "ja3-fingerprint-md5"
+        else:
             attr_type = "domain"
-            if t == "ipv4":
-                attr_type = "ip-dst"
-            elif t == "url":
-                attr_type = "url"
 
-            attributes.append({
-                "uuid": str(uuid.uuid4()),
-                "type": attr_type,
-                "category": "Network activity",
-                "value": val,
-                "to_ids": True,
-                "comment": f"Observed network indicator ({net.get('protocol', 'TCP')})",
-            })
+        attributes.append({
+            "uuid": str(uuid.uuid4()),
+            "type": attr_type,
+            "category": "Network activity",
+            "value": net.value,
+            "to_ids": True,
+            "comment": f"{net.context} ({net.protocol})",
+        })
 
     # 3. Dropped Files Attributes
-    dropped = session_data.get("dropped_artifacts", [])
-    for drop in dropped:
-        if isinstance(drop, dict):
-            d_sha = drop.get("sha256", "")
-            d_name = drop.get("name") or drop.get("path", "")
-            if d_sha:
-                attributes.append({
-                    "uuid": str(uuid.uuid4()),
-                    "type": "sha256",
-                    "category": "Artifacts dropped",
-                    "value": d_sha,
-                    "to_ids": True,
-                    "comment": f"Dropped artifact hash ({d_name})",
-                })
+    for art in normalize_dropped_artifacts(session_data, primary_sha256=sha256):
+        d_label = art.path or art.name or "dropped_artifact"
+        if art.sha256:
+            attributes.append({
+                "uuid": str(uuid.uuid4()),
+                "type": "sha256",
+                "category": "Artifacts dropped",
+                "value": art.sha256,
+                "to_ids": True,
+                "comment": f"Dropped artifact hash ({d_label})",
+            })
+        if art.md5:
+            attributes.append({
+                "uuid": str(uuid.uuid4()),
+                "type": "md5",
+                "category": "Artifacts dropped",
+                "value": art.md5,
+                "to_ids": True,
+                "comment": f"Dropped artifact MD5 ({d_label})",
+            })
+        if art.name:
+            attributes.append({
+                "uuid": str(uuid.uuid4()),
+                "type": "filename",
+                "category": "Artifacts dropped",
+                "value": art.name,
+                "to_ids": False,
+                "comment": f"Dropped artifact path: {art.path or art.name}",
+            })
 
     # 4. Tags (MITRE ATT&CK & Verdict)
     tags: list[dict[str, str]] = [
@@ -132,13 +148,8 @@ def export_misp_event(session_data: dict[str, Any]) -> dict[str, Any]:
         {"name": f"openware:score=\"{score}\""},
     ]
 
-    mitre_techs = verdict_info.get("mitreTechniques", verdict_info.get("mitre_matrix", []))
-    for tech in mitre_techs:
-        if isinstance(tech, dict):
-            tid = tech.get("id") or tech.get("technique_id", "")
-            tname = tech.get("name") or tech.get("technique_name", "")
-            if tid:
-                tags.append({"name": f"misp-galaxy:mitre-attack-pattern=\"{tid} - {tname}\""})
+    for tid, tname in normalize_mitre_techniques(verdict_info):
+        tags.append({"name": f"misp-galaxy:mitre-attack-pattern=\"{tid} - {tname}\""})
 
     event_payload = {
         "Event": {

@@ -102,15 +102,27 @@ export const MitreAttackGridCard: React.FC<MitreAttackGridCardProps> = ({
   const techniqueHits = useMemo(() => {
     const hits: Record<string, { count: number; name: string; severity: 'critical' | 'high' | 'medium' }> = {};
 
-    // 1. From verdict.mitreTechniques
-    if (verdict?.mitreTechniques) {
-      verdict.mitreTechniques.forEach((t) => {
-        const id = t.id.toUpperCase();
-        hits[id] = {
-          count: t.count || 1,
-          name: t.name,
-          severity: t.confidence >= 80 ? 'critical' : 'high',
-        };
+    // 1. From verdict.mitreTechniques or verdict.mitre_techniques
+    const rawVerdictTechs = (verdict?.mitreTechniques || (verdict as any)?.mitre_techniques || []) as Array<
+      MitreTechnique | string
+    >;
+    if (Array.isArray(rawVerdictTechs)) {
+      rawVerdictTechs.forEach((t) => {
+        if (typeof t === 'string') {
+          const id = t.trim().toUpperCase();
+          if (id && !hits[id]) {
+            hits[id] = { count: 1, name: id, severity: 'high' };
+          }
+          return;
+        }
+        if (t && t.id) {
+          const id = String(t.id).trim().toUpperCase();
+          hits[id] = {
+            count: t.count || 1,
+            name: t.name || id,
+            severity: (t.confidence ?? 0) >= 80 ? 'critical' : 'high',
+          };
+        }
       });
     }
 
@@ -118,7 +130,8 @@ export const MitreAttackGridCard: React.FC<MitreAttackGridCardProps> = ({
     events.forEach((ev) => {
       ev.tags?.forEach((tag) => {
         if (tag.toLowerCase().startsWith('mitre:')) {
-          const techId = tag.slice(6).toUpperCase();
+          const techId = tag.slice(6).trim().toUpperCase();
+          if (!techId) return;
           if (!hits[techId]) {
             hits[techId] = {
               count: 1,
@@ -131,14 +144,6 @@ export const MitreAttackGridCard: React.FC<MitreAttackGridCardProps> = ({
         }
       });
     });
-
-    // 3. Fallback demo technique hits if none detected to ensure interactive triage
-    if (Object.keys(hits).length === 0) {
-      hits['T1059'] = { count: 3, name: 'Command & Scripting', severity: 'high' };
-      hits['T1059.004'] = { count: 2, name: 'Unix Shell', severity: 'critical' };
-      hits['T1497'] = { count: 1, name: 'Sandbox Evasion', severity: 'critical' };
-      hits['T1082'] = { count: 4, name: 'System Info Discovery', severity: 'medium' };
-    }
 
     return hits;
   }, [verdict, events]);
@@ -172,12 +177,29 @@ export const MitreAttackGridCard: React.FC<MitreAttackGridCardProps> = ({
         </div>
 
         <div className="flex items-center gap-2 font-mono text-[10px]">
-          <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-500/50 text-rose-300 font-bold flex items-center gap-1 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-            <span>{totalActiveTechniques} Active Technique{totalActiveTechniques !== 1 ? 's' : ''} Detected</span>
-          </span>
+          {totalActiveTechniques > 0 ? (
+            <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-500/50 text-rose-300 font-bold flex items-center gap-1 shadow-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+              <span>{totalActiveTechniques} Active Technique{totalActiveTechniques !== 1 ? 's' : ''} Detected</span>
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span>0 Active Techniques Detected</span>
+            </span>
+          )}
         </div>
       </div>
+
+      {totalActiveTechniques === 0 && (
+        <div
+          id="mitre-empty-state"
+          className="px-3 py-2 rounded-lg bg-[#06121f] border border-emerald-500/30 text-slate-300 text-[11px] font-sans flex items-center justify-between"
+        >
+          <span>0 MITRE ATT&amp;CK techniques observed in this session.</span>
+          <span className="font-mono text-[10px] text-emerald-400">CLEAN / NO TTP HITS</span>
+        </div>
+      )}
 
       {/* 6-Column Tactical Matrix Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">

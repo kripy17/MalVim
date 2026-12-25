@@ -273,7 +273,7 @@ def test_stix_exporter(sample_telemetry: Any) -> None:
         "iocs": {
             "network": [
                 {"type": "domain", "value": "malware-c2.attacker.com", "protocol": "DNS"},
-                {"type": "ipv4", "value": "192.168.100.2", "protocol": "TCP"},
+                {"type": "ipv4", "value": "198.51.100.2", "protocol": "TCP"},
             ],
         },
     }
@@ -305,7 +305,7 @@ def test_misp_exporter(sample_telemetry: Any) -> None:
         },
         "verdict": verdict,
         "iocs": {
-            "network": [{"type": "ipv4", "value": "192.168.100.2", "protocol": "TCP"}],
+            "network": [{"type": "ipv4", "value": "198.51.100.2", "protocol": "TCP"}],
         },
     }
 
@@ -316,7 +316,7 @@ def test_misp_exporter(sample_telemetry: Any) -> None:
 
     attr_values = [a["value"] for a in event["Attribute"]]
     assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in attr_values
-    assert "192.168.100.2" in attr_values
+    assert "198.51.100.2" in attr_values
 
     json_out = export_misp_json(session_data)
     assert "misp-galaxy:mitre-attack-pattern" in json_out
@@ -334,7 +334,7 @@ def test_openioc_exporter(sample_telemetry: Any) -> None:
         "iocs": {
             "network": [
                 {"type": "domain", "value": "malware-c2.attacker.com"},
-                {"type": "ipv4", "value": "192.168.100.2"},
+                {"type": "ipv4", "value": "198.51.100.2"},
             ],
         },
     }

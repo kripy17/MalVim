@@ -358,7 +358,7 @@ def test_soar_forwarding_dry_run(client: TestClient, temp_vault_and_sessions):
         json={
             "target": "elasticsearch",
             "config": {
-                "endpoint": "http://127.0.0.1:9200",
+                "endpoint": "https://elastic.enterprise.local:9200",
                 "api_key": "elastic-test-key",
                 "index_name": "openware-test-events",
             },
@@ -379,7 +379,7 @@ def test_soar_forwarding_dry_run(client: TestClient, temp_vault_and_sessions):
         json={
             "target": "splunk",
             "config": {
-                "endpoint": "http://127.0.0.1:8088",
+                "endpoint": "https://splunk.enterprise.local:8088",
                 "api_key": "splunk-hec-token-12345",
             },
             "dry_run": True,
@@ -397,7 +397,7 @@ def test_soar_forwarding_dry_run(client: TestClient, temp_vault_and_sessions):
         json={
             "target": "thehive",
             "config": {
-                "endpoint": "http://127.0.0.1:9000",
+                "endpoint": "https://thehive.enterprise.local:9000",
                 "api_key": "thehive-bearer-token",
             },
             "dry_run": True,
@@ -415,7 +415,7 @@ def test_soar_forwarding_dry_run(client: TestClient, temp_vault_and_sessions):
         json={
             "target": "webhook",
             "config": {
-                "endpoint": "http://127.0.0.1:5000/api/hook",
+                "endpoint": "https://webhook.enterprise.local:5000/api/hook",
                 "secret": "top-secret-hmac-key",
             },
             "dry_run": True,

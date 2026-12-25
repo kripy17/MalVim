@@ -12,6 +12,12 @@ from datetime import datetime, timezone
 from typing import Any
 from xml.dom import minidom
 
+from .ioc_normalizer import (
+    normalize_dropped_artifacts,
+    normalize_network_iocs,
+    sanitize_xml_text,
+)
+
 logger = logging.getLogger("malvim.reporting.openioc_exporter")
 
 
@@ -44,10 +50,10 @@ def export_openioc_xml(session_data: dict[str, Any]) -> str:
     )
 
     short_desc = ET.SubElement(root, "short_description")
-    short_desc.text = f"OpenWare IOC - {sample_name}"
+    short_desc.text = sanitize_xml_text(f"OpenWare IOC - {sample_name}")
 
     desc = ET.SubElement(root, "description")
-    desc.text = (
+    desc.text = sanitize_xml_text(
         f"Automated Indicators of Compromise from OpenWare KVM Sandbox detonation of {sample_name} "
         f"(Session {session_id}, Verdict: {threat_level}, Score: {score}/100)"
     )
@@ -85,42 +91,53 @@ def export_openioc_xml(session_data: dict[str, Any]) -> str:
         item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
         ET.SubElement(item, "Context", {"document": "FileItem", "search": "FileItem/FileName", "type": "mir"})
         content = ET.SubElement(item, "Content", {"type": "string"})
-        content.text = sample_name
+        content.text = sanitize_xml_text(sample_name)
 
-    # 2. Network IOCs
-    iocs_data = session_data.get("iocs", {})
-    net_iocs = iocs_data.get("network", [])
-    for net in net_iocs:
-        if isinstance(net, dict):
-            t = net.get("type", "domain")
-            val = net.get("value", "")
-            if not val:
-                continue
+    # 2. Normalized Network IOCs (iocs + network_sinks, excluding sandbox noise)
+    for net in normalize_network_iocs(session_data):
+        item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
+        if net.ioc_type in ("ipv4", "ipv6"):
+            ET.SubElement(item, "Context", {"document": "PortItem", "search": "PortItem/remoteIP", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "IP"})
+            content.text = sanitize_xml_text(net.value)
+        elif net.ioc_type == "domain":
+            ET.SubElement(item, "Context", {"document": "DnsEntryItem", "search": "DnsEntryItem/Host", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(net.value)
+        elif net.ioc_type == "url":
+            ET.SubElement(item, "Context", {"document": "UrlHistoryItem", "search": "UrlHistoryItem/URL", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(net.value)
+        elif net.ioc_type == "ja3":
+            ET.SubElement(item, "Context", {"document": "Network", "search": "Network/String", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(net.value)
 
+    # 3. Dropped Files (SHA-256, MD5, FileName/FullPath)
+    for art in normalize_dropped_artifacts(session_data, primary_sha256=sha256):
+        if art.sha256:
             item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
-            if t == "ipv4":
-                ET.SubElement(item, "Context", {"document": "PortItem", "search": "PortItem/remoteIP", "type": "mir"})
-                content = ET.SubElement(item, "Content", {"type": "IP"})
-                content.text = val
-            elif t == "domain":
-                ET.SubElement(item, "Context", {"document": "DnsEntryItem", "search": "DnsEntryItem/Host", "type": "mir"})
-                content = ET.SubElement(item, "Content", {"type": "string"})
-                content.text = val
-            elif t == "url":
-                ET.SubElement(item, "Context", {"document": "UrlHistoryItem", "search": "UrlHistoryItem/URL", "type": "mir"})
-                content = ET.SubElement(item, "Content", {"type": "string"})
-                content.text = val
-
-    # 3. Dropped Files
-    dropped = session_data.get("dropped_artifacts", [])
-    for drop in dropped:
-        if isinstance(drop, dict):
-            d_sha = drop.get("sha256", "")
-            if d_sha and d_sha != sha256:
-                item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
-                ET.SubElement(item, "Context", {"document": "FileItem", "search": "FileItem/Sha256sum", "type": "mir"})
-                content = ET.SubElement(item, "Content", {"type": "string"})
-                content.text = d_sha
+            ET.SubElement(item, "Context", {"document": "FileItem", "search": "FileItem/Sha256sum", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(art.sha256)
+        if art.md5 and art.md5 != md5:
+            item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
+            ET.SubElement(item, "Context", {"document": "FileItem", "search": "FileItem/Md5sum", "type": "mir"})
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(art.md5)
+        if art.path or art.name:
+            item = ET.SubElement(top_indicator, "IndicatorItem", {"id": str(uuid.uuid4()), "condition": "is"})
+            ET.SubElement(
+                item,
+                "Context",
+                {
+                    "document": "FileItem",
+                    "search": "FileItem/FullPath" if art.path else "FileItem/FileName",
+                    "type": "mir",
+                },
+            )
+            content = ET.SubElement(item, "Content", {"type": "string"})
+            content.text = sanitize_xml_text(art.path or art.name)
 
     raw_xml = ET.tostring(root, encoding="utf-8")
     parsed = minidom.parseString(raw_xml)

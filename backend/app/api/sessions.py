@@ -2833,7 +2833,7 @@ def _resolve_session_context(session_id: str, manager: SessionManager) -> tuple[
     session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
     report_file = session_dir / "report.json"
 
-    if report_file.exists():
+    if report_file.exists() and not (session and session.status.state.is_active):
         try:
             report_data = json.loads(report_file.read_text(encoding="utf-8"))
             return session_dir, report_data
@@ -2843,12 +2843,32 @@ def _resolve_session_context(session_id: str, manager: SessionManager) -> tuple[
     if session:
         try:
             from ..analysis.reporter import generate_forensic_report
+            dropped_list = [
+                art.to_dict() if hasattr(art, "to_dict") else art
+                for art in getattr(session, "dropped_artifacts", {}).values()
+            ]
+            session_iocs = session.get_iocs().to_dict() if hasattr(session, "get_iocs") else None
+            hv_summary = (
+                session.honey_vault.get_summary()
+                if getattr(session, "honey_vault", None) and hasattr(session.honey_vault, "get_summary")
+                else None
+            )
+            os_prof = (
+                session.config.os_profile.value
+                if getattr(session, "config", None) and getattr(session.config, "os_profile", None)
+                else None
+            )
             report_data, _ = generate_forensic_report(
                 session_id=session_id,
                 events=session.events_history,
                 network_sinks=session.network_sinks,
                 static_result=getattr(session, "static_result", None),
                 output_dir=session_dir,
+                dropped_artifacts=dropped_list,
+                iocs=session_iocs,
+                sample_name=getattr(session, "sample_name", None),
+                honey_vault=hv_summary,
+                os_profile=os_prof,
             )
             return session_dir, report_data
         except Exception as exc:
@@ -3246,20 +3266,48 @@ async def export_session_rules_zip(session_id: str) -> Response:
 
 
 @router.post("/{session_id}/forward")
-async def forward_session(session_id: str, req: ForwardRequest) -> dict[str, Any]:
+async def forward_session(
+    session_id: str,
+    req: ForwardRequest,
+    user: User = Depends(require_analyst),
+) -> dict[str, Any]:
     """Forward normalized telemetry or alerts to external SIEM/SOAR platforms."""
+    from urllib.parse import urlparse
+
     manager = get_manager()
     _, report_data = _resolve_session_context(session_id, manager)
+    endpoint_raw = str((req.config or {}).get("endpoint") or "").strip()
+    target_host = urlparse(endpoint_raw).hostname or "unset" if endpoint_raw else "unset"
+    audit_endpoint = f"/api/v1/sessions/{session_id}/forward/{req.target.lower()}?host={target_host}"
     try:
-        return forward_session_telemetry(
+        res = forward_session_telemetry(
             session_data=report_data,
             target=req.target,
             config=req.config,
             dry_run=req.dry_run,
         )
+        _audit_session_action(
+            user,
+            action="forward_siem_dry_run" if req.dry_run else "forward_siem",
+            endpoint=audit_endpoint,
+            status_code=200 if res.get("success", True) else int(res.get("status_code") or 502),
+        )
+        return res
     except ValueError as ve:
+        _audit_session_action(
+            user,
+            action="forward_siem_blocked",
+            endpoint=audit_endpoint,
+            status_code=400,
+        )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except Exception as exc:
+        _audit_session_action(
+            user,
+            action="forward_siem_error",
+            endpoint=audit_endpoint,
+            status_code=500,
+        )
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Forwarding error: {exc}")
 
 

@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+import os
+import socket
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -18,6 +21,7 @@ import time
 
 import httpx
 
+from ..core.config import settings
 from ..telemetry.ecs_normalizer import events_to_ecs
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 
@@ -26,11 +30,82 @@ logger = logging.getLogger("malvim.integrations.soar_forwarders")
 SUPPORTED_TARGETS = ("elasticsearch", "opensearch", "splunk", "sentinel", "cortex", "wazuh", "thehive", "webhook")
 
 
+_BLOCKED_HOSTNAMES = frozenset({
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata",
+    "metadata.google.internal",
+    "metadata.goog",
+})
+
+
+def _is_restricted_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True if IP is loopback, link-local/metadata, private RFC1918/ULA, multicast, or unspecified."""
+    return bool(
+        ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_private
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+        or ip_obj.is_reserved
+    )
+
+
+def _private_siem_targets_allowed() -> bool:
+    return bool(
+        settings.ALLOW_PRIVATE_SIEM_TARGETS
+        or os.environ.get("MALVIM_ALLOW_PRIVATE_SIEM_TARGETS", "0").lower() in ("true", "1", "yes")
+    )
+
+
 def _validate_url(url: str) -> None:
-    """Validates that a URL is well-formed HTTP/HTTPS."""
+    """Validates HTTP/HTTPS URL and blocks SSRF targets (loopback, metadata, private IPs) by default."""
     parsed = urlparse(url)
-    if not (parsed.scheme in ("http", "https") and parsed.netloc):
+    if not (parsed.scheme in ("http", "https") and parsed.netloc and parsed.hostname):
         raise ValueError(f"Invalid URL: {url}. Must be http:// or https://")
+
+    if _private_siem_targets_allowed():
+        return
+
+    hostname = (parsed.hostname or "").strip().strip("[]").lower()
+    if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(".localhost"):
+        raise ValueError(
+            f"Blocked SIEM destination '{hostname}': loopback and metadata hosts are forbidden "
+            "(set MALVIM_ALLOW_PRIVATE_SIEM_TARGETS=true to opt in)."
+        )
+
+    try:
+        ip_literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_restricted_ip(ip_literal):
+            raise ValueError(
+                f"Blocked SIEM destination '{hostname}': loopback, link-local, or private IP addresses are forbidden "
+                "(set MALVIM_ALLOW_PRIVATE_SIEM_TARGETS=true to opt in)."
+            )
+        return
+
+    # Resolve hostname if DNS is available; reject if any A/AAAA record resolves to restricted space
+    try:
+        addr_infos = socket.getaddrinfo(hostname, None)
+        for info in addr_infos:
+            resolved_ip_raw = info[4][0].split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(resolved_ip_raw)
+            except ValueError:
+                continue
+            if _is_restricted_ip(resolved_ip):
+                raise ValueError(
+                    f"Blocked SIEM destination '{hostname}' -> {resolved_ip}: private/loopback/metadata resolution is forbidden "
+                    "(set MALVIM_ALLOW_PRIVATE_SIEM_TARGETS=true to opt in)."
+                )
+    except socket.gaierror:
+        # Unresolvable synthetic/air-gapped hostnames fail cleanly on real connect; allow dry-run validation
+        pass
 
 
 def _format_elasticsearch_bulk(events_ecs: list[dict[str, Any]], index_name: str) -> str:
@@ -311,9 +386,9 @@ def forward_session_telemetry(
             "preview": body[:1000] + ("..." if len(body) > 1000 else ""),
         }
 
-    # Live delivery
+    # Live delivery (disable redirects to prevent redirect-based SSRF)
     try:
-        with httpx.Client(timeout=15.0) as client:
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
             resp = client.post(endpoint, content=body, headers=headers)
             resp.raise_for_status()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
