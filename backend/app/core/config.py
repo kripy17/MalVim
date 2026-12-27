@@ -139,6 +139,9 @@ class Settings:
     VNC_DISPLAY_START: int = 10  # RFB port 5910+
     VNC_WS_PORT_START: int = 6080  # WebSocket port 6080+
     MAX_CONCURRENT_SESSIONS: int = int(os.environ.get("MALVIM_MAX_CONCURRENT_SESSIONS", "16"))
+    MAX_SAMPLE_UPLOAD_BYTES: int = int(
+        os.environ.get("MALVIM_MAX_SAMPLE_UPLOAD_BYTES", str(128 * 1024 * 1024))
+    )
     MIN_HOST_FREE_RAM_BUFFER_MB: int = int(os.environ.get("MALVIM_MIN_HOST_FREE_RAM_BUFFER_MB", "512"))
     ZOMBIE_REAPER_INTERVAL_SEC: int = int(os.environ.get("MALVIM_ZOMBIE_REAPER_INTERVAL_SEC", "60"))
     SESSION_IDLE_TIMEOUT_SEC: int = int(os.environ.get("MALVIM_SESSION_IDLE_TIMEOUT_SEC", "900"))

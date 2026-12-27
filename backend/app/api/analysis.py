@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from pydantic import BaseModel
 
 from ..core.auth import require_analyst
+from ..core.upload import read_bounded_request_body, read_bounded_upload, sanitize_upload_filename
 
 from ..analysis.archive_extractor import (
     ArchiveExtractor,
@@ -51,11 +52,11 @@ async def analyze_email_endpoint(
 ) -> dict[str, Any]:
     """Parse and triage RFC 822 / MIME (.eml) or Outlook (.msg) email files."""
     if file:
-        content = await file.read()
-        filename = file.filename or "sample.eml"
+        content = await read_bounded_upload(file, label="Email payload")
+        filename = sanitize_upload_filename(file.filename, default="sample.eml")
     else:
-        content = await request.body()
-        filename = request.headers.get("x-filename", "sample.eml")
+        content = await read_bounded_request_body(request, label="Email payload")
+        filename = sanitize_upload_filename(request.headers.get("x-filename"), default="sample.eml")
 
     if not content:
         raise HTTPException(status_code=400, detail="Empty email payload provided")
@@ -103,12 +104,12 @@ async def scan_phishing_endpoint(
         h_text = str(form.get("headers_text", ""))
         file_obj = form.get("file")
         if file_obj and hasattr(file_obj, "read"):
-            f_bytes = await file_obj.read()
+            f_bytes = await read_bounded_upload(file_obj, label="Phishing HTML upload")
             html_content = f_bytes.decode("utf-8", errors="replace")
         else:
             html_content = str(form.get("html_content", ""))
     else:
-        body = await request.body()
+        body = await read_bounded_request_body(request, label="Phishing scan payload")
         body_str = body.decode("utf-8", errors="replace").strip()
         if body_str.startswith("{") and body_str.endswith("}"):
             try:
@@ -147,11 +148,11 @@ async def unpack_archive_endpoint(
 ) -> dict[str, Any]:
     """Unpack archive (.zip, .7z, .rar, .tar, .cab) or container (.iso, .vhd) with password brute-forcing."""
     if file:
-        content = await file.read()
-        filename = file.filename or "sample.zip"
+        content = await read_bounded_upload(file, label="Archive payload")
+        filename = sanitize_upload_filename(file.filename, default="sample.zip")
     else:
-        content = await request.body()
-        filename = request.headers.get("x-filename", "sample.zip")
+        content = await read_bounded_request_body(request, label="Archive payload")
+        filename = sanitize_upload_filename(request.headers.get("x-filename"), default="sample.zip")
         passwords = request.headers.get("x-passwords", passwords)
 
     if not content:
@@ -175,11 +176,11 @@ async def inspect_archive_endpoint(
 ) -> dict[str, Any]:
     """Pre-flight inspection of archive contents, encryption status, and payload candidate."""
     if file:
-        content = await file.read()
-        filename = file.filename or "sample.zip"
+        content = await read_bounded_upload(file, label="Archive inspection payload")
+        filename = sanitize_upload_filename(file.filename, default="sample.zip")
     else:
-        content = await request.body()
-        filename = request.headers.get("x-filename", "sample.zip")
+        content = await read_bounded_request_body(request, label="Archive inspection payload")
+        filename = sanitize_upload_filename(request.headers.get("x-filename"), default="sample.zip")
         password = request.headers.get("x-password", password)
 
     if not content:
@@ -202,9 +203,9 @@ async def analyze_lnk_endpoint(
 ) -> dict[str, Any]:
     """Parse MS-SHLLINK Windows shortcut (.lnk) binary file."""
     if file:
-        content = await file.read()
+        content = await read_bounded_upload(file, label="LNK payload")
     else:
-        content = await request.body()
+        content = await read_bounded_request_body(request, label="LNK payload")
 
     if not content:
         raise HTTPException(status_code=400, detail="Empty LNK payload provided")
@@ -226,11 +227,11 @@ async def analyze_document_endpoint(
 ) -> dict[str, Any]:
     """Triage weaponized Office documents, RTF exploits, PDF triggers, or active scripts."""
     if file:
-        content = await file.read()
-        filename = file.filename or "sample.doc"
+        content = await read_bounded_upload(file, label="Document payload")
+        filename = sanitize_upload_filename(file.filename, default="sample.doc")
     else:
-        content = await request.body()
-        filename = request.headers.get("x-filename", "sample.doc")
+        content = await read_bounded_request_body(request, label="Document payload")
+        filename = sanitize_upload_filename(request.headers.get("x-filename"), default="sample.doc")
 
     if not content:
         raise HTTPException(status_code=400, detail="Empty document payload provided")
@@ -418,9 +419,9 @@ async def triage_elf_endpoint(
     from ..analysis.multiarch import parse_elf_architecture
 
     if file:
-        content = await file.read()
+        content = await read_bounded_upload(file, label="ELF payload")
     else:
-        content = await request.body()
+        content = await read_bounded_request_body(request, label="ELF payload")
 
     if not content:
         raise HTTPException(status_code=400, detail="Empty binary payload provided")

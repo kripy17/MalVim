@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Header, Query
 from pydantic import BaseModel, Field
 
 from ..core.auth import User, require_admin, require_analyst
+from ..core.upload import read_bounded_upload, sanitize_upload_filename
 from ..auth.rbac import (
     ApiKeyRecord,
     UserRole,
@@ -253,7 +254,7 @@ async def upload_and_submit_cluster_task(
     """Upload a real sample binary and enqueue it for worker detonation."""
     import hashlib
 
-    sample_bytes = await file.read()
+    sample_bytes = await read_bounded_upload(file, label="Cluster sample upload")
     if not sample_bytes:
         raise HTTPException(status_code=400, detail="Uploaded sample file is empty")
 
@@ -263,7 +264,7 @@ async def upload_and_submit_cluster_task(
         p_enum = TaskPriority.NORMAL
 
     sample_hash = hashlib.sha256(sample_bytes).hexdigest()
-    filename = file.filename or "sample.bin"
+    filename = sanitize_upload_filename(file.filename, default="sample.bin")
     task = DetonationTask(
         task_id="",
         tenant_id="default",

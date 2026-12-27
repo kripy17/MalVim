@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from ..analysis.static_pipeline import analyze_sample
 from ..core.auth import User, authenticate_websocket, require_analyst
 from ..core.config import settings
+from ..core.upload import read_bounded_request_body, read_bounded_upload, sanitize_upload_filename
 from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
 from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager, resolve_os_base_image
 from ..network.pcap_parser import parse_pcap_file
@@ -29,7 +30,7 @@ from ..telemetry.ecs_normalizer import events_to_ecs, events_to_ecs_ndjson
 from ..reporting.stix_exporter import export_stix_json
 from ..reporting.misp_exporter import export_misp_json
 from ..reporting.openioc_exporter import export_openioc_xml
-from ..reporting.case_bundle import build_case_bundle
+from ..reporting.case_bundle import build_case_bundle, resolve_contained_path, validate_safe_session_id
 from ..integrations.soar_forwarders import forward_session_telemetry
 from ..telemetry.annotations import AnalystNote, load_notes, save_note, delete_note, update_note
 from ..analysis.malpedia import enrich_verdict_with_malpedia, normalize_family
@@ -53,6 +54,23 @@ def _session_vnc_path(session_id: str, session: Any | None) -> str:
     """Return relative authenticated WebSocket proxy path when session has an active WS port."""
     ws_port = int(getattr(session, "ws_port", 0) or 0) if session is not None else 0
     return f"/api/v1/sessions/{session_id}/vnc" if ws_port > 0 else ""
+
+
+def _validate_session_id_or_400(session_id: str) -> str:
+    """Validate session_id syntax cleanly, returning HTTP 400 on invalid or traversal identifiers."""
+    try:
+        return validate_safe_session_id(session_id)
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+
+
+def _resolve_contained_session_dir(base_dir: Path, session_id: str) -> Path:
+    """Validate session_id syntax and confirm resolved directory stays strictly inside base_dir."""
+    clean_id = _validate_session_id_or_400(session_id)
+    try:
+        return resolve_contained_path(base_dir, clean_id)
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
 
 # Singleton session manager instance across API lifetime
 _manager: SessionManager | None = None
@@ -208,7 +226,7 @@ async def create_session(
 
     resolved_trace_mode = _normalize_trace_mode(req.trace_mode)
     resolved_net_mode = _resolve_network_mode(req.network_mode, req.enable_network, user, "/api/v1/sessions")
-    session_id = req.session_id or f"sess_clean_{int(time.time() * 1000):x}"
+    session_id = _validate_session_id_or_400(req.session_id) if req.session_id else f"sess_clean_{int(time.time() * 1000):x}"
     config = SessionConfig(
         session_id=session_id,
         timeout_sec=effective_timeout,
@@ -313,8 +331,8 @@ async def detonate_sample(
             detail=f"OS image '{profile_enum.value}' not found. Please provision image in guest/images/ or run '{setup_cmd}'.",
         )
 
-    raw_filename = file.filename or "sample.bin"
-    raw_content = await file.read()
+    raw_filename = sanitize_upload_filename(file.filename, default="sample.bin")
+    raw_content = await read_bounded_upload(file, label="Sample upload")
 
     # If archive payload extraction requested
     if selected_entry:
@@ -327,7 +345,7 @@ async def detonate_sample(
                 entry_name=selected_entry,
                 password=archive_password or "infected",
             )
-            filename = extracted_name
+            filename = sanitize_upload_filename(extracted_name, default="sample.bin")
             content = extracted_bytes
         except Exception as exc:
             logger.warning("Failed extracting archive entry '%s': %s", selected_entry, exc)
@@ -339,7 +357,7 @@ async def detonate_sample(
         filename = raw_filename
         content = raw_content
 
-    sample_path = session_dir / filename
+    sample_path = resolve_contained_path(session_dir, filename)
     sample_path.write_bytes(content)
 
     # 1. Pre-detonation static analysis & Sub-Second Preflight Triage
@@ -1169,9 +1187,10 @@ async def stream_session_events(session_id: str) -> StreamingResponse:
 @router.get("/{session_id}/capture.pcap")
 async def download_session_pcap(session_id: str) -> FileResponse:
     """Download full packet capture (PCAP) for the given analysis session."""
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
-    pcap_path = session.pcap_path if session else (manager.sessions_dir / session_id / "capture.pcap")
+    session = manager.get_session(clean_id)
+    pcap_path = session.pcap_path if session else (_resolve_contained_session_dir(manager.sessions_dir, clean_id) / "capture.pcap")
     if not pcap_path.exists():
         raise HTTPException(
             status_code=404,
@@ -1190,12 +1209,13 @@ async def download_session_pcap(session_id: str) -> FileResponse:
 @router.get("/{session_id}/network/sslkeys")
 async def download_session_sslkeys(session_id: str) -> Response:
     """Download Wireshark SSLKEYLOGFILE (TLS pre-master secrets) for decrypted HTTPS inspection."""
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
+    session = manager.get_session(clean_id)
     if session:
         sslkeylog_text = session.get_ssl_keylog()
     else:
-        disk_path = manager.sessions_dir / session_id / "sslkeylog.txt"
+        disk_path = _resolve_contained_session_dir(manager.sessions_dir, clean_id) / "sslkeylog.txt"
         if disk_path.exists():
             sslkeylog_text = disk_path.read_text(encoding="utf-8", errors="replace")
         else:
@@ -1670,8 +1690,8 @@ async def inject_session_file(
     if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
-    content = await file.read()
-    filename = file.filename or "injected.bin"
+    content = await read_bounded_upload(file, label="Injected file")
+    filename = sanitize_upload_filename(file.filename, default="injected.bin")
     clean_dest = (dest_path or "").strip()
     if not clean_dest:
         is_win = getattr(session, "os_profile", None) in (OSProfile.WINDOWS_10, OSProfile.WINDOWS_11) or "win" in str(getattr(session, "os_profile", "")).lower()
@@ -1713,9 +1733,8 @@ async def drop_session_payload(
     if not session.status.state.is_active:
         raise HTTPException(status_code=400, detail=f"Session {session_id} is not active")
 
-    content = await file.read()
-    raw_name = file.filename or "secondary_payload.bin"
-    filename = Path(raw_name).name or "secondary_payload.bin"
+    content = await read_bounded_upload(file, label="Dropped payload")
+    filename = sanitize_upload_filename(file.filename, default="secondary_payload.bin")
 
     drop_result = await session.drop_guest_payload(
         filename=filename,
@@ -1735,7 +1754,7 @@ async def drop_session_payload(
     )
     if needs_promotion:
         session.session_dir.mkdir(parents=True, exist_ok=True)
-        staged_path = session.session_dir / filename
+        staged_path = resolve_contained_path(session.session_dir, filename)
         staged_path.write_bytes(content)
 
         preflight_report = None
@@ -1806,7 +1825,8 @@ def get_historical_or_fallback_screenshot(session_id: str, manager: Any) -> Resp
     from ..db.vault import ThreatVault
 
     # 1. Check disk session directory
-    session_dir = manager.sessions_dir / session_id
+    clean_id = _validate_session_id_or_400(session_id)
+    session_dir = _resolve_contained_session_dir(manager.sessions_dir, clean_id)
     if session_dir.exists() and session_dir.is_dir():
         shot_path = session_dir / "screenshot.png"
         if shot_path.exists() and shot_path.is_file():
@@ -2201,9 +2221,10 @@ async def export_session_iocs(session_id: str, format: str = "stix2") -> Respons
 @router.get("/{session_id}/report")
 async def get_session_report(session_id: str) -> dict[str, Any]:
     """Retrieve complete forensic analysis JSON report bundle."""
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    session = manager.get_session(clean_id)
+    session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, clean_id)
     report_file = session_dir / "report.json"
     if report_file.exists():
         try:
@@ -2225,9 +2246,10 @@ async def get_session_report(session_id: str) -> dict[str, Any]:
 @router.api_route("/{session_id}/report.json", methods=["GET", "HEAD"])
 async def download_session_report_json(session_id: str) -> FileResponse:
     """Download forensic JSON bundle as an attachment."""
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    session = manager.get_session(clean_id)
+    session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, clean_id)
     report_file = session_dir / "report.json"
     if not report_file.exists():
         if session:
@@ -2250,9 +2272,10 @@ async def get_session_html_report(session_id: str, download: bool = False) -> Re
     from ..reporting.pdf_generator import _render_dossier_html
     from ..telemetry.annotations import load_notes
 
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    session = manager.get_session(clean_id)
+    session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, clean_id)
     html_file = session_dir / "report.html"
     report_json_path = session_dir / "report.json"
 
@@ -2290,9 +2313,10 @@ async def download_session_report_pdf(session_id: str, force: bool = False) -> F
     """Download executive forensic PDF dossier as an attachment."""
     from ..reporting.pdf_generator import generate_session_pdf
 
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    session = manager.get_session(clean_id)
+    session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, clean_id)
 
     report_json_path = session_dir / "report.json"
     report_data = None
@@ -2340,49 +2364,81 @@ async def download_session_sample(session_id: str) -> Response:
 @router.get("/{session_id}/artifacts/{artifact_path:path}")
 async def download_defanged_artifact(session_id: str, artifact_path: str) -> Response:
     """Download session artifact defanged with .malware extension and execute bits stripped."""
+    clean_id = _validate_session_id_or_400(session_id)
     manager = get_manager()
-    session = manager.get_session(session_id)
+    session = manager.get_session(clean_id)
     report_data: dict[str, Any] = {}
     try:
-        session_dir, report_data = _resolve_session_context(session_id, manager)
+        session_dir, report_data = _resolve_session_context(clean_id, manager)
     except HTTPException:
-        session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+        session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, clean_id)
         if not session_dir.exists():
-            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+            raise HTTPException(status_code=404, detail=f"Session {clean_id} not found")
 
     clean_rel = artifact_path.strip().lstrip("/")
-    if ".." in clean_rel or clean_rel.startswith("/") or clean_rel.startswith("\\"):
+    if not clean_rel or "\\" in artifact_path or ".." in Path(clean_rel).parts or clean_rel.startswith("/"):
         raise HTTPException(status_code=400, detail="Path traversal attempt detected")
 
-    target_file = (session_dir / clean_rel).resolve()
     base_dir = session_dir.resolve()
-    if not str(target_file).startswith(str(base_dir)):
+    target_file = (base_dir / clean_rel).resolve()
+    if not target_file.is_relative_to(base_dir) or target_file == base_dir:
         raise HTTPException(status_code=400, detail="Path traversal attempt detected")
 
     if not target_file.exists() or not target_file.is_file():
         if clean_rel in ("sample", "sample.bin", "sample.zip", "sample.malware"):
-            sample_candidates = [
-                p
-                for p in session_dir.iterdir()
-                if p.is_file()
-                and p.name not in ("report.json", "report.html", "capture.pcap", "serial.log")
-            ]
-            if sample_candidates:
-                target_file = sample_candidates[0]
-            elif session and session.config.sample_path and session.config.sample_path.exists():
-                target_file = session.config.sample_path
+            s_name = report_data.get("sample", {}).get("name") if report_data else None
+            if not s_name:
+                vault_entry = ThreatVault.get_instance().get_entry(clean_id)
+                if vault_entry and vault_entry.sample_name:
+                    s_name = vault_entry.sample_name
+            safe_s_name = sanitize_upload_filename(s_name, default="") if s_name else ""
+
+            ignored_sample_names = {
+                "report.json", "report.html", "report.pdf", "notes.json",
+                "events.parquet", "network.parquet", "events.json", "network.json",
+                "capture.pcap", "traffic.pcap", "sslkeylog.txt", "serial.log",
+                "qemu.log", "console.log", "screenshot.png", "synthesized_rules.json",
+                "mitre.json", "verdict.json",
+            }
+            ignored_sample_exts = (".qcow2", ".openware", ".sock", ".pid", ".lock", ".log", ".png", ".parquet", ".pdf", ".sha256")
+
+            resolved_sample: Path | None = None
+            if session and session.config.sample_path and session.config.sample_path.exists():
+                resolved_sample = session.config.sample_path
+            elif safe_s_name and session_dir.exists():
+                try:
+                    named_candidate = resolve_contained_path(session_dir, safe_s_name)
+                    if named_candidate.exists() and named_candidate.is_file():
+                        resolved_sample = named_candidate
+                except ValueError:
+                    pass
+
+            if resolved_sample is None and session_dir.exists():
+                sample_candidates = [
+                    p
+                    for p in sorted(session_dir.iterdir())
+                    if p.is_file()
+                    and p.name not in ignored_sample_names
+                    and not p.name.startswith(".")
+                    and not p.name.endswith(ignored_sample_exts)
+                ]
+                if sample_candidates:
+                    resolved_sample = sample_candidates[0]
+
+            if resolved_sample is None and safe_s_name:
+                for samples_root in (settings.PROJECT_ROOT / "samples", Path("samples")):
+                    try:
+                        cand = resolve_contained_path(samples_root, safe_s_name)
+                    except ValueError:
+                        continue
+                    if cand.exists() and cand.is_file():
+                        resolved_sample = cand
+                        break
+
+            if resolved_sample is not None:
+                target_file = resolved_sample
             else:
-                s_name = report_data.get("sample", {}).get("name") if report_data else None
-                if not s_name:
-                    vault_entry = ThreatVault.get_instance().get_entry(session_id)
-                    if vault_entry and vault_entry.sample_name:
-                        s_name = vault_entry.sample_name
-                if s_name and (settings.PROJECT_ROOT / "samples" / s_name).exists():
-                    target_file = settings.PROJECT_ROOT / "samples" / s_name
-                elif s_name and (Path("samples") / s_name).exists():
-                    target_file = Path("samples") / s_name
-                else:
-                    raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
+                raise HTTPException(status_code=404, detail=f"Artifact '{artifact_path}' not found")
         else:
             # Check in-memory dropped artifacts and secondary payloads
             matched_art = None
@@ -2854,8 +2910,9 @@ class CreateNoteRequest(BaseModel):
 
 def _resolve_session_context(session_id: str, manager: SessionManager) -> tuple[Path, dict[str, Any]]:
     """Locates the session folder and reads structured report data from memory, disk, or vault."""
+    session_id = _validate_session_id_or_400(session_id)
     session = manager.get_session(session_id)
-    session_dir = session.session_dir if session else (manager.sessions_dir / session_id)
+    session_dir = session.session_dir if session else _resolve_contained_session_dir(manager.sessions_dir, session_id)
     report_file = session_dir / "report.json"
 
     if report_file.exists() and not (session and session.status.state.is_active):
@@ -3774,12 +3831,13 @@ async def trigger_memory_dump(
     from ..hypervisor.memory_dump import capture_guest_memory_dump, generate_mock_memory_dump
 
     manager = get_manager()
-    session = manager.get_session(session_id)
+    clean_id = _validate_session_id_or_400(session_id)
+    session = manager.get_session(clean_id)
 
     if session:
         session_dir = session.session_dir
     else:
-        session_dir = settings.SESSIONS_DIR / session_id
+        session_dir = _resolve_contained_session_dir(settings.SESSIONS_DIR, clean_id)
 
     mem_dir = session_dir / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
@@ -3823,12 +3881,13 @@ async def trigger_memory_dump(
 
 
 def _resolve_memory_session_dir(session_id: str, manager: SessionManager, session: HypervisorSession | None) -> Path:
+    clean_id = _validate_session_id_or_400(session_id)
     if session:
         return session.session_dir
-    s_dir = settings.SESSIONS_DIR / session_id
+    s_dir = _resolve_contained_session_dir(settings.SESSIONS_DIR, clean_id)
     if s_dir.exists():
         return s_dir
-    m_dir = manager.sessions_dir / session_id
+    m_dir = _resolve_contained_session_dir(manager.sessions_dir, clean_id)
     if m_dir.exists():
         return m_dir
     return s_dir
@@ -4263,9 +4322,9 @@ async def triage_elf_session_alias(
     from ..analysis.multiarch import parse_elf_architecture
 
     if file:
-        content = await file.read()
+        content = await read_bounded_upload(file, label="ELF payload")
     else:
-        content = await request.body()
+        content = await read_bounded_request_body(request, label="ELF payload")
 
     if not content:
         raise HTTPException(status_code=400, detail="Empty binary payload provided")

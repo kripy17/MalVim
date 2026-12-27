@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..core.config import settings
 from ..core.auth import User, require_admin, require_analyst
+from ..core.upload import read_bounded_upload
 from ..db.audit import AuditLogger
 from ..db.vault import ThreatVault
 from ..db.vault_search import get_session_cross_pivots, search_vault_cross_pivots
@@ -639,22 +640,17 @@ async def import_openware_bundle(
             detail="Uploaded file must have a .openware or .tar.gz extension",
         )
 
-    chunks: list[bytes] = []
-    total_size = 0
-    while True:
-        chunk = await file.read(1024 * 1024)
-        if not chunk:
-            break
-        total_size += len(chunk)
-        if total_size > MAX_BUNDLE_UPLOAD_BYTES:
+    try:
+        content = await read_bounded_upload(
+            file,
+            max_bytes=MAX_BUNDLE_UPLOAD_BYTES,
+            label="Case bundle upload",
+        )
+    except HTTPException as exc:
+        if exc.status_code == 413:
             _audit_import("import_case_bundle_rejected_oversize", 413)
-            raise HTTPException(
-                status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
-                detail=f"Case bundle upload exceeds maximum allowed size ({MAX_BUNDLE_UPLOAD_BYTES} bytes)",
-            )
-        chunks.append(chunk)
+        raise
 
-    content = b"".join(chunks)
     if not content:
         _audit_import("import_case_bundle_rejected", 400)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
