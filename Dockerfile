@@ -35,7 +35,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     MALVIM_SESSIONS_DIR=/tmp/malvim/sessions \
     MALVIM_AUTH_ENABLED=true
 
-# Install system dependencies: QEMU multi-arch, KVM utils, OCR, PCAP, SLIRP socat relay, ISO/ext4 tools
+# Install system dependencies: QEMU multi-arch, KVM utils, OCR, PCAP, SLIRP socat relay, ISO/ext4/PDF tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     qemu-system-x86 \
     qemu-system-arm \
@@ -49,6 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     e2fsprogs \
     curl \
     tesseract-ocr \
+    poppler-utils \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

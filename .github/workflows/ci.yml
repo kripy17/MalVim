@@ -30,7 +30,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils socat genisoimage e2fsprogs tesseract-ocr
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils socat genisoimage e2fsprogs tesseract-ocr poppler-utils
 
       - name: Set up Node.js 20 & Frontend dependencies (for appliance check)
         uses: actions/setup-node@v7

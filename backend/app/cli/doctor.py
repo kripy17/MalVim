@@ -276,6 +276,9 @@ def run_doctor_checks() -> DoctorReport:
         ("pefile", "PE File Header Parser"),
         ("fastapi", "REST API Framework"),
         ("pydantic", "Schema Validation"),
+        ("yara", "YARA Pattern Engine"),
+        ("yaml", "PyYAML Rule Parser"),
+        ("reportlab", "ReportLab PDF Engine"),
     ]
 
     missing_deps: list[str] = []
@@ -291,7 +294,7 @@ def run_doctor_checks() -> DoctorReport:
                 name="Core Forensic Python Modules",
                 category="dependencies",
                 status="ok",
-                message="All critical modules verified (DuckDB, Volatility 3, pefile, FastAPI, Pydantic)",
+                message="All critical modules verified (DuckDB, Volatility 3, pefile, FastAPI, Pydantic, YARA, PyYAML, ReportLab)",
             )
         )
     else:
@@ -302,6 +305,27 @@ def run_doctor_checks() -> DoctorReport:
                 status="error",
                 message=f"Missing python modules: {', '.join(missing_deps)}",
                 remediation="Install missing packages in virtual environment",
+            )
+        )
+
+    pdftotext_bin = shutil.which("pdftotext")
+    if pdftotext_bin:
+        checks.append(
+            DiagnosticCheck(
+                name="PDF Text Inspection (pdftotext)",
+                category="dependencies",
+                status="ok",
+                message=f"Found {pdftotext_bin} (poppler-utils ready)",
+            )
+        )
+    else:
+        checks.append(
+            DiagnosticCheck(
+                name="PDF Text Inspection (pdftotext)",
+                category="dependencies",
+                status="warning",
+                message="pdftotext not found in system PATH (Chromium/ReportLab PDF generation still works)",
+                remediation="sudo apt install -y poppler-utils",
             )
         )
 

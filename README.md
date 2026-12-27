@@ -99,14 +99,14 @@ MalVim runs entirely in unprivileged userspace, combining responsive browser int
 
 | Capability | What It Does |
 | :--- | :--- |
-| **Interactive Sandbox Cockpit** | Switch between `Split`, `Screen` (`max_vm`), `Data` (`max_data`), and `BroadcastChannel` pop-out dual-screen modes. Connects to QEMU VNC via an authenticated WebSocket RFB proxy (`/api/v1/sessions/{id}/vnc`) with Fit / 1:1 native scaling, `ResizeObserver` viewport sync, symbol-aware X11 paste, and live X11 execution mirroring. |
-| **Tracerless &amp; `strace -f` Telemetry** | Choose per-session **`strace -f`** or **`tracerless`** (`TracerPid == 0`, Linux Netlink `ProcConnector` + `fanotify`) alongside VirtIO Serial JSON telemetry, live `/proc/<pid>/mem` hex dumps, and strict `actor.exe` anti-spoofing attribution. |
+| **Interactive Sandbox Cockpit** | Switch between `Split`, `Screen` (`max_vm`), `Data` (`max_data`), and `BroadcastChannel` pop-out dual-screen modes. Connects to QEMU VNC via an authenticated WebSocket RFB proxy (`/api/v1/sessions/{id}/vnc`) with Fit / 1:1 native scaling, `ResizeObserver` viewport sync, symbol-aware X11 paste, live X11 execution mirroring, keyframe-anchored analyst note pinning (`Pin Note`), and honest `0`-technique ATT&amp;CK empty-state reporting. |
+| **Tracerless &amp; `strace -f` Telemetry** | Choose per-session **`strace -f`** or **`tracerless`** (`TracerPid == 0`, Linux Netlink `ProcConnector` + `fanotify`) alongside VirtIO Serial JSON telemetry, contained `/proc/<pid>/mem` `T1 <-> T2` live memory diffing, `qemu-user` IoT binary translation + Telnet/Mirai traps, and strict `actor.exe` anti-spoofing attribution. |
 | **Ghost C2 &amp; HTTPS MITM Engine** | Rootless SLIRP `guestfwd` (`socat` TCP relays, DNS separated on `.3` for `libslirp <= 4.7` compatibility) + catch-all `RawC2SinkServer`, TCP/UDP `DnsSink` (`198.51.100.2`), live leaf + public CA sync (`guest/ca.crt`), `HttpsMitmProxy`, JA3 PCAP correlation, and interactive C2 response crafting. |
 | **Honey-Vault Canary Traps** | Seeds realistic decoy files (`~/.aws/credentials`, browser `Login Data`, KeePass `.kdbx`, SSH keys, `wallet.dat`) monitored via `fanotify` read/write events for instant zero-false-positive `100/100 MALICIOUS` alerting. |
 | **Anti-Analysis Cloaking** | Unmounts bootstrap `9p` shares post-staging, generates per-boot random hostnames &amp; `/etc/machine-id`, rotates SMBIOS OEM hardware profiles (`Dell OptiPlex`, `Lenovo ThinkCentre`, `HP EliteDesk`), seeds workstation clutter, and tracks evasion triggers. |
 | **Memory &amp; RAT Extraction** | In-flight guest `/proc/<pid>/mem` hex viewer + PE Memory Un-Hollower ("Carve-to-EXE") + static/memory extractors for AsyncRAT, AgentTesla, Remcos, Lumma, RedLine, Cobalt Strike, and Mirai. |
 | **COW Micro-Checkpoints &amp; Bridges** | Sub-500ms QMP `savevm`/`loadvm` time-travel branching plus 1-click host loopback SSH (`127.0.0.1:22xx`) and `.rdp` (`127.0.0.1:3389x`) bridges. |
-| **RBAC, Air-Gap &amp; SOC Exports** | Dual-mode API key / JWT `HttpOnly` cookie auth, fail-closed admin gate on `network_mode="controlled_egress"`, HMAC-signed `.openware` bundles, STIX 2.1, YARA/Sigma/Suricata synthesis, Palo Alto/Fortinet EDL (`/api/v1/intel/blocklist.txt`), and Splunk/Elastic/Sentinel/Cortex dispatchers. |
+| **RBAC, Air-Gap &amp; SOC Exports** | Dual-mode API key / JWT `HttpOnly` cookie auth, fail-closed admin gate on `network_mode="controlled_egress"`, bounded `413` streaming uploads + path-contained session/artifact handling, tar/symlink-hardened HMAC `.openware` bundles with full `notes.json` + Vault sync, unified IOC/sink normalization across STIX 2.1 / MISP 2.4 / OpenIOC 1.1, cache-fresh Executive PDF dossiers (`.report.pdf.sha256`), Palo Alto/Fortinet EDL (`/api/v1/intel/blocklist.txt`), `yara-python`/Sigma benign-corpus benchmarking, and SSRF-validated (`follow_redirects=False`) SIEM/webhook dispatchers. |
 
 ---
 
@@ -192,13 +192,13 @@ Deep subsystem internals, sequence diagrams, and state machines live in [docs/AR
 
 * **OS**: Ubuntu 22.04+ / Debian 12+ / Arch Linux / Fedora
 * **Virtualization**: `/dev/kvm` access (`sudo usermod -aG kvm $USER`, then re-login)
-* **Packages**: `qemu-system-x86_64`, `qemu-img`, `socat`, `genisoimage`, `e2fsprogs` (`debugfs`), `tcpdump`, `tesseract-ocr`
+* **Packages**: `qemu-system-x86_64`, `qemu-img`, `socat`, `genisoimage`, `e2fsprogs` (`debugfs`), `tcpdump`, `tesseract-ocr`, `poppler-utils` (`pdftotext`)
 * **Runtimes**: Python `3.12+` and Node.js `20+`
 
 ```bash
 # Ubuntu / Debian host packages
 sudo apt-get update && sudo apt-get install -y \
-  qemu-system-x86 qemu-utils socat genisoimage e2fsprogs tcpdump tesseract-ocr
+  qemu-system-x86 qemu-utils socat genisoimage e2fsprogs tcpdump tesseract-ocr poppler-utils
 ```
 
 ### 2. Install Backend, Frontend &amp; Guest Images
@@ -262,7 +262,10 @@ docker compose up --build
 | `MALVIM_JWT_SECRET` / `MALVIM_BUNDLE_SIGNING_KEY` | *(auto-generated)* | HMAC signing keys for short-lived JWTs and `.openware` integrity manifests |
 | `OPENWARE_CORS_ORIGINS` | Loopback origins | Comma-separated allowed browser origins (`*` wildcard is rejected) |
 | `MALVIM_ALLOW_CONTROLLED_EGRESS` | `0` | Must be `1` **and** called by an `admin` key to permit `network_mode="controlled_egress"` |
+| `MALVIM_ALLOW_PRIVATE_SIEM_TARGETS` | `0` | Set `1` to permit private RFC1918 / loopback SIEM or webhook URLs (keep `0` in prod) |
 | `MALVIM_MOCK_OSINT_FEED` | `0` | Set `0` for live Abuse.ch OSINT polling or offline errors; `1` for test fixtures |
+| `MALVIM_MAX_SAMPLE_UPLOAD_BYTES` | `134217728` | Maximum sample/artifact upload ceiling (`128 MiB`); oversized uploads abort with HTTP `413` |
+| `MALVIM_WEBHOOK_URL` / `MALVIM_WEBHOOK_FORMAT` / `MALVIM_WEBHOOK_MIN_SCORE` | `""`, `auto`, `0` | Default outbound Slack/Discord/SIEM webhook target, payload format, and minimum trigger score |
 | `MALVIM_IMAGE_DIR` / `MALVIM_VAULT_DB_PATH` / `MALVIM_SESSIONS_DIR` | `./guest/images`, `~/.malvim/vault.db`, `/tmp/malvim/sessions` | Storage paths for golden base disks, SQLite Vault, and ephemeral session overlays |
 
 ---
@@ -301,7 +304,8 @@ PYTHONPATH=backend .venv/bin/python -m app.mcp.server
 * **Read-Only Golden Disks (`0444`)**: Base images (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`) stay immutable; each session boots on an ephemeral COW overlay.
 * **Public-Only CA Sync**: Only the public `MalVim Root CA` certificate (`guest/ca.crt`) enters guests; CA private keys remain strictly on the host.
 * **Disposable Guest Credentials**: Guest build scripts (`guest/make_cidata_iso.py`, `guest/agent_launcher.sh`, `guest/build_ubuntu.sh`) assign a throwaway `malvim` guest root password solely for the loopback-bound (`127.0.0.1:22xx`) ephemeral VM SSH bridge. Similarly, `AKIAIOSFODNN7CANARY` / SSH decoys inside `guest/` and `samples/` are synthetic Honey-Vault traps. Both are excluded in [`.gitguardian.yaml`](.gitguardian.yaml) so secret scanners stay focused on host, backend, frontend, and CI files.
-* **Authenticated Streaming &amp; Downloads**: Raw API keys are rejected in URL query strings (`401`); UI authentication relies on an `HttpOnly`, `SameSite=Lax` cookie (`openware_access_token`) and authenticated `fetch()` Blob downloads.
+* **Authenticated Streaming &amp; Downloads**: Raw API keys are rejected in URL query strings (`401`); UI authentication relies on an `HttpOnly`, `SameSite=Lax` cookie (`openware_access_token`) and authenticated `fetch()` Blob downloads across Report and Vault views. Detonation, drop, inject, bundle, and cluster uploads stream through bounded chunk readers (`413`), while archive unpacking and artifact serving enforce basename sanitization, tar symlink/tar-bomb rejection, `validate_safe_session_id()`, and `.is_relative_to()` containment.
+* **SSRF-Safe Outbound Integrations**: SIEM forwarders and Vault webhooks validate resolved destination IPs via `_validate_url()` (`MALVIM_ALLOW_PRIVATE_SIEM_TARGETS=0` default), disable HTTP redirects (`follow_redirects=False`), log hostnames only, and record `AuditLogger` attribution.
 
 See [SECURITY.md](SECURITY.md) for responsible vulnerability reporting.
 

@@ -65,14 +65,16 @@ flowchart TD
   * `[ 🖥️ Max VM (100%) ]`: Maximizes the VM display to 100% width and height for hands-on interactive malware interaction.
   * `[ 📊 Max Data (100%) ]`: Expands telemetry, memory forensics, decrypted HTTP inspector, and disassembly views to 100% width.
   * `[ 🪟 Pop-Out Dual Screen ]`: Detaches the VM into an independent pop-out window using the HTML5 `BroadcastChannel` API (`<5ms` sync latency) across dual-monitor and triple-monitor SOC stations.
-* **X11 Console & Detonation Streaming**: Openbox desktop sessions render on `:0` (Alpine `vt1`, Ubuntu `vt7`). Detonation output streams over VirtIO into the interactive Guest Shell and mirrors into an on-screen `Live Detonation Log` `xterm` window (bypassed cleanly during GUI URL browser launches).
+* **X11 Console & Detonation Streaming**: Openbox desktop sessions render on `:0` (Alpine `vt1`, Ubuntu `vt7`). Detonation output streams over VirtIO into the interactive Guest Shell and mirrors into an on-screen `Live Detonation Log` `xterm` window (bypassed cleanly during GUI URL browser launches). Analysts can pin timestamp/keyframe-anchored notes directly inside the Cockpit (synced across `notes.json`, ThreatVault `full_bundle`, and exported `.openware` bundles), while ATT&CK views report an honest `0`-hit empty state whenever no techniques are observed.
 
 ### Pillar 2: Copy-on-Write (COW) Hypervisor Manager & 400ms Micro-Checkpoints
 * **Rootless Userspace Operation**: QEMU runs completely in unprivileged userspace using direct KVM hardware acceleration (`/dev/kvm`) alongside host `socat` for SLIRP `guestfwd` transparent all-IP C2 interception. The FastAPI gateway runs as a **single Uvicorn worker** (`--workers 1`) because `SessionManager._sessions`, QMP control sockets, and dynamic port allocations are managed in-process.
 * **Guest OS Profiles**:
-  * `linux_alpine` (`512` MB RAM default): X11 + Openbox + Chromium GUI desktop with `strace -f` syscall tracing on detonations and dropped payloads.
-  * `linux_ubuntu` (`1024` MB RAM default): `cloud-init` seed ISO (`cidata_ubuntu.iso`) + X11 + Openbox + WebKitGTK `surf` browser + `strace -f` syscall tracing.
+  * `linux_alpine` (`512` MB RAM default): X11 + Openbox + Chromium GUI desktop with `strace -f` / `tracerless` telemetry.
+  * `linux_ubuntu` (`1024` MB RAM default): `cloud-init` seed ISO (`cidata_ubuntu.iso`) + X11 + Openbox + WebKitGTK `surf` browser + `strace -f` / `tracerless` telemetry.
+  * `linux_arm` / `linux_arm64` / `linux_mips` / `linux_mipsel` / `linux_x86`: Cross-architecture Linux ELF execution under `qemu-user` (`arm`, `aarch64`, `mips`, `mipsel`, `i386`) paired with `TelnetTrapServer` (`:23`/`:2323`) and `MiraiCncServer` (`:48101`).
   * `windows_10` (`4096` MB enforced RAM, `-machine q35`): Offline Windows guest image.
+* **Cluster Pool & Honest Diagnostics**: `PreWarmedPoolManager` reconciles directly with active `SessionManager` leases and measured warmup timings, `ClusterTaskWorker` dispatches priority-queued jobs through `SessionManager`, Purple Team benchmarks validate synthesized YARA (`yara-python`) and Sigma rules against real benign-corpus baselines, and `memory/diff` operates strictly inside path-contained session dump directories (`T1 <-> T2`).
 * **Instant Ephemeral Overlays**: Golden base OS images (`base_linux.qcow2`, `base_ubuntu.qcow2`, `base_win10.qcow2`) are strictly read-only (`chmod 0444`). Every detonation spawns an ephemeral qcow2 COW overlay:
   ```bash
   qemu-img create -f qcow2 -b /images/base_linux.qcow2 -F qcow2 /tmp/sessions/{id}/overlay.qcow2
@@ -141,12 +143,14 @@ flowchart TD
 * **350+ Cryptographic Operations**: Complete client-side GCHQ CyberChef integrated with zero internet dependencies.
 * **Slide-Out Cockpit Drawer**: Access via dedicated route `/tools/cyberchef` or slide-out drawer (`CyberChefDrawer.tsx`) with 1-click data forwarding from decrypted HTTP streams, memory dumps, and base64 payloads.
 
-### Pillar 12: Cryptographic Forensic Packaging (`.openware`) & SIEM/SOAR Dispatch
-* **Signed Case Bundles** ([`backend/app/reporting/case_bundle.py`](../backend/app/reporting/case_bundle.py)):
-  * Packages full SQLite telemetry, PCAP captures, memory dumps, carved PEs, and a cryptographic SHA256 integrity manifest into verifiable `.openware` tarball archives.
-* **Outbound SIEM/SOAR Normalization**:
-  * Formats telemetry into OCSF and ECS JSON/NDJSON.
-  * Dispatches alerts to Splunk HEC, Elastic/OpenSearch, Microsoft Sentinel, Cortex XSOAR, TheHive, Wazuh, and custom webhooks.
+### Pillar 12: Cryptographic Forensic Packaging (`.openware`), Cache-Fresh PDFs & SIEM/SOAR Dispatch
+* **Hardened Signed Case Bundles** ([`backend/app/reporting/case_bundle.py`](../backend/app/reporting/case_bundle.py)):
+  * Packages full SQLite telemetry, PCAP captures, `notes.json`, memory dumps, carved PEs, and a canonical SHA-256 + HMAC integrity manifest into verifiable `.openware` archives.
+  * `verify_case_bundle()` and `import_case_bundle()` reject symlinks, hardlinks, non-regular tar members, traversal names, unsafe `session_id`s, and gzip decompression overruns (`MAX_BUNDLE_UNCOMPRESSED_BYTES = 256 MiB`) while re-hydrating `notes` and `events` cleanly into ThreatVault.
+* **Unified Exports & Cache-Fresh Executive PDFs** ([`backend/app/reporting/ioc_normalizer.py`](../backend/app/reporting/ioc_normalizer.py), [`backend/app/reporting/pdf_generator.py`](../backend/app/reporting/pdf_generator.py)):
+  * STIX 2.1, MISP 2.4, and OpenIOC 1.1 exporters share normalized IOC, network sink, JA3, and dropped-artifact extraction; Executive PDFs render Honey-Vault breaches, Ransomware alerts, and Vault-hydrated analyst notes with automatic `.report.pdf.sha256` + mtime cache invalidation.
+* **SSRF-Protected Outbound SIEM/SOAR Normalization**:
+  * Formats telemetry into OCSF and ECS JSON/NDJSON and dispatches to Splunk HEC, Elastic/OpenSearch, Microsoft Sentinel, Cortex XSOAR, TheHive, Wazuh, and Vault webhooks through `_validate_url()` (`follow_redirects=False`, private targets blocked unless `MALVIM_ALLOW_PRIVATE_SIEM_TARGETS=1`, hostname-only audit logging).
 * **1-Click Defanged SOC Ticket Generator**: `#btn-copy-soc-ticket` formats complete incident response tickets for Jira/ServiceNow with defanged indicators (`hxxps://`, `[.]`).
 
 ---
@@ -234,7 +238,7 @@ stateDiagram-v2
 ## 5. Security & Isolation Boundaries
 
 1. **Rootless Userspace KVM & Single-Worker Orchestration**: The hypervisor orchestrator, virtual machine processes, and single-worker Uvicorn API gateway (`--workers 1`) execute as an unprivileged host user with zero setuid/root daemons.
-2. **Enforced SOC Authentication & Credential Hygiene**: With `MALVIM_AUTH_ENABLED=true`, `/api/v1/sessions` and `/api/v1/intel` require `X-API-Key`, `Authorization: Bearer <jwt>`, or signed `HttpOnly` cookie `openware_access_token` (minted by `POST /api/v1/system/token`). Browser exports use authenticated `fetch()` Blob downloads, `?api_key=` query parameters are rejected (`401`), and `?token=<jwt>` is restricted to read-only `GET` `/events`, `/screenshot`, and `/report.html`.
+2. **Enforced SOC Authentication, Upload Bounds & Credential Hygiene**: With `MALVIM_AUTH_ENABLED=true`, `/api/v1/sessions`, `/api/v1/intel`, `/api/v1/analysis`, `/api/v1/vault`, and `/api/v1/cluster` require `X-API-Key`, `Authorization: Bearer <jwt>`, or signed `HttpOnly` cookie `openware_access_token` (minted by `POST /api/v1/system/token`). Browser downloads use authenticated `fetch()` Blob downloads, `?api_key=` query parameters are rejected (`401`), `?token=<jwt>` is restricted to read-only `GET` `/events`, `/screenshot`, and `/report.html`, uploads enforce `MALVIM_MAX_SAMPLE_UPLOAD_BYTES` (`413`) + filename sanitization, and artifact/session resolution enforces `validate_safe_session_id()` and `.is_relative_to()` containment.
 3. **Virtual Network Isolation**: SLIRP `guestfwd` (`socat` TCP relay) + guest `iptables` NAT cleanly trap all outbound VM DNS/HTTP/HTTPS/raw-TCP egress into the host `DnsSink`, `HttpsMitmProxy`, Ghost C2 Mirage Engine, and Suricata IDS sinks with zero physical Internet routing.
 4. **Out-of-Band VirtIO Separation**: Control commands, `strace -f` streams, and `/proc/<pid>/mem` memory dumps travel exclusively over dedicated VirtIO serial devices and host UNIX domain sockets.
 5. **Zero-Leakage Guarantee**: Samples, memory dumps, decrypted C2 payloads, and telemetry never leave the analyst's local host or air-gapped network.

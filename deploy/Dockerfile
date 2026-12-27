@@ -29,7 +29,7 @@ ENV PYTHONPATH=/app/backend:/app \
     PYTHONUNBUFFERED=1 \
     MALVIM_AUTH_ENABLED=true
 
-# Install QEMU hypervisor, networking tools, libmagic, ISO/ext4 tools, and Nginx reverse proxy
+# Install QEMU hypervisor, networking tools, libmagic, ISO/ext4/PDF tools, and Nginx reverse proxy
 RUN apt-get update && apt-get install -y --no-install-recommends \
     qemu-system-x86 \
     qemu-utils \
@@ -41,6 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     socat \
     genisoimage \
     e2fsprogs \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Install complete Python backend dependencies cleanly
