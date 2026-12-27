@@ -698,56 +698,57 @@ export const CyberChefView: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-screen overflow-hidden bg-[#030712] text-slate-100 select-none font-sans">
       {/* Top Header Bar */}
-      <header className="h-14 bg-slate-950/80 border-b border-cyan-500/20 px-4 flex items-center justify-between flex-shrink-0 z-20 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-sm shadow-cyan-950/50">
+      <header className="min-h-14 py-2 bg-slate-950/80 border-b border-cyan-500/20 px-4 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 z-20 backdrop-blur-md">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="w-8 h-8 rounded-lg bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-sm shadow-cyan-950/50 shrink-0">
             <span className="text-base">🔪</span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-sm tracking-wider text-white">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold text-sm tracking-wider text-white whitespace-nowrap">
                 CYBERCHEF DEOBFUSCATION STUDIO
               </span>
-              <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 font-mono text-[10px] px-2 py-0.5 rounded-full font-semibold">
+              <span className="hidden xl:inline-flex bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 font-mono text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap">
                 OpenWare Embedded Engine
               </span>
             </div>
-            <div className="text-[11px] text-slate-400 font-mono flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block"></span>
-              <span id="cc-status-pill">Client-Side JS Engine Active</span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-500">Zero Network Leakage Guarantee</span>
+            <div className="text-[11px] text-slate-400 font-mono flex items-center gap-2 truncate">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0"></span>
+              <span id="cc-status-pill" className="truncate">Client-Side JS Engine Active</span>
+              <span className="hidden lg:inline text-slate-600">|</span>
+              <span className="hidden lg:inline text-slate-500 truncate">Zero Network Leakage Guarantee</span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           {/* Mode Switcher */}
-          <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 text-xs font-mono">
+          <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 text-xs font-mono shrink-0">
             <button
               type="button"
               id="btn-cc-mode-studio"
               onClick={() => setViewMode('studio')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium ${
+              className={`px-2.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium whitespace-nowrap ${
                 viewMode === 'studio'
                   ? 'bg-cyan-600 text-white font-bold shadow-md shadow-cyan-950/50'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <span>🔬 GCHQ Studio (350+ Ops)</span>
+              <span>🔬 GCHQ Studio</span>
+              <span className="hidden xl:inline">(350+ Ops)</span>
             </button>
             <button
               type="button"
               id="btn-cc-mode-quick"
               onClick={() => setViewMode('quick')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium ${
+              className={`px-2.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer text-xs font-medium whitespace-nowrap ${
                 viewMode === 'quick'
                   ? 'bg-cyan-600 text-white font-bold shadow-md shadow-cyan-950/50'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
               <Zap className="w-3.5 h-3.5" />
-              <span>⚡ Quick Decoder</span>
+              <span>Quick Decoder</span>
             </button>
           </div>
 
@@ -787,7 +788,7 @@ export const CyberChefView: React.FC = () => {
           <button
             onClick={() => navigate('/sandbox')}
             id="btn-cc-back-cockpit"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <span>✕ Back to Cockpit</span>
           </button>

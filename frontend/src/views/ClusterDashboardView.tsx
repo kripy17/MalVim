@@ -563,12 +563,12 @@ export const ClusterDashboardView: React.FC = () => {
 
           {/* Priority Queue Lanes Card */}
           <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 flex flex-col justify-between space-y-3 shadow-lg">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase">
-                <Layers className="w-4 h-4 text-purple-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-200 uppercase min-w-0">
+                <Layers className="w-4 h-4 text-purple-400 shrink-0" />
                 <span>Priority Queue Lanes</span>
               </div>
-              <span className="text-[11px] font-mono text-purple-400 bg-purple-500/10 border border-purple-500/30 px-2 py-0.5 rounded-full">
+              <span className="text-[11px] font-mono text-purple-400 bg-purple-500/10 border border-purple-500/30 px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
                 {clusterData?.active_workers || 0} / {clusterData?.max_workers || 4} Workers
               </span>
             </div>

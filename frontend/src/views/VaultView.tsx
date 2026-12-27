@@ -1018,6 +1018,8 @@ export const VaultView: React.FC = () => {
         </div>
       )}
 
+      {/* Scrollable Table Region (keeps sticky header & row columns aligned at narrow viewports) */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-x-auto overflow-y-hidden">
       {/* Clickable Sticky Sort Header Strip */}
       <div className="sub-table-header-strip">
         <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
@@ -1066,7 +1068,7 @@ export const VaultView: React.FC = () => {
       </table>
 
       {/* Submissions Feed Container */}
-      <div className="sub-feed-container flex-1 overflow-y-auto" id="sub-feed-rows">
+      <div className="sub-feed-container flex-1 overflow-y-auto min-w-[1120px]" id="sub-feed-rows">
         {/* Deep Indicator & Cross-Pivot Search Matches Card */}
         {deepSearchResults.length > 0 && (
           <div
@@ -1462,6 +1464,7 @@ export const VaultView: React.FC = () => {
           );
         })
       )}
+      </div>
       </div>
 
       {/* Interactive True Pagination Toolbar */}

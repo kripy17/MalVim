@@ -227,33 +227,33 @@ export const ThreatIntelView: React.FC = () => {
   return (
     <div className="flex-1 h-screen overflow-hidden flex flex-col bg-[#030712] text-slate-100 font-sans select-text">
       {/* Top Header Bar */}
-      <header className="h-16 bg-slate-950/80 border-b border-cyan-500/20 px-6 backdrop-blur-md flex items-center justify-between flex-shrink-0 z-20 shadow-lg">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/30 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.15)]">
+      <header className="min-h-16 py-2.5 bg-slate-950/80 border-b border-cyan-500/20 px-6 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-20 shadow-lg">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/30 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.15)] shrink-0">
             <Globe className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-white tracking-wide">Threat Intel & C2 Blocklist Hub</h1>
-              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-semibold">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-sm font-bold text-white tracking-wide whitespace-nowrap">Threat Intel & C2 Blocklist Hub</h1>
+              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-semibold whitespace-nowrap shrink-0">
                 EDL COMPLIANT
               </span>
-              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 font-semibold">
+              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 font-semibold whitespace-nowrap shrink-0">
                 SURICATA DROP
               </span>
             </div>
-            <p className="text-xs text-slate-400 font-mono">
+            <p className="text-xs text-slate-400 font-mono truncate">
               Aggregated malicious C2 infrastructure, dynamic DNS callbacks & multi-format firewall distribution
             </p>
           </div>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             id="btn-copy-feed-url"
             onClick={handleCopyFeedUrl}
-            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-500/50 text-xs font-mono text-slate-300 hover:text-white flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-500/50 text-xs font-mono text-slate-300 hover:text-white flex items-center gap-1.5 transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
             title="Copy plain-text EDL feed URL to clipboard"
           >
             {copiedFeed ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-cyan-400" />}
@@ -263,7 +263,7 @@ export const ThreatIntelView: React.FC = () => {
           <button
             id="btn-export-intel-feed"
             onClick={() => setIsExportModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-xs font-bold font-mono text-slate-950 flex items-center gap-2 transition-all shadow-lg shadow-cyan-950/50 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-xs font-bold font-mono text-slate-950 flex items-center gap-2 transition-all shadow-lg shadow-cyan-950/50 cursor-pointer whitespace-nowrap shrink-0"
             title="Export feeds in EDL, Suricata, CSV, or JSON formats"
           >
             <Download className="w-3.5 h-3.5" />
@@ -295,7 +295,7 @@ export const ThreatIntelView: React.FC = () => {
             <div className="text-3xl font-extrabold font-mono text-white tracking-tight">
               {stats?.total_iocs || iocs.length || 0}
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-2 flex gap-2">
+            <div className="text-[11px] font-mono text-slate-500 mt-2 flex flex-wrap gap-x-2 gap-y-0.5">
               <span>IPs: {stats?.iocs_by_type?.ip || 0}</span>
               <span>•</span>
               <span>Domains: {stats?.iocs_by_type?.domain || 0}</span>
@@ -405,9 +405,9 @@ export const ThreatIntelView: React.FC = () => {
         </div>
 
         {/* Two-Column Split: Indicators Table vs Live Blocklist Preview */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Indicators Table (2 Cols) */}
-          <div className="lg:col-span-2 rounded-2xl bg-[#030712] border border-cyan-500/30 overflow-hidden flex flex-col shadow-xl shadow-cyan-950/20">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          {/* Indicators Table (2 Cols on xl, full width on narrower laptops) */}
+          <div className="xl:col-span-2 rounded-2xl bg-[#030712] border border-cyan-500/30 overflow-hidden flex flex-col shadow-xl shadow-cyan-950/20">
             {/* Table Header Strip with Severity Pills & Sorting */}
             <div className="p-4 border-b border-slate-800 bg-slate-950/80 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -540,7 +540,7 @@ export const ThreatIntelView: React.FC = () => {
                       </td>
                       <td className="p-3">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             item.verdict_score >= 80 || item.verdict_severity?.toUpperCase() === 'MALICIOUS'
                               ? 'bg-rose-950/80 text-rose-400 border border-rose-500/40'
                               : 'bg-amber-950/80 text-amber-400 border border-amber-500/40'
@@ -655,7 +655,7 @@ export const ThreatIntelView: React.FC = () => {
               </span>
             </div>
 
-            <div className="p-4 bg-slate-950/90 flex-1 font-mono text-[11px] text-emerald-400/90 overflow-y-auto max-h-[520px] whitespace-pre select-all leading-relaxed shadow-inner">
+            <div className="p-4 bg-slate-950/90 flex-1 font-mono text-[11px] text-emerald-400/90 overflow-y-auto overflow-x-auto max-h-[520px] whitespace-pre-wrap break-words select-all leading-relaxed shadow-inner">
               {blocklistPreview || 'Generating firewall blocklist feed...'}
             </div>
 

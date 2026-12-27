@@ -1224,7 +1224,7 @@ export const AnalystCockpit: React.FC = () => {
         >
           {/* Single Slim Forensic Deck Header (Consolidated Sample + Verdict + Layout + Tools) */}
           <div className="h-10 bg-[#081321] border-b border-[#1a3654] px-2.5 flex items-center justify-between gap-2 text-xs shrink-0 z-20 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
               {/* OS Icon */}
               <div className="w-4 h-4 shrink-0 flex items-center justify-center" title={osMeta.label}>
                 {osMeta.kind === 'alpine' ? (
@@ -1251,7 +1251,7 @@ export const AnalystCockpit: React.FC = () => {
               {/* Sample Name */}
               <span
                 onClick={() => setIsFinishModalOpen(true)}
-                className="font-semibold text-white text-xs truncate min-w-[60px] max-w-[160px] cursor-pointer hover:text-cyan-300 transition-colors"
+                className="font-semibold text-white text-xs truncate min-w-0 flex-1 max-w-[160px] cursor-pointer hover:text-cyan-300 transition-colors"
                 title={`${session.sample?.name || 'sample.bin'} (Click for Sample Details)`}
               >
                 {session.id === 'standby' ? 'Awaiting Detonation' : (session.sample?.name || 'sample.bin')}
@@ -1263,7 +1263,7 @@ export const AnalystCockpit: React.FC = () => {
                 onClick={() => {
                   if (session.id !== 'standby') setShowScoreProvenance((prev) => !prev);
                 }}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 cursor-pointer transition-colors border whitespace-nowrap ${
+                className={`${session.id === 'standby' ? 'hidden xl:flex' : 'flex'} items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 cursor-pointer transition-colors border whitespace-nowrap ${
                   session.id === 'standby'
                     ? 'bg-slate-800 text-slate-300 border-slate-700'
                     : verdict.score >= 60 || verdict.verdict === 'MALICIOUS'
@@ -1390,7 +1390,7 @@ export const AnalystCockpit: React.FC = () => {
                 title="CyberChef Quick-Bake Drawer"
               >
                 <Zap className="w-3 h-3 text-emerald-400" />
-                <span>Quick-Bake</span>
+                <span className="hidden xl:inline">Quick-Bake</span>
               </button>
 
               <button

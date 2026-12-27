@@ -391,7 +391,7 @@ export const PurpleTeamView: React.FC = () => {
       </div>
 
       {/* MITRE ATT&CK Tactics Bar */}
-      <div className="px-4 py-2 bg-slate-950/60 border-b border-slate-800/80 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0">
+      <div className="px-4 py-2 bg-slate-950/60 border-b border-slate-800/80 flex flex-wrap items-center gap-1.5 text-xs shrink-0">
         <span className="text-[10px] font-mono text-slate-500 uppercase font-bold mr-1 shrink-0">
           Tactics:
         </span>
