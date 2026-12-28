@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
-import os
 import shutil
 import ssl
 import subprocess
@@ -18,7 +17,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
 
@@ -131,7 +130,7 @@ class HttpSink:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         peer = writer.get_extra_info("peername") or ("unknown", 0)
-        client_ip, client_port = peer[0], peer[1]
+        client_ip = peer[0]
         self._active_writers.add(writer)
 
         try:

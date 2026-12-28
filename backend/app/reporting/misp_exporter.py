@@ -25,7 +25,6 @@ def export_misp_event(session_data: dict[str, Any]) -> dict[str, Any]:
     """Generates a MISP 2.4 Event dictionary from OpenWare session data."""
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y-%m-%d")
-    session_id = session_data.get("session_id", "sess_unknown")
 
     sample = session_data.get("sample", {})
     sample_name = sample.get("name", "sample.bin")

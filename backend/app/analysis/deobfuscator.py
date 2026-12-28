@@ -14,7 +14,6 @@ import hashlib
 import logging
 import re
 import urllib.parse
-from typing import Any
 
 logger = logging.getLogger("openware.analysis.deobfuscator")
 

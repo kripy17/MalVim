@@ -7,9 +7,7 @@ Formats and dispatches real-time incident alerts to external SOAR / SIEM endpoin
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
 from typing import Any
 from urllib.parse import urlparse
 

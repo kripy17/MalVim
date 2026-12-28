@@ -8,9 +8,7 @@ and detects Windows/Linux commands attempting to inhibit system recovery (vssadm
 from __future__ import annotations
 
 import math
-import os
 import re
-from pathlib import Path
 from typing import Any
 
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent
@@ -105,7 +103,7 @@ def inspect_file_for_ransomware(
             "type": "ransomware_extension",
             "rule": "Ransomware Extension Appended",
             "path": path,
-            "reason": f"File renamed or written with ransomware extension",
+            "reason": "File renamed or written with ransomware extension",
             "is_canary": is_canary,
             "tags": ["ransomware", "T1486", "data_encrypted"],
         }

@@ -5,7 +5,6 @@ Extracts C2 servers, connection ports, mutex names, Pastebin fallback URLs,
 and client certificates from .NET configuration classes.
 """
 
-import base64
 import re
 from typing import Any
 

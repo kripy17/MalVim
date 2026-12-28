@@ -23,7 +23,6 @@ from ..reporting.case_bundle import (
     import_case_bundle,
     resolve_contained_path,
     validate_safe_session_id,
-    verify_case_bundle,
 )
 
 logger = logging.getLogger("malvim.api.vault")

@@ -21,7 +21,7 @@ from ..core.auth import User, authenticate_websocket, require_analyst
 from ..core.config import settings
 from ..core.upload import read_bounded_request_body, read_bounded_upload, sanitize_upload_filename
 from ..hypervisor.models import OSProfile, SessionConfig, SessionState, SessionStatus, recommended_ram_mb_for_profile
-from ..hypervisor.session_manager import OS_BASE_IMAGES, HypervisorError, SessionManager, resolve_os_base_image
+from ..hypervisor.session_manager import OS_BASE_IMAGES as OS_BASE_IMAGES, HypervisorError, HypervisorSession, SessionManager, resolve_os_base_image
 from ..network.pcap_parser import parse_pcap_file
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 from ..telemetry.duckdb_engine import DuckDBAnalyticsEngine, SQL_PRESETS, export_session_to_parquet
@@ -33,7 +33,7 @@ from ..reporting.openioc_exporter import export_openioc_xml
 from ..reporting.case_bundle import build_case_bundle, resolve_contained_path, validate_safe_session_id
 from ..integrations.soar_forwarders import forward_session_telemetry
 from ..telemetry.annotations import AnalystNote, load_notes, save_note, delete_note, update_note
-from ..analysis.malpedia import enrich_verdict_with_malpedia, normalize_family
+from ..analysis.malpedia import enrich_verdict_with_malpedia
 from ..analysis.similarity import SimilarityHashes, compute_attack_sequence_hash
 from ..db.vault_search import find_similar_sessions
 
@@ -568,8 +568,8 @@ async def detonate_url_endpoint(
     launcher_path.write_bytes(launcher_content)
 
     url_hashes = {
-        "md5": hashlib.md5(clean_url.encode()).hexdigest(),
-        "sha1": hashlib.sha1(clean_url.encode()).hexdigest(),
+        "md5": hashlib.md5(clean_url.encode(), usedforsecurity=False).hexdigest(),
+        "sha1": hashlib.sha1(clean_url.encode(), usedforsecurity=False).hexdigest(),
         "sha256": hashlib.sha256(clean_url.encode()).hexdigest(),
     }
 
@@ -1887,7 +1887,7 @@ def get_historical_or_fallback_screenshot(session_id: str, manager: Any) -> Resp
     draw.text((30, 80), f"Sample:   {sample_name}", fill=(241, 245, 249))
     draw.text((30, 115), f"SHA-256:  {sha}", fill=(148, 163, 184))
     draw.text((30, 150), f"Profile:  {os_name}", fill=(148, 163, 184))
-    draw.text((30, 185), f"Status:   Archived Execution Snapshot", fill=(56, 189, 248))
+    draw.text((30, 185), "Status:   Archived Execution Snapshot", fill=(56, 189, 248))
 
     # Grid lines aesthetic
     for y in range(230, 370, 30):
@@ -2388,6 +2388,7 @@ async def download_defanged_artifact(session_id: str, artifact_path: str) -> Res
         if clean_rel in ("sample", "sample.bin", "sample.zip", "sample.malware"):
             s_name = report_data.get("sample", {}).get("name") if report_data else None
             if not s_name:
+                from ..db.vault import ThreatVault
                 vault_entry = ThreatVault.get_instance().get_entry(clean_id)
                 if vault_entry and vault_entry.sample_name:
                     s_name = vault_entry.sample_name
@@ -2643,7 +2644,6 @@ class MockResponseRequest(BaseModel):
 async def toggle_session_sinkhole(session_id: str, payload: SinkholeRequest) -> dict[str, Any]:
     """Redirect an outbound C2 domain or IP to the Ghost C2 autonomous synthetic responder."""
     import base64
-    from datetime import datetime
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
@@ -2720,7 +2720,7 @@ async def inject_mock_c2_response(session_id: str, payload: MockResponseRequest)
     """Inject a simulated adversary response to test malware behavior under specific command inputs."""
     import base64
     import uuid
-    from datetime import datetime
+    from datetime import datetime, timezone
     manager = get_manager()
     session = manager.get_session(session_id)
     if not session:
@@ -2758,7 +2758,6 @@ async def inject_mock_c2_response(session_id: str, payload: MockResponseRequest)
     )
     responder.add_rule(rule)
 
-    from datetime import datetime, timezone
     sink_entry = NetworkSinkEntry(
         id=f"ghost_resp_{int(time.time()*1000)}",
         timestamp=datetime.now(timezone.utc).isoformat(),
@@ -4193,7 +4192,7 @@ async def synthesize_session_yara(
         if "sha256" not in hashes:
             hashes["sha256"] = hashlib.sha256(raw_b).hexdigest()
         if "md5" not in hashes:
-            hashes["md5"] = hashlib.md5(raw_b).hexdigest()
+            hashes["md5"] = hashlib.md5(raw_b, usedforsecurity=False).hexdigest()
 
     if session and getattr(session, "static_result", None):
         sr = session.static_result

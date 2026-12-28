@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import time
 from pathlib import Path
 from typing import Any
 
@@ -251,7 +250,6 @@ class MultiArchQemuDispatcher:
     ) -> dict[str, Any]:
         """Execute clean-room simulated multi-arch IoT detonation when host lacks QEMU binaries."""
         from ..analysis.multiarch import parse_elf_architecture
-        from ..network.botnet_harness import BotnetHarnessManager
 
         arch_info = parse_elf_architecture(sample_bytes)
         val = profile.value if isinstance(profile, OSProfile) else str(profile)

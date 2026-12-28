@@ -15,7 +15,6 @@ import hashlib
 import logging
 import os
 import re
-import socket
 import struct
 import time
 import uuid
@@ -604,7 +603,7 @@ class FtpSinkServer:
                         defanged_name=defanged_name,
                         protocol="FTP",
                         size_bytes=len(uploaded_data),
-                        md5=hashlib.md5(uploaded_data).hexdigest(),
+                        md5=hashlib.md5(uploaded_data, usedforsecurity=False).hexdigest(),
                         sha256=hashlib.sha256(uploaded_data).hexdigest(),
                         client_ip=client_ip,
                         timestamp_iso=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

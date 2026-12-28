@@ -125,7 +125,6 @@ class PEUnhollower:
             image_base = struct.unpack_from("<Q", data, opt_offset + 24)[0]
             section_align = struct.unpack_from("<I", data, opt_offset + 32)[0]
             file_align = struct.unpack_from("<I", data, opt_offset + 36)[0]
-            size_of_image = struct.unpack_from("<I", data, opt_offset + 56)[0]
             size_of_headers = struct.unpack_from("<I", data, opt_offset + 60)[0]
             checksum_offset = opt_offset + 64
         else:
@@ -133,7 +132,6 @@ class PEUnhollower:
             image_base = struct.unpack_from("<I", data, opt_offset + 28)[0]
             section_align = struct.unpack_from("<I", data, opt_offset + 32)[0]
             file_align = struct.unpack_from("<I", data, opt_offset + 36)[0]
-            size_of_image = struct.unpack_from("<I", data, opt_offset + 56)[0]
             size_of_headers = struct.unpack_from("<I", data, opt_offset + 60)[0]
             checksum_offset = opt_offset + 64
 

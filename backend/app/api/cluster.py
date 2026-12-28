@@ -11,10 +11,8 @@ from pydantic import BaseModel, Field
 from ..core.auth import User, require_admin, require_analyst
 from ..core.upload import read_bounded_upload, sanitize_upload_filename
 from ..auth.rbac import (
-    ApiKeyRecord,
     UserRole,
     global_api_key_manager,
-    has_permission,
 )
 from ..cluster.task_queue import (
     DetonationTask,

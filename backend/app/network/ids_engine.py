@@ -9,10 +9,9 @@ Matches executed in < 0.1ms per flow with zero external binary dependencies.
 
 from __future__ import annotations
 
-import html
 import math
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
 from ..telemetry.models import NetworkSinkEntry

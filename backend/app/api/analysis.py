@@ -21,13 +21,12 @@ from ..core.upload import read_bounded_request_body, read_bounded_upload, saniti
 
 from ..analysis.archive_extractor import (
     ArchiveExtractor,
-    ArchiveInspectionResult,
     inspect_archive,
 )
 from ..analysis.document_triager import triage_document
 from ..analysis.email_parser import parse_email_bytes
 from ..analysis.lnk_parser import parse_lnk_bytes
-from ..analysis.phishing import compute_favicon_hashes, scan_landing_page
+from ..analysis.phishing import scan_landing_page
 
 logger = logging.getLogger("malvim.api.analysis")
 

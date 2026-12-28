@@ -6,7 +6,6 @@ into compliant STIX 2.1 JSON bundles.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import uuid
@@ -40,7 +39,6 @@ def export_stix_bundle(session_data: dict[str, Any]) -> dict[str, Any]:
     sample_name = sample.get("name", "malware_sample.bin")
     hashes = sample.get("hashes", {})
     sample_sha256 = hashes.get("sha256", "")
-    sample_md5 = hashes.get("md5", "")
 
     verdict_info = session_data.get("verdict", {})
     score = int(verdict_info.get("score", 0))

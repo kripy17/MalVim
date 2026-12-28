@@ -8,7 +8,7 @@ and a unified chronological event timeline.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +72,7 @@ def build_process_tree(
     nodes: dict[int, ProcessNodeData] = {}
 
     for pid, evs in pid_events.items():
-        # Find earliest event
-        first_ev = evs[0]
+        # Find earliest event timestamp
         start_time = min(e.relative_sec for e in evs)
 
         # Detect ppid from actor or fork event

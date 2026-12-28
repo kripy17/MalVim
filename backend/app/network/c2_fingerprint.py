@@ -10,7 +10,6 @@ Identifies signatures of popular adversary C2 frameworks:
 
 from __future__ import annotations
 
-import base64
 import logging
 import re
 from dataclasses import asdict, dataclass, field

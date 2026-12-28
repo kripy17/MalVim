@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import logging
 import math
-import os
 import struct
 import time
 from collections import Counter
@@ -238,8 +237,6 @@ class VolatilityEngine:
             raise FileNotFoundError(f"Memory dump file not found: {path}")
 
         file_bytes = path.read_bytes()
-        file_size = len(file_bytes)
-        scanned_at = time.time()
 
         # Try clean-room raw VAD / structure parser
         result = self._scan_raw_memory_vads(path, file_bytes, os_profile)

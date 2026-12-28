@@ -10,7 +10,6 @@ Parses RFC 822/MIME (.eml) and Outlook Compound (.msg) email files:
 
 from __future__ import annotations
 
-import email
 import hashlib
 import ipaddress
 import logging
@@ -22,7 +21,6 @@ from email.parser import BytesParser
 from email.policy import default as default_policy
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlparse
 
 from .ole_parser import OLE_MAGIC, OLECompoundFile
 
@@ -340,7 +338,7 @@ def parse_email_bytes(content: bytes, filename: str = "sample.eml") -> EmailAnal
             payload = part.get_payload(decode=True) or b""
             size_bytes = len(payload)
             sha256 = hashlib.sha256(payload).hexdigest()
-            md5 = hashlib.md5(payload).hexdigest()
+            md5 = hashlib.md5(payload, usedforsecurity=False).hexdigest()
 
             ext = ("." + clean_name.split(".")[-1].lower()) if "." in clean_name else ""
             is_suspicious_ext = ext in DANGEROUS_EXTENSIONS

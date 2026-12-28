@@ -149,10 +149,12 @@ jobs:
       - name: Install ruff and bandit
         run: pip install --quiet ruff bandit
 
-      - name: Run ruff syntax & critical bug check (non-blocking)
-        continue-on-error: true
+      - name: Run ruff syntax & critical bug check
         run: ruff check --select F,E9 backend/app
 
-      - name: Run bandit high-severity security scan (non-blocking)
+      - name: Run bandit high-severity security scan
+        run: bandit -q -r backend/app -lll -s B101,B404,B603
+
+      - name: Run bandit medium/low advisory scan (non-blocking)
         continue-on-error: true
         run: bandit -q -r backend/app -ll -s B101,B404,B603

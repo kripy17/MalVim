@@ -15,7 +15,7 @@ import logging
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 logger = logging.getLogger("malvim.analysis.phishing")
 
@@ -124,7 +124,7 @@ def compute_favicon_hashes(favicon_bytes: bytes) -> dict[str, Any]:
     """Compute MD5 and Shodan-compatible MurmurHash3 hashes for favicon bytes."""
     if not favicon_bytes:
         return {}
-    md5_hash = hashlib.md5(favicon_bytes).hexdigest()
+    md5_hash = hashlib.md5(favicon_bytes, usedforsecurity=False).hexdigest()
     # Shodan encodes base64 with newlines every 76 chars
     b64_with_newlines = codecs.encode(favicon_bytes, "base64")
     mmh3_hash = murmurhash3_32(b64_with_newlines)
@@ -243,7 +243,7 @@ def detect_html_smuggling(raw_html: str) -> tuple[bool, list[dict[str, Any]], li
         try:
             decoded = base64.b64decode(b64_str)
             sha256 = hashlib.sha256(decoded).hexdigest()
-            md5 = hashlib.md5(decoded).hexdigest()
+            md5 = hashlib.md5(decoded, usedforsecurity=False).hexdigest()
             ext = ".bin"
             if decoded.startswith(b"MZ"):
                 ext = ".exe"
@@ -287,7 +287,7 @@ def detect_html_smuggling(raw_html: str) -> tuple[bool, list[dict[str, Any]], li
                     or b"WScript.Shell" in decoded
                 ):
                     sha256 = hashlib.sha256(decoded).hexdigest()
-                    md5 = hashlib.md5(decoded).hexdigest()
+                    md5 = hashlib.md5(decoded, usedforsecurity=False).hexdigest()
                     ext = ".bin"
                     if decoded.startswith(b"MZ"):
                         ext = ".exe"

@@ -11,9 +11,7 @@ Supports exporting in STIX 2.1 JSON, CSV, and plain-text formats for SOC ingesti
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
 import logging
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -230,7 +228,7 @@ class IocBundle:
     def to_txt(self) -> str:
         """Export clean newline-delimited text list of indicators."""
         lines = [
-            f"# MalVim IOC Indicator Export",
+            "# MalVim IOC Indicator Export",
             f"# Session: {self.session_id}",
             f"# Generated: {datetime.now(timezone.utc).isoformat()}",
             f"# Total Indicators: {len(self.network) + len(self.files) + len(self.mitre_techniques)}",

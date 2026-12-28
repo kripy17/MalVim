@@ -14,7 +14,7 @@ import socket
 import struct
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
@@ -75,7 +75,7 @@ class TorGatewayServer:
                 return
 
             nmethods = greeting[1]
-            methods = await reader.read(nmethods)
+            await reader.read(nmethods)
 
             # Accept NO AUTHENTICATION REQUIRED (\x00)
             writer.write(b"\x05\x00")

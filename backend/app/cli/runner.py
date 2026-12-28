@@ -20,12 +20,11 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
 from ..analysis.phishing import generate_url_launcher_script, scan_landing_page
 from ..analysis.static_pipeline import StaticAnalysisResult, analyze_sample
 from ..core.config import settings
-from ..hypervisor.models import OSProfile, SessionConfig, SessionState
+from ..hypervisor.models import OSProfile, SessionConfig
 from ..hypervisor.session_manager import OS_BASE_IMAGES, SessionManager
 from ..telemetry.models import GuestEvent
 from .doctor import run_doctor_checks, print_doctor_report
@@ -191,8 +190,8 @@ async def run_detonate(args: argparse.Namespace) -> int:
         sample_name = "url_launcher.sh"
 
         url_hashes = {
-            "md5": hashlib.md5(target_str.encode()).hexdigest(),
-            "sha1": hashlib.sha1(target_str.encode()).hexdigest(),
+            "md5": hashlib.md5(target_str.encode(), usedforsecurity=False).hexdigest(),
+            "sha1": hashlib.sha1(target_str.encode(), usedforsecurity=False).hexdigest(),
             "sha256": hashlib.sha256(target_str.encode()).hexdigest(),
         }
         static_res = StaticAnalysisResult(
@@ -253,7 +252,6 @@ async def run_detonate(args: argparse.Namespace) -> int:
 
     # 5. Ingest and Stream Live Telemetry Events
     start_time = time.time()
-    seen_events: set[str] = set()
 
     try:
         while session.status.state.is_active:
@@ -270,7 +268,6 @@ async def run_detonate(args: argparse.Namespace) -> int:
                 continue
 
             rel_t = ev.relative_sec
-            cat = ev.category.upper()
             action = ev.action.upper()
 
             # Format live log line

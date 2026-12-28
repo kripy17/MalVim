@@ -8,7 +8,6 @@ short execution windows) ensuring analysts receive an honest evaluation of analy
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 

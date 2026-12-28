@@ -17,7 +17,6 @@ import socket
 import struct
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Callable
 
 logger = logging.getLogger("malvim.network.botnet_harness")

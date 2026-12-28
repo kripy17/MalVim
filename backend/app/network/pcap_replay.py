@@ -9,14 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from ..analysis.pcap import parse_pcap_file
-from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
+from ..telemetry.models import GuestEvent, NetworkSinkEntry
 
 logger = logging.getLogger("malvim.network.pcap_replay")
 
@@ -79,7 +77,6 @@ class PcapReplayer:
             return 0
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        peer = writer.get_extra_info("peername") or ("127.0.0.1", 0)
         try:
             client_data = await asyncio.wait_for(reader.read(4096), timeout=5.0)
             if not client_data:

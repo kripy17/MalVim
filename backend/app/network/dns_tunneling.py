@@ -8,7 +8,6 @@ telemetry and delivers simulated downstream tasking in TXT responses.
 from __future__ import annotations
 
 import base64
-import binascii
 import collections
 import logging
 import math

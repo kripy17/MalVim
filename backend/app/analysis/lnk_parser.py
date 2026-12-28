@@ -10,7 +10,6 @@ Pure-Python binary parser for the MS-SHLLINK file format:
 from __future__ import annotations
 
 import logging
-import re
 import struct
 from dataclasses import asdict, dataclass, field
 from typing import Any

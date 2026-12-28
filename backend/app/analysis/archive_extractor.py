@@ -10,17 +10,15 @@ Extracts .zip, .7z, .rar, .tar, .gz, .cab, and disk containers (.iso, .vhd, .img
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import os
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
 import zipfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -481,7 +479,7 @@ class ArchiveExtractor:
                 rel_p = str(fp.relative_to(dest_dir))
                 file_bytes = fp.read_bytes()
                 sha256 = hashlib.sha256(file_bytes).hexdigest()
-                md5 = hashlib.md5(file_bytes).hexdigest()
+                md5 = hashlib.md5(file_bytes, usedforsecurity=False).hexdigest()
 
                 ext = ("." + fn.split(".")[-1].lower()) if "." in fn else ""
                 is_exec = ext in DANGEROUS_EXTENSIONS or file_bytes.startswith(b"MZ") or file_bytes.startswith(b"\x7fELF")

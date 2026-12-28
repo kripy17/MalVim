@@ -396,7 +396,7 @@ class ClusterTaskWorker:
             try:
                 try:
                     profile_enum = OSProfile(task.profile.lower().strip())
-                except ValueError as p_err:
+                except ValueError:
                     err_msg = f"Invalid target OS profile '{task.profile}'"
                     self.queue.mark_failed(task.task_id, err_msg)
                     _record_audit("task_failed", 400, {"error": err_msg})

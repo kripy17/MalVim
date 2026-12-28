@@ -7,7 +7,6 @@ heartbeat acknowledgments for emulating adversary infrastructure.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import logging
 import re

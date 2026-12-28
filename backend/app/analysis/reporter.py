@@ -16,7 +16,7 @@ from typing import Any
 from ..telemetry.models import GuestEvent, NetworkSinkEntry
 from .correlator import build_process_tree, build_unified_timeline
 from .static_pipeline import StaticAnalysisResult
-from .verdict import VerdictSummary, calculate_verdict
+from .verdict import calculate_verdict
 
 logger = logging.getLogger("malvim.analysis.reporter")
 
@@ -162,8 +162,6 @@ def _render_process_tree_html(nodes: list[dict[str, Any]], depth: int = 0) -> st
 
     html_parts = []
     for node in nodes:
-        risk = node.get("risk", "info")
-        badge_cls = f"badge-{risk}" if risk in ("clean", "suspicious", "malicious") else ""
         pid = node.get("pid", 0)
         name = html.escape(node.get("name", ""))
         cmdline = html.escape(node.get("cmdline", ""))

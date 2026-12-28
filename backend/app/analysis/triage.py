@@ -163,8 +163,8 @@ class PreflightTriageEngine:
         # 1. Hashes & Architecture
         size_bytes = len(content)
         hashes = {
-            "md5": hashlib.md5(content).hexdigest(),
-            "sha1": hashlib.sha1(content).hexdigest(),
+            "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
+            "sha1": hashlib.sha1(content, usedforsecurity=False).hexdigest(),
             "sha256": hashlib.sha256(content).hexdigest(),
         }
         architecture, mime_type = detect_architecture(content, filename=filename)

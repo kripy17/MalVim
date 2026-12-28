@@ -10,14 +10,12 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import struct
 import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .models import SessionStatus
 
 logger = logging.getLogger("malvim.hypervisor.memory_dump")
 

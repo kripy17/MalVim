@@ -151,7 +151,7 @@ def extract_tls_client_hello_ja3(payload: bytes) -> tuple[str, str, str]:
             "-".join(curves),
             "-".join(point_formats),
         ])
-        ja3_hash = hashlib.md5(ja3_string.encode("ascii")).hexdigest()
+        ja3_hash = hashlib.md5(ja3_string.encode("ascii"), usedforsecurity=False).hexdigest()
         return ja3_hash, ja3_string, sni
     except Exception:
         return "", "", ""

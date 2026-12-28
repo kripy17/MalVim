@@ -14,7 +14,7 @@ import logging
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 from ..telemetry.models import ActorInfo, EventTarget, GuestEvent, NetworkSinkEntry
 from .ca_manager import CaManager, get_ca_manager
@@ -52,7 +52,7 @@ class HttpsMitmProxy:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         peer = writer.get_extra_info("peername") or ("127.0.0.1", 0)
-        client_ip, client_port = peer[0], peer[1]
+        client_ip = peer[0]
 
         # Extract SNI passed during TLS handshake
         ssl_obj = writer.get_extra_info("ssl_object")
@@ -69,7 +69,6 @@ class HttpsMitmProxy:
             parts = req_line.split(" ", 2)
             method = parts[0].upper() if len(parts) > 0 else "GET"
             path = parts[1] if len(parts) > 1 else "/"
-            proto = parts[2] if len(parts) > 2 else "HTTP/1.1"
 
             # Parse HTTP Headers
             headers: dict[str, str] = {}

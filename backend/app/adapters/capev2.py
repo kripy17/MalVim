@@ -11,11 +11,10 @@ Interacts via standard REST JSON with external CAPEv2 Windows hypervisor nodes:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -52,7 +51,7 @@ class CapeV2Adapter:
     async def submit_sample(self, data: bytes, filename: str = "sample.exe") -> str:
         """Submit malware binary to CAPEv2 file analysis queue."""
         if self.config.mock_mode:
-            h = hashlib.md5(data).hexdigest()[:8]
+            h = hashlib.md5(data, usedforsecurity=False).hexdigest()[:8]
             return f"mock_cape_{h}"
 
         url = f"{self.config.base_url.rstrip('/')}/apiv2/tasks/create/file/"
@@ -69,7 +68,7 @@ class CapeV2Adapter:
             logger.info("CAPEv2 submission unreachable (%s). Using offline fallback.", err)
 
         # Graceful fallback to offline mock ID
-        h = hashlib.md5(data).hexdigest()[:8]
+        h = hashlib.md5(data, usedforsecurity=False).hexdigest()[:8]
         return f"mock_cape_{h}"
 
     async def get_status(self, task_id: str) -> str:
@@ -229,7 +228,7 @@ class CapeV2Adapter:
             resp_ip = answers[0].get("data", "192.168.100.2") if answers else "192.168.100.2"
 
             sink = NetworkSinkEntry(
-                id=hashlib.md5(domain.encode()).hexdigest()[:8],
+                id=hashlib.md5(domain.encode(), usedforsecurity=False).hexdigest()[:8],
                 timestamp=now_iso,
                 relative_sec=4.0,
                 type="dns",
@@ -262,7 +261,7 @@ class CapeV2Adapter:
             status = str(http_item.get("status", 200))
 
             sink = NetworkSinkEntry(
-                id=hashlib.md5(uri.encode()).hexdigest()[:8],
+                id=hashlib.md5(uri.encode(), usedforsecurity=False).hexdigest()[:8],
                 timestamp=now_iso,
                 relative_sec=4.5,
                 type="http",
