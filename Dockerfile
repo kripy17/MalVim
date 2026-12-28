@@ -61,9 +61,12 @@ RUN groupadd -r kvm 2>/dev/null || true && \
 
 WORKDIR /app
 
-# Install Python backend dependencies
+# Install Python backend dependencies (build toolchain installed temporarily for py-tlsh and purged)
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && \
+    pip install --no-cache-dir -r requirements.txt && \
+    apt-get purge -y --auto-remove build-essential && \
+    rm -rf /var/lib/apt/lists/*
 
 # Copy backend, guest harness, and CLI scripts
 COPY backend/ /app/backend/
