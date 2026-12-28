@@ -56,11 +56,11 @@ export const IntelPivotDropdown: React.FC<IntelPivotDropdownProps> = ({
   };
 
   return (
-    <div className={`relative inline-block text-left ${className}`} ref={containerRef}>
+    <div className={`relative inline-flex shrink-0 text-left ${className}`} ref={containerRef}>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`inline-flex items-center gap-1 font-mono font-medium rounded transition-colors focus:outline-none focus:ring-1 focus:ring-cyan-500 ${
+        className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono font-medium rounded transition-colors focus:outline-none focus:ring-1 focus:ring-cyan-500 ${
           compact
             ? 'px-1.5 py-0.5 text-[10px] bg-slate-800/80 hover:bg-slate-700/80 text-cyan-300 border border-slate-700/80'
             : 'px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 shadow-sm'

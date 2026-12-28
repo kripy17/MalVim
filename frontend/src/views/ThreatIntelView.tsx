@@ -550,7 +550,7 @@ export const ThreatIntelView: React.FC = () => {
                         </span>
                       </td>
                       <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                           {/* OSINT External Pivot Dropdown */}
                           <IntelPivotDropdown
                             value={item.ioc_value}
@@ -561,7 +561,7 @@ export const ThreatIntelView: React.FC = () => {
                           {/* Quick CyberChef Pivot */}
                           <button
                             onClick={() => navigate(`/cyberchef?input=${encodeURIComponent(item.ioc_value)}`)}
-                            className="p-1 rounded text-cyan-400 hover:text-cyan-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                            className="p-1 rounded text-cyan-400 hover:text-cyan-300 hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
                             title="Inspect & decode in CyberChef Studio"
                           >
                             <Sparkles className="w-3.5 h-3.5" />
@@ -571,7 +571,7 @@ export const ThreatIntelView: React.FC = () => {
                           {item.session_id ? (
                             <button
                               onClick={() => navigate(`/report?session=${item.session_id}`)}
-                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[10.5px] text-cyan-400 hover:text-white flex items-center gap-1 transition-colors cursor-pointer"
+                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[10.5px] text-cyan-400 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                               title="Inspect full detonation forensic dossier"
                             >
                               <span>Dossier</span>

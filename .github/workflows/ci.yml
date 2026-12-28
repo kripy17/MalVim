@@ -93,3 +93,66 @@ jobs:
 
       - name: Typecheck & build frontend production bundle
         run: npm --prefix frontend run build
+
+  docker-smoke:
+    name: Docker Smoke Build (Root & Appliance)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and verify root Dockerfile
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: openware-root:ci
+          cache-from: type=gha,scope=root
+          cache-to: type=gha,mode=max,scope=root
+
+      - name: Verify root container app.main import
+        run: |
+          docker run --rm --entrypoint python openware-root:ci -c "import app.main; assert app.main.app"
+
+      - name: Build and verify appliance deploy/Dockerfile
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: false
+          load: true
+          tags: openware-appliance:ci
+          cache-from: type=gha,scope=appliance
+          cache-to: type=gha,mode=max,scope=appliance
+
+      - name: Verify appliance container app.main import
+        run: |
+          docker run --rm --entrypoint python openware-appliance:ci -c "import app.main; assert app.main.app"
+
+  lint-security:
+    name: Static Lint & Security Check (Ruff & Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff and bandit
+        run: pip install --quiet ruff bandit
+
+      - name: Run ruff syntax & critical bug check (non-blocking)
+        continue-on-error: true
+        run: ruff check --select F,E9 backend/app
+
+      - name: Run bandit high-severity security scan (non-blocking)
+        continue-on-error: true
+        run: bandit -q -r backend/app -ll -s B101,B404,B603

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
+import psutil
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
@@ -115,6 +117,107 @@ PROFILE_METADATA: dict[OSProfile, dict[str, Any]] = {
         "features": ["Direct Kernel Boot", "Netlink cn_proc", "FakeNet Sinks"],
     },
 }
+
+
+def evaluate_readiness() -> tuple[int, dict[str, Any]]:
+    """Run lightweight dependency readiness checks without exposing secrets, env values, or host paths."""
+    checks: dict[str, str] = {}
+
+    # 1. ThreatVault SQLite DB responsiveness
+    try:
+        from ..db.vault import ThreatVault
+
+        vault = ThreatVault.get_instance()
+        with vault._connect() as conn:
+            conn.execute("SELECT 1").fetchone()
+        checks["vault_db"] = "ok"
+    except Exception:
+        checks["vault_db"] = "unavailable"
+
+    # 2. Ephemeral sessions directory writability
+    try:
+        settings.SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+        checks["sessions_dir"] = "ok" if os.access(settings.SESSIONS_DIR, os.W_OK) else "unwritable"
+    except Exception:
+        checks["sessions_dir"] = "unwritable"
+
+    # 3. QEMU emulator availability on PATH
+    checks["qemu"] = "ok" if shutil.which(settings.QEMU_BIN) else "missing"
+
+    failing = [name for name, state in checks.items() if state != "ok"]
+    if failing:
+        return status.HTTP_503_SERVICE_UNAVAILABLE, {
+            "status": "not_ready",
+            "failing": failing,
+            "checks": checks,
+        }
+    return status.HTTP_200_OK, {"status": "ready", "checks": checks}
+
+
+def render_prometheus_metrics() -> str:
+    """Render zero-dependency Prometheus text exposition metrics (0.0.4)."""
+    from ..cluster.task_queue import global_task_queue
+    from ..db.vault import ThreatVault
+    from .sessions import get_manager
+
+    manager = get_manager()
+    active_sessions = len([
+        s for s in manager.list_sessions()
+        if getattr(getattr(s, "state", None), "is_active", False)
+    ])
+
+    status_counts = {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "cancelled": 0,
+    }
+    for task in global_task_queue.list_tasks(limit=10000):
+        st = str(task.get("status") or "").lower()
+        if st in status_counts:
+            status_counts[st] += 1
+
+    try:
+        vault_total = int(ThreatVault.get_instance().get_stats().get("total_detonations", 0))
+    except Exception:
+        vault_total = 0
+
+    try:
+        ram_available_bytes = int(psutil.virtual_memory().available)
+    except Exception:
+        ram_available_bytes = 0
+
+    try:
+        disk_target = settings.SESSIONS_DIR if settings.SESSIONS_DIR.exists() else Path.cwd()
+        disk_free_bytes = int(shutil.disk_usage(disk_target).free)
+    except Exception:
+        disk_free_bytes = 0
+
+    controlled_egress = 1 if settings.ALLOW_CONTROLLED_EGRESS else 0
+
+    lines = [
+        "# HELP malvim_active_sessions Number of currently active hypervisor sessions.",
+        "# TYPE malvim_active_sessions gauge",
+        f"malvim_active_sessions {active_sessions}",
+        "# HELP malvim_cluster_tasks Number of cluster tasks grouped by lifecycle status.",
+        "# TYPE malvim_cluster_tasks gauge",
+        *(f'malvim_cluster_tasks{{status="{st}"}} {cnt}' for st, cnt in status_counts.items()),
+        "# HELP malvim_vault_entries_total Total number of archived sessions stored in ThreatVault.",
+        "# TYPE malvim_vault_entries_total gauge",
+        f"malvim_vault_entries_total {vault_total}",
+        "# HELP malvim_host_ram_available_bytes Host physical RAM currently available in bytes.",
+        "# TYPE malvim_host_ram_available_bytes gauge",
+        f"malvim_host_ram_available_bytes {ram_available_bytes}",
+        "# HELP malvim_host_disk_free_bytes Free host disk space in bytes on the session storage volume.",
+        "# TYPE malvim_host_disk_free_bytes gauge",
+        f"malvim_host_disk_free_bytes {disk_free_bytes}",
+        "# HELP malvim_controlled_egress_enabled Whether opt-in controlled live egress is enabled (1=yes, 0=no).",
+        "# TYPE malvim_controlled_egress_enabled gauge",
+        f"malvim_controlled_egress_enabled {controlled_egress}",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 @router.get("/profiles", response_model=list[OSProfileInfo])

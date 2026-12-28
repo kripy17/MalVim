@@ -6,17 +6,18 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from .core.auth import User, require_analyst
 from .core.config import settings
 from .api.analysis import botnet_router, purple_router, router as analysis_router
 from .api.cluster import router as cluster_router
 from .api.intel import router as intel_router
 from .api.sessions import get_manager, router as sessions_router, ws_router as sessions_ws_router
-from .api.system import router as system_router
+from .api.system import evaluate_readiness, render_prometheus_metrics, router as system_router
 from .api.vault import router as vault_router
 from .cluster.task_queue import global_task_worker
 
@@ -100,6 +101,22 @@ async def health_check():
     return {"status": "ok", "service": "openware-api"}
 
 
+@app.api_route("/ready", methods=["GET", "HEAD"])
+async def readiness_check():
+    """Unauthenticated deep readiness probe (DB responsiveness, writable sessions_dir, QEMU binary)."""
+    code, payload = evaluate_readiness()
+    return JSONResponse(status_code=code, content=payload)
+
+
+@app.get("/metrics")
+async def prometheus_metrics(_user: User = Depends(require_analyst)):
+    """Authenticated Prometheus text exposition metrics endpoint (zero external dependencies)."""
+    return Response(
+        content=render_prometheus_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 assets_dir = DIST_DIR / "assets"
 assets_dir.mkdir(parents=True, exist_ok=True)
@@ -113,6 +130,7 @@ async def serve_spa(full_path: str = ""):
         full_path == "api"
         or full_path.startswith("api/")
         or full_path == "health"
+        or full_path in ("ready", "metrics")
         or full_path.startswith("ws")
         or full_path in ("docs", "openapi.json", "redoc")
     ):

@@ -1,0 +1,36 @@
+# Version control & editor artifacts
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Python environments & caches
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Node / frontend build artifacts (rebuilt in multi-stage Docker builder)
+frontend/node_modules
+frontend/dist
+
+# Large golden VM disk images & runtime ISOs (mounted at runtime, never baked into images)
+guest/images/*.qcow2
+guest/images/*.img
+guest/images/*.iso
+
+# Local databases, secrets, logs, and temporary session artifacts
+*.db
+*.db-shm
+*.db-wal
+*.env
+.env.*
+!.env.example
+secrets.env
+*.openware
+*.pcap
+*.log
+/tmp

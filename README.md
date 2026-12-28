@@ -242,6 +242,8 @@ PYTHONPATH=backend .venv/bin/python -m app.cli.doctor --json
 
 > **Important**: Run Uvicorn with `--workers 1` because active QEMU session handles, QMP sockets, and dynamic port allocations live in-process. When `MALVIM_AUTH_ENABLED=true` and static API keys are unset, MalVim auto-generates CSPRNG credentials (`0600`) in `~/.malvim/secrets.env` on first boot — copy `MALVIM_ADMIN_API_KEY` or `MALVIM_ANALYST_API_KEY` into the UI login modal.
 
+> **Observability**: Unauthenticated `GET /health` reports liveness, unauthenticated `GET /ready` verifies ThreatVault SQLite responsiveness, `sessions_dir` writability, and `QEMU_BIN` availability (`200` / `503`), and authenticated `GET /metrics` (`require_analyst`) exports Prometheus text metrics (`text/plain; version=0.0.4`).
+
 ### 4. Docker Deployment
 
 Production appliance manifests live in [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [deploy/](deploy/):
